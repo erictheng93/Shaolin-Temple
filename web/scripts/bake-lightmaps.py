@@ -1,10 +1,10 @@
 # 庭院靜態光照烘焙（Blender Cycles）。由 scripts/bake-lightmaps.mjs 呼叫：
-#   blender -b --factory-startup -P scripts/bake-lightmaps.py -- <匯出目錄> <輸出目錄>
-# 也可以在已開啟的 Blender（例如經 MCP）執行：先設定 BAKE_ARGS = [<匯出目錄>, <輸出目錄>] 再 exec 這個檔案；
+#   blender -b --factory-startup -P scripts/bake-lightmaps.py -- <匯出目錄> <輸出目錄> [場景名，預設 courtyard]
+# 也可以在已開啟的 Blender（例如經 MCP）執行：先設定 BAKE_ARGS = [<匯出目錄>, <輸出目錄>, <場景名>] 再 exec 這個檔案；
 # 它會建立獨立的 scene，不動到原本的場景。
 #
-# 輸入：<匯出目錄>/courtyard.json（manifest）與 courtyard.bin（Float32），由 courtyardBake.ts 的 exportCourtyardBake() 產生。
-# 輸出：courtyard_{atlas,ground}_{1k,512}.png（RGBA 8 位元、線性）：RGB = AO，A = 太陽可見度。
+# 輸入：<匯出目錄>/<場景名>.json（manifest）與 <場景名>.bin（Float32），由 courtyardBake.ts 的 exportCourtyardBake() 產生。
+# 輸出：<場景名>_{atlas,ground}_{1k,512}.png（RGBA 8 位元、線性）：RGB = AO，A = 太陽可見度。
 # PNG 的第一列是 uv1 的 v = 0（即 Blender 影像的最底列），與 three 載入 KTX2（flipY = false）的取樣方向一致。
 import json
 import math
@@ -47,10 +47,12 @@ def to_blender(a):
 
 
 def main():
-    src, out = parse_args()[:2]
-    with open(os.path.join(src, 'courtyard.json'), encoding='utf-8') as f:
+    args = parse_args()
+    src, out = args[:2]
+    name = args[2] if len(args) > 2 else 'courtyard'
+    with open(os.path.join(src, f'{name}.json'), encoding='utf-8') as f:
         manifest = json.load(f)
-    data = np.fromfile(os.path.join(src, 'courtyard.bin'), dtype='<f4')
+    data = np.fromfile(os.path.join(src, f'{name}.bin'), dtype='<f4')
     s = manifest['settings']
     size = int(s['atlasSize'])
     pad = int(manifest['padding'])
@@ -170,7 +172,7 @@ def main():
         vis = np.clip(result[('SHADOW', kind)], 0, 1)
         rgba = np.stack([ao, ao, ao, vis], axis=2)
         for label, img in (('1k', rgba), ('512', rgba.reshape(size // 2, 2, size // 2, 2, 4).mean(axis=(1, 3)))):
-            path = os.path.join(out, f'courtyard_{kind}_{label}.png')
+            path = os.path.join(out, f'{name}_{kind}_{label}.png')
             write_png(path, np.round(img * 255).astype(np.uint8))
             print('wrote', path)
 

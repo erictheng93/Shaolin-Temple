@@ -95,7 +95,14 @@ pub enum ClientMessage {
     Fair {
         open: bool,
     },
+    /// 切換演武場佈置。編號不在 `0..ARENA_LAYOUT_COUNT` 時是無效訊息（見 `within_limits`）。
+    Arena {
+        layout: u8,
+    },
 }
+
+/// 演武場佈置數量（空場、足球、羽球、籃球、排球）。與前端 `ARENA_LAYOUT_COUNT` 相同，由固定資料 `tests/protocol-v6.json` 的 `arenaLayoutCount` 鎖住。
+pub const ARENA_LAYOUT_COUNT: u8 = 5;
 
 /// 碰碰車種類數量（4 款）。由固定資料 `tests/protocol-v6.json` 的 `kindCount` 鎖住。
 pub const KIND_COUNT: u8 = 4;
@@ -343,6 +350,10 @@ pub enum ServerMessage {
     Fair {
         open: bool,
     },
+    /// 演武場佈置被切換：廣播給同房所有人；佈置不是 0 時 `welcome` 之後也補送。
+    Arena {
+        layout: u8,
+    },
 }
 
 impl From<CarSnapshot> for ServerMessage {
@@ -399,6 +410,7 @@ impl ClientMessage {
             Self::Zone { zone, .. } => id(zone, MAX_ZONE_BYTES),
             Self::Chat { text } => text.len() <= MAX_CHAT_RAW_BYTES,
             Self::Ride { car } => car.is_none_or(|c| (c as usize) < MAX_CARS),
+            Self::Arena { layout } => *layout < ARENA_LAYOUT_COUNT,
             Self::Claim | Self::Drive { .. } | Self::Fair { .. } => true,
             Self::Move { .. } | Self::Stop { .. } | Self::Ping { .. } | Self::Outfit { .. } => true,
         }
@@ -959,6 +971,16 @@ mod tests {
         ] {
             assert_eq!(parse_outfit(&bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn arena_layout_range() {
+        let arena = |layout| ClientMessage::Arena { layout };
+        for ok in 0..ARENA_LAYOUT_COUNT {
+            assert!(arena(ok).within_limits());
+        }
+        assert!(!arena(ARENA_LAYOUT_COUNT).within_limits());
+        assert!(!arena(255).within_limits());
     }
 
     #[test]

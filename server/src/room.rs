@@ -161,6 +161,10 @@ enum RoomCommand {
         who: Who,
         open: bool,
     },
+    Arena {
+        who: Who,
+        layout: u8,
+    },
     /// kind 為 None 時由房間抽車種（正式路徑）；測試可指定。
     Claim {
         who: Who,
@@ -351,6 +355,16 @@ impl Membership {
             .send(RoomCommand::Outfit {
                 who: self.who.clone(),
                 outfit,
+            })
+            .await;
+    }
+    /// 切換演武場佈置（只有在演武場的玩家有效，房間判斷）。
+    pub async fn arena(&self, layout: u8) {
+        let _ = self
+            .room
+            .send(RoomCommand::Arena {
+                who: self.who.clone(),
+                layout,
             })
             .await;
     }
@@ -548,6 +562,8 @@ pub struct Room {
     pub(crate) session_was_open: bool,
     /// 玩家手動開關的廟會狀態（`fair` 訊息，暫時的功能）；`Some` 時不看時鐘。
     pub(crate) fair_override: Option<bool>,
+    /// 演武場目前的佈置（`arena` 訊息）；沒人時也保留，房間結束歸零。
+    pub(crate) arena_layout: u8,
     /// 目前這一聲鐘的開啟時刻（庭院裡最近一個另開一聲的 bell 動作被接受的時刻）；
     /// 加入者的定點結束時刻對齊它（`world::bell_ring_start`）。鐘只有一口，每房一個值。
     pub(crate) bell_open: Option<Instant>,
@@ -568,6 +584,7 @@ impl Room {
             created: Instant::now(),
             session_was_open: true,
             fair_override: None,
+            arena_layout: 0,
             bell_open: None,
         }
     }
@@ -802,10 +819,19 @@ impl Room {
         // 廟會被手動開關過，或設定為永遠開放：新進與恢復的連線補上目前狀態（沒有就依時鐘，不送）。
         // 前端依本機時鐘判斷時段，不補送的話永遠開放的伺服器在每小時後半會被前端自己擋下領車與上車。
         let always = self.config.session_clock == SessionClock::AlwaysOpen;
-        match self.fair_override.or(always.then_some(true)) {
+        let fair_ok = match self.fair_override.or(always.then_some(true)) {
             Some(open) => link.tx.try_send(ServerMessage::Fair { open }).is_ok(),
             None => true,
-        }
+        };
+        // 演武場佈置不是預設值時補送；前端每次 welcome 都先重設為 0。
+        fair_ok
+            && (self.arena_layout == 0
+                || link
+                    .tx
+                    .try_send(ServerMessage::Arena {
+                        layout: self.arena_layout,
+                    })
+                    .is_ok())
     }
 
     /// 通知同房（連線中、符合 `to`）的玩家。不可丟棄的訊息放不進佇列代表慢速接收者，
@@ -1146,6 +1172,16 @@ impl Room {
         self.check_session(now);
     }
 
+    /// 切換演武場佈置：只接受目前在演武場的玩家、且與目前不同；否則靜默丟棄。
+    fn set_arena(&mut self, who: &Who, layout: u8, now: Instant) {
+        let Some(p) = self.live(who) else { return };
+        if p.zone.id != world::ARENA.id || layout == self.arena_layout {
+            return;
+        }
+        self.arena_layout = layout;
+        self.broadcast(ServerMessage::Arena { layout }, now, |_| true);
+    }
+
     fn switch_zone(&mut self, who: &Who, target: &str, now: Instant) {
         let Some(p) = self.live(who) else { return };
         if p.riding.is_some() {
@@ -1409,6 +1445,7 @@ async fn run_room(
                     RoomCommand::Chat { who, text } => room.chat(&who, text, now),
                     RoomCommand::Outfit { who, outfit } => room.set_outfit(&who, outfit, now),
                     RoomCommand::Fair { who, open } => room.set_fair(&who, open, now),
+                    RoomCommand::Arena { who, layout } => room.set_arena(&who, layout, now),
                     RoomCommand::Claim { who, kind } => {
                         let kind = kind.unwrap_or_else(|| room.roll_kind());
                         room.claim(&who, kind, now)

@@ -2,6 +2,7 @@ import { envelope, smooth, type ClipFn } from '../../anim/AnimationSystem'
 import { synthesizeBow, synthesizeIncenseOffering, synthesizeQing } from '../../audio/AudioManager'
 import { FACE_SMILE, PIVOT_HEIGHT, PROP_INCENSE } from '../../render/AvatarFactory'
 import { censerForPosition, pickCenserSpot, pickCushion } from '../../world/worship'
+import { CENSERS } from '../../world/zones'
 import { t } from '../../../i18n'
 import type { GameplayModule } from '../types'
 import { installBell } from './bell'
@@ -117,6 +118,8 @@ export const worshipModule: GameplayModule = {
         durationMs: INCENSE_MS,
         locksMovement: true,
         sound: 'incense',
+        // 沒有香爐的場景（演武場）按鈕直接變暗
+        unavailableReason: (zone) => (CENSERS.some((c) => c.zone === zone) ? null : t('reason.noCenser')),
         approach: pickCenserSpot,
         onConfirmed: counted,
       }),

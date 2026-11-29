@@ -24,6 +24,19 @@ import {
 const cfgFor = (id: keyof typeof ZONES): MoveConfig => ({ speed: 3.2, bounds: ZONES[id].bounds, obstacles: ZONES[id].obstacles })
 
 describe('zones', () => {
+  it('庭院山門與演武場互通，落點不在對向出入口內', () => {
+    const out = portalAt('courtyard', 0, 17.6)!
+    expect(out.to).toBe('arena')
+    expect(portalAt('arena', out.spawn.x, out.spawn.z)).toBeNull()
+    const back = portalAt('arena', 0, -11.6)!
+    expect(back.to).toBe('courtyard')
+    expect(portalAt('courtyard', back.spawn.x, back.spawn.z)).toBeNull()
+    expect(back.spawn).toEqual({ x: 0, z: 15.8, heading: Math.PI })
+  })
+  it('點山門一帶（含圍牆外）走向出入口', () => {
+    expect(portalForTap('courtyard', 1, 21)?.to).toBe('arena')
+    expect(portalForTap('courtyard', 0, -10)?.to).toBe('hall')
+  })
   it('出生點與出入口落點都在可走範圍、不在障礙物或出入口內（避免來回瞬移）', () => {
     for (const id of ZONE_IDS) {
       const zone = ZONES[id]

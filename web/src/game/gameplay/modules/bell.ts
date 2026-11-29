@@ -90,9 +90,10 @@ export function installBell(api: GameplayApi): () => void {
     if (zone === 'courtyard') {
       const me = api.localPosition()
       gain = bellGain(Math.hypot(me.x - BELL_CENTER.x, me.z - BELL_CENTER.z), lastPlayedAt, hitAt)
-    } else if (zone === 'hall') {
+    } else if (zone === 'hall' || zone === 'arena') {
+      // 殿內隔著牆加低通；演武場在戶外，只有音量同殿內
       gain = bellHallGain(lastPlayedAt, hitAt)
-      lowpass = BELL_HALL_LOWPASS_HZ
+      if (zone === 'hall') lowpass = BELL_HALL_LOWPASS_HZ
     } else return
     gain *= bellCrewGain(crew)
     api.audio.play('bell', lowpass === undefined ? { gain } : { gain, lowpass })

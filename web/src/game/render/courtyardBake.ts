@@ -1,5 +1,6 @@
 import * as THREE from 'three'
-import { assignAtlasUvs, assignPlanarUv, ATLAS_PADDING, Fingerprint, type AtlasResult } from './lightmapUv'
+import { assignAtlasUvs, assignPlanarUv, ATLAS_PADDING, Fingerprint, type AtlasResult, type PlanarBounds } from './lightmapUv'
+import { ARENA_BAKED_FINGERPRINT } from './arenaBake.generated'
 import { BAKED_FINGERPRINT } from './courtyardBake.generated'
 import type { ResourceTracker } from './ResourceTracker'
 
@@ -10,6 +11,9 @@ import type { ResourceTracker } from './ResourceTracker'
  * `exportCourtyardBake()` 匯出給 Blender（`scripts/bake-lightmaps.py`，Cycles 烘焙）→
  * 輸出 `assets/lightmaps/*.png` → `build:textures` 編碼成 `public/lightmaps/*.ktx2`，
  * 並把幾何指紋寫進 `courtyardBake.generated.ts`。
+ *
+ * 演武場（`ArenaScene.ts`）用同一套流程與同一個太陽：差別只有地面貼圖的投影範圍（`groundBounds` 參數，
+ * 預設是庭院的 `BAKE_SETTINGS.groundBounds`）、檔名前綴與指紋（`arenaBake.generated.ts`）。型別與函式沿用 Courtyard 的名稱。
  *
  * 貼圖內容（線性、非 HDR）：RGB = 環境光遮蔽（AO，三個通道相同），A = 太陽可見度（靜態物件互相投下的影子）。
  * ETC1S 的 RGB 與 A 是兩個獨立壓縮的 slice，影子的硬邊不會干擾 AO。
@@ -39,12 +43,16 @@ export const BAKE_SETTINGS = {
 
 export type LightmapKind = 'atlas' | 'ground'
 
+/** 有烘焙的場景；也是 `public/lightmaps/` 檔名的前綴與 `bake-lightmaps.mjs` 的參數。 */
+export type BakeSceneId = 'courtyard' | 'arena'
+const BAKED_FINGERPRINTS: Record<BakeSceneId, string> = { courtyard: BAKED_FINGERPRINT, arena: ARENA_BAKED_FINGERPRINT }
+
 /**
  * 烘焙貼圖的網址。public/ 下的檔案 Vite 不加雜湊，所以以烘焙時的幾何指紋當版本參數：
  * 重新烘焙後網址改變，瀏覽器與 CDN 不會拿舊貼圖配新幾何。
  */
-export function lightmapUrl(kind: LightmapKind, textureSize: 512 | 1024): string {
-  return `${import.meta.env.BASE_URL}lightmaps/courtyard_${kind}_${textureSize === 1024 ? '1k' : '512'}.ktx2?v=${BAKED_FINGERPRINT}`
+export function lightmapUrl(kind: LightmapKind, textureSize: 512 | 1024, scene: BakeSceneId = 'courtyard'): string {
+  return `${import.meta.env.BASE_URL}lightmaps/${scene}_${kind}_${textureSize === 1024 ? '1k' : '512'}.ktx2?v=${BAKED_FINGERPRINTS[scene]}`
 }
 
 export interface CourtyardBakeSetup {
@@ -57,6 +65,8 @@ export interface CourtyardBakeSetup {
   /** 烘焙前投射即時陰影的物件；烘焙貼圖套上後關閉。 */
   casters: THREE.Object3D[]
   atlas: AtlasResult
+  /** 地面貼圖的投影範圍（庭院用 BAKE_SETTINGS.groundBounds）。 */
+  groundBounds: PlanarBounds
   /**
    * 幾何指紋（延遲計算，每次呼叫都重算）。烘焙腳本與測試使用；執行時只在開發模式檢查，
    * 正式版不呼叫（幾何與烘焙一致由 courtyardBake.test.ts 在 CI 保證）。
@@ -65,12 +75,17 @@ export interface CourtyardBakeSetup {
 }
 
 /** 為 root 底下的靜態 Mesh 寫入 uv1：地面類材質用平面投影，其餘排進圖集。須在 mergeStatic 之前呼叫。 */
-export function prepareLightmapUvs(root: THREE.Object3D, groundMaterials: ReadonlySet<THREE.Material>, tracker: ResourceTracker): AtlasResult {
+export function prepareLightmapUvs(
+  root: THREE.Object3D,
+  groundMaterials: ReadonlySet<THREE.Material>,
+  tracker: ResourceTracker,
+  groundBounds: PlanarBounds = BAKE_SETTINGS.groundBounds,
+): AtlasResult {
   root.updateMatrixWorld(true)
   const atlas: THREE.Mesh[] = []
   root.traverse((o) => {
     if (!(o instanceof THREE.Mesh) || o instanceof THREE.InstancedMesh) return
-    if (groundMaterials.has(o.material as THREE.Material)) assignPlanarUv(o, BAKE_SETTINGS.groundBounds)
+    if (groundMaterials.has(o.material as THREE.Material)) assignPlanarUv(o, groundBounds)
     else atlas.push(o)
   })
   return assignAtlasUvs(atlas, BAKE_SETTINGS.atlasSize, (g) => tracker.track(g))
@@ -86,6 +101,7 @@ export function collectBakeSetup(
   atlas: AtlasResult,
   occluders: THREE.InstancedMesh[],
   noShadow: readonly THREE.Object3D[],
+  groundBounds: PlanarBounds = BAKE_SETTINGS.groundBounds,
 ): CourtyardBakeSetup {
   root.updateMatrixWorld(true)
   const receivers: CourtyardBakeSetup['receivers'] = []
@@ -116,14 +132,15 @@ export function collectBakeSetup(
     groundMaterials: usedGround,
     casters,
     atlas,
-    fingerprint: () => fingerprintOf(receivers, occluders),
+    groundBounds,
+    fingerprint: () => fingerprintOf(receivers, occluders, groundBounds),
   }
 }
 
-function fingerprintOf(receivers: CourtyardBakeSetup['receivers'], occluders: readonly THREE.InstancedMesh[]): string {
+function fingerprintOf(receivers: CourtyardBakeSetup['receivers'], occluders: readonly THREE.InstancedMesh[], groundBounds: PlanarBounds): string {
   const f = new Fingerprint()
   const s = BAKE_SETTINGS
-  for (const v of [s.atlasSize, s.groundPlaneY, s.sunAngleDeg, s.aoDistance, s.aoSamples, s.shadowSamples, ...Object.values(s.groundBounds), ...OUTDOOR_SUN_POSITION]) {
+  for (const v of [s.atlasSize, s.groundPlaneY, s.sunAngleDeg, s.aoDistance, s.aoSamples, s.shadowSamples, ...Object.values(groundBounds), ...OUTDOOR_SUN_POSITION]) {
     f.num(v, 1e-4)
   }
   const p = new THREE.Vector3()
@@ -191,7 +208,7 @@ export interface BakeExport {
     version: 1
     fingerprint: string
     sunDirection: [number, number, number]
-    settings: typeof BAKE_SETTINGS
+    settings: Omit<typeof BAKE_SETTINGS, 'groundBounds'> & { groundBounds: PlanarBounds }
     /** chart 四周的 texel 數（以 atlasSize 計），Blender 以同樣的 margin 延伸。 */
     padding: number
     objects: Array<{ name: string; role: LightmapKind | 'occluder'; vertexCount: number; offset: number }>
@@ -222,7 +239,7 @@ export function exportCourtyardBake(setup: CourtyardBakeSetup): BakeExport {
   setup.receivers.forEach(({ mesh, kind }, i) => {
     if (kind === 'atlas') push(`atlas_${i}`, 'atlas', mesh.geometry, mesh.matrixWorld)
   })
-  const b = BAKE_SETTINGS.groundBounds
+  const b = setup.groundBounds
   const plane = new THREE.PlaneGeometry(b.maxX - b.minX, b.maxZ - b.minZ).rotateX(-Math.PI / 2)
   plane.translate((b.minX + b.maxX) / 2, BAKE_SETTINGS.groundPlaneY, (b.minZ + b.maxZ) / 2)
   const planeMesh = new THREE.Mesh(plane)
@@ -245,7 +262,7 @@ export function exportCourtyardBake(setup: CourtyardBakeSetup): BakeExport {
   }
   const sun = new THREE.Vector3(...OUTDOOR_SUN_POSITION).normalize()
   return {
-    manifest: { version: 1, fingerprint: setup.fingerprint(), sunDirection: [sun.x, sun.y, sun.z], settings: BAKE_SETTINGS, padding: ATLAS_PADDING, objects },
+    manifest: { version: 1, fingerprint: setup.fingerprint(), sunDirection: [sun.x, sun.y, sun.z], settings: { ...BAKE_SETTINGS, groundBounds: b }, padding: ATLAS_PADDING, objects },
     data,
   }
 }

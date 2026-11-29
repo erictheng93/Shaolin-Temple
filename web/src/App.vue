@@ -11,6 +11,7 @@ import Joystick from './ui/Joystick.vue'
 import SettingsPanel from './ui/SettingsPanel.vue'
 import PerfOverlay from './ui/PerfOverlay.vue'
 import ChatPanel from './ui/ChatPanel.vue'
+import ArenaPanel from './ui/ArenaPanel.vue'
 import RidePanel from './ui/RidePanel.vue'
 import ToastHost from './ui/ToastHost.vue'
 
@@ -184,6 +185,7 @@ function toggleMute() {
         @fair="() => core?.toggleFair()"
         @close="() => core?.setClaimOpen(false)"
       />
+      <ArenaPanel v-if="ui.arena" :arena="ui.arena" @pick="(n) => core?.setArenaLayout(n)" />
       <ChatPanel :chat="ui.chat" :send="(t) => core?.sendChat(t) ?? 'offline'" />
       <PerfOverlay v-if="settings.showStats" :ui="ui" />
     </template>

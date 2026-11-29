@@ -32,7 +32,10 @@ describe('worship 模組', () => {
     expect(actions.get('prostrate')!.unavailableReason!('hall')).toBeNull()
     expect(actions.get('bell')!.unavailableReason!('hall')).toBeTruthy()
     expect(actions.get('bell')!.unavailableReason!('courtyard')).toBeNull()
-    expect(actions.get('incense')!.unavailableReason).toBeUndefined()
+    // 上香在有香爐的場景（庭院、殿內）都能用，演武場沒有香爐
+    expect(actions.get('incense')!.unavailableReason!('courtyard')).toBeNull()
+    expect(actions.get('incense')!.unavailableReason!('hall')).toBeNull()
+    expect(actions.get('incense')!.unavailableReason!('arena')).toBeTruthy()
   })
 
   it('跪拜動畫：跪下、三次叩拜到底（引磬對齊）、起身回到原姿勢', () => {

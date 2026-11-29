@@ -1,7 +1,8 @@
 use temple_server::protocol::{
-    ActionFrame, BatchKind, CarState, ClientMessage, KIND_COUNT, MAX_CARS, MAX_MESSAGE_BYTES,
-    MoveTuple, Moving, OUTFIT_COUNT, PROTOCOL_VERSION, ServerMessage, decode_action, decode_batch,
-    decode_cars, encode_action, encode_batch, encode_cars, unwrap_started_at,
+    ARENA_LAYOUT_COUNT, ActionFrame, BatchKind, CarState, ClientMessage, KIND_COUNT, MAX_CARS,
+    MAX_MESSAGE_BYTES, MoveTuple, Moving, OUTFIT_COUNT, PROTOCOL_VERSION, ServerMessage,
+    decode_action, decode_batch, decode_cars, encode_action, encode_batch, encode_cars,
+    unwrap_started_at,
 };
 use temple_server::world;
 #[test]
@@ -89,6 +90,28 @@ fn normalize(value: serde_json::Value) -> serde_json::Value {
         other => other,
     }
 }
+/// 演武場佈置數量與前端 `ARENA_LAYOUT_COUNT` 共用固定資料；有效範例的編號都在範圍內。
+#[test]
+fn arena_fixtures_match_the_shared_count() {
+    let fixtures = fixtures();
+    assert_eq!(
+        fixtures["arenaLayoutCount"].as_u64(),
+        Some(u64::from(ARENA_LAYOUT_COUNT))
+    );
+    for side in ["server", "client"] {
+        let arenas: Vec<_> = fixtures[side]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["t"] == "arena")
+            .collect();
+        assert!(!arenas.is_empty(), "{side}");
+        for m in arenas {
+            assert!(m["layout"].as_u64().unwrap() < u64::from(ARENA_LAYOUT_COUNT));
+        }
+    }
+}
+
 /// 衣裝數量與前端 `OUTFIT_COUNT` 共用固定資料；範例裡的編號都在範圍內，且伺服器一律送出 outfit。
 #[test]
 fn outfit_fixtures_match_the_shared_count() {

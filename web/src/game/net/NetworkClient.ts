@@ -6,6 +6,7 @@ import {
   ChatLimiter,
   FrameContext,
   MAX_MESSAGE_BYTES,
+  isArenaLayout,
   isOutfit,
   PROTOCOL_VERSION,
   decode,
@@ -264,6 +265,12 @@ export class NetworkClient {
   sendFair(open: boolean): void {
     if (!this.enabled || this.status !== 'online') return
     this.sendNow({ t: 'fair', open })
+  }
+
+  /** 切換演武場佈置（以伺服器廣播的 arena 為準，不先套用）。 */
+  sendArena(layout: number): void {
+    if (!this.enabled || this.status !== 'online' || !isArenaLayout(layout)) return
+    this.sendNow({ t: 'arena', layout })
   }
 
   /** 上下車（car 為車編號，null 為下車）。 */
