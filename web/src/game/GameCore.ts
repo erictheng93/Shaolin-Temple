@@ -24,7 +24,11 @@ import { buildHallScene, type HallScene } from './render/HallScene'
 import { IncenseSystem } from './render/IncenseSystem'
 import { buildArenaScene, type ArenaScene } from './render/ArenaScene'
 import { ArenaState } from './core/arenaState'
-import { ARENA_LAYOUTS } from './world/arena'
+import { actionFailedMessage } from './core/actionFailed'
+import { BallMesh } from './render/BallMesh'
+import { Sports } from './sports/Sports'
+import { ARENA_LAYOUTS, normalizeArenaLayout } from './world/arena'
+import { SPORT_ACTIONS } from './world/sports/match'
 import { HALL_ENV, OUTDOOR_ENV, SceneRenderer } from './render/SceneRenderer'
 import { buildTempleScene, type TempleScene } from './render/TempleScene'
 import { CarFleet } from './render/CarFleet'
@@ -86,12 +90,6 @@ const SERVER_ERRORS = new Map<string, MessageKey>([
   ['rate_limited', 'server.rateLimited'],
 ])
 
-/** 動作 ack 失敗的提示：timeout（本機逾時）有專屬訊息，其餘（unknown_action、unsupported_data…）通用訊息附上原始 code。 */
-export function actionFailedMessage(reason?: string): string {
-  if (reason === 'timeout') return t('action.timeout')
-  return reason ? t('action.failed', { code: reason }) : t('action.failedUnknown')
-}
-
 /** 給 Vue 的低頻狀態摘要。遊戲核心只在內容改變時推送；字串在推送當下以目前語言解析。 */
 export interface UiState {
   status: ConnectionStatus
@@ -115,6 +113,21 @@ export interface UiState {
   ride: RideUi
   /** 演武場的佈置與可選清單；只在演武場時非 null。 */
   arena: { layout: number; layouts: Array<{ id: number; label: string }> } | null
+  /**
+   * 演武場的比賽與隊伍；只在演武場時非 null。canStart：目前的佈置有比賽規則（顯示開始／結束按鈕）。
+   * sport 是運動名稱（已翻譯）；target 是獲勝分數、secsLeft 是剩下的秒數（沒有就是 null）；myTeam 0 觀戰、1 龍、2 虎；
+   * result 是剛分出的結果（winner 0 龍、1 虎、2 平手），顯示 8 秒後變回 null。
+   */
+  match: {
+    on: boolean
+    canStart: boolean
+    sport: string
+    score: [number, number]
+    target: number | null
+    secsLeft: number | null
+    myTeam: number
+    result: { winner: number; score: [number, number] } | null
+  } | null
   /**
    * pos：本機玩家的場景與座標（取整到 0.1 公尺），只在開啟「顯示效能資訊」時帶出；
    * 沒開時為 null，走路不會讓 UiState 的內容改變而多推送。
@@ -240,6 +253,10 @@ export class GameCore {
   private incense: IncenseSystem
   /** 鐘亭的撞木（只在庭院顯示）。 */
   private striker: BellStriker
+  /** 演武場比賽的球（Sports 決定畫什麼）。 */
+  private ballMesh: BallMesh
+  /** 演武場的比賽、隊伍與球的外插（離線模式另外自己當伺服器）。 */
+  private sports: Sports
   readonly fleet: CarFleet
   private npcNod: () => void = () => {}
   private claimUi: { open: boolean; pending: boolean; result: number | null; error: string | null } = { open: false, pending: false, result: null, error: null }
@@ -335,6 +352,7 @@ export class GameCore {
   private lastUiPerfPosKey = ''
   private lastUiPerfCorrectionP95: number | null | undefined = undefined
   private lastUiRideKey = ''
+  private lastUiMatchKey = ''
   private frames = 0
   private frameMsSum = 0
   private fps = 0
@@ -377,6 +395,7 @@ export class GameCore {
     this.renderer.scene.add(this.temple.root)
     this.incense = new IncenseSystem(this.renderer.scene, this.tracker, CENSERS)
     this.striker = new BellStriker(this.renderer.scene, this.tracker)
+    this.ballMesh = new BallMesh(this.renderer.scene, this.tracker)
 
     const markerGeo = this.tracker.track(new THREE.RingGeometry(0.28, 0.4, 24))
     markerGeo.rotateX(-Math.PI / 2)
@@ -413,6 +432,10 @@ export class GameCore {
         } else if (code === 'Space' && this.vehicles.riding === null) {
           // 開車時不跳，也不提示「先下車」
           this.performAction('jump')
+        } else if (code === 'KeyF') {
+          // 目前運動的主要動作（足球是踢）；不在演武場或沒有比賽時不做事
+          const id = this.sports.primaryAction()
+          if (id) this.performAction(id)
         }
       },
     })
@@ -420,6 +443,24 @@ export class GameCore {
     this.watchBattery()
 
     this.net = new NetworkClient({ url: opts.wsUrl, name: '', outfit: this.players.local.outfit })
+    this.sports = new Sports({
+      online: this.net.enabled,
+      now: () => performance.now(),
+      selfId: () => this.selfId ?? 'local',
+      serverOffset: () => this.serverOffset,
+      arenaLayout: () => this.arenaState.layout,
+      toast: (text) => this.opts.onToast(text),
+      play: (name) => this.audio.play(name),
+      setTeamLook: (id, team) => {
+        if (this.players.setTeam(id, team)) this.wake()
+      },
+      nameOf: (id) => (id === (this.selfId ?? 'local') ? this.selfName : (this.players.remotes.get(id)?.name ?? null)),
+      balls: this.ballMesh,
+      changed: () => {
+        this.wake()
+        this.pushUi(true)
+      },
+    })
     this.fleet = new CarFleet(this.renderer.scene, this.tracker)
     // 模型到齊前是替代用的方塊；載入完成後重繪一次。
     void this.fleet.load().then(() => this.wake())
@@ -573,7 +614,27 @@ export class GameCore {
       if (this.selfId !== null) this.net.sendArena(n)
       return
     }
+    // 切換佈置先結束比賽（同伺服器）
+    if (normalizeArenaLayout(n) !== this.arenaState.layout) this.sports.offlineStop()
     if (this.arenaState.set(n)) this.toast('arena.changed', { name: t(ARENA_LAYOUTS[this.arenaState.layout]!.label) })
+  }
+
+  /** 開始／結束比賽：連線時以伺服器廣播為準、不先套用；離線模式直接套用。 */
+  toggleMatch(): void {
+    if (this.net.enabled) {
+      if (this.selfId !== null) this.net.sendMatch(!this.sports.on)
+      return
+    }
+    this.sports.offlineToggle()
+  }
+
+  /** 選隊（0 觀戰、1 龍隊、2 虎隊）：連線時以伺服器廣播為準；離線模式直接套用。 */
+  setTeam(team: number): void {
+    if (this.net.enabled) {
+      if (this.selfId !== null) this.net.sendTeam(team)
+      return
+    }
+    this.sports.offlineTeam(team)
   }
 
   /** 開關領車視窗。 */
@@ -613,7 +674,7 @@ export class GameCore {
     }
     const local = this.players.local
     const def = this.actions.get(id)
-    if (!def || def.hidden || this.fading) return
+    if (!def || def.hidden || def.shown?.() === false || this.fading) return
     // 按任何動作都取消正在定點上的等候（按的是同一個動作會在下面重新就位）
     this.approach.cancel('action')
     if (now < local.lockedUntil) {
@@ -668,11 +729,35 @@ export class GameCore {
     this.wake()
     this.pushUi(true)
 
-    void this.net.sendAction(id).then((res) => {
+    const data = def.data?.()
+    // 離線模式的運動動作交給 Sports 的本機主機（結果的意義同 ack）
+    const sent =
+      !this.net.enabled && SPORT_ACTIONS.includes(id)
+        ? Promise.resolve(this.offlineSportAction(id, data))
+        : this.net.sendAction(id, data)
+    void sent.then((res) => {
       if (this.disposed) return
-      if (res.ok) def.onConfirmed?.()
-      else this.opts.onToast(actionFailedMessage(res.reason))
+      if (res.ok) {
+        def.onConfirmed?.()
+        return
+      }
+      const msg = actionFailedMessage(res.reason)
+      if (msg) this.opts.onToast(msg)
     })
+  }
+
+  private offlineSportAction(id: string, data: Record<string, unknown> | undefined): { ok: boolean; reason?: string } {
+    const dir = typeof data?.dir === 'number' ? data.dir : this.players.local.mover.heading
+    const reason = this.sports.offlineAction(id, dir)
+    return reason === null ? { ok: true } : { ok: false, reason }
+  }
+
+  /** 此刻的出手方向（弧度，與 heading 同定義）：有搖桿或方向鍵輸入時取輸入的世界方向，沒有就是角色面向。 */
+  private aimDir(): number {
+    const k = this.moveInput()
+    if (k.x === 0 && k.y === 0) return this.players.local.mover.heading
+    const yaw = this.renderer.yaw
+    return Math.atan2(Math.cos(yaw) * k.x + Math.sin(yaw) * k.y, -Math.sin(yaw) * k.x + Math.cos(yaw) * k.y)
   }
 
   /**
@@ -764,6 +849,7 @@ export class GameCore {
     this.input.dispose()
     this.incense.dispose()
     this.striker.dispose()
+    this.ballMesh.dispose()
     this.vehicles.dispose()
     this.fleet.dispose()
     this.net.dispose()
@@ -986,6 +1072,9 @@ export class GameCore {
       local.mover.target = null
     }
     const playersActive = this.players.update(now, dt, t, (id) => this.vehicles.riderCar(id))
+    this.sports.update(now, dt, local.mover.x, local.mover.z, riding)
+    // 比賽進行中（人在演武場）球在動：照「有操作」處理，不降到閒置幀率（背景分頁不會跑到這裡）
+    if (this.sports.active) this.lastInputAt = now
     this.incense.update(now, t)
     const striking = this.zone === 'courtyard' && this.striker.update(now)
     if (this.zone === 'hall') this.hall?.update(t, dt)
@@ -1134,6 +1223,7 @@ export class GameCore {
     this.players.setLocalZone(zone)
     this.incense.setZone(zone)
     this.striker.visible = zone === 'courtyard'
+    this.sports.setZone(zone)
     this.inPortal = portalAt(zone, pos.x, pos.z) !== null
     this.marker.visible = false
     this.audio.setIndoor(view.indoor)
@@ -1251,6 +1341,8 @@ export class GameCore {
         this.auth = m.auth
         this.serverOffset = m.serverTime - performance.now()
         this.players.clearRemotes()
+        // 比賽狀態歸零、隊伍由快照重建；比賽中伺服器會在 welcome 後補送 match（不提示）
+        this.sports.reset()
         const snapshotActions: GameEvents['snapshotActions']['actions'] = []
         for (const p of m.players) {
           // 自己的位置平常由本機決定；短編號只對照遠端玩家，moves 中不會有自己，sync 中的自己是伺服器的校正。
@@ -1263,8 +1355,10 @@ export class GameCore {
             // 伺服器記錄的場景與位置為準（斷線恢復時可能在殿內）。
             const zone: ZoneId = isZoneId(p.zone) ? p.zone : 'courtyard'
             this.applyZone(zone, { x: p.x, z: p.z, heading: p.heading })
+            this.sports.snapshotTeam(p.id, p.team ?? 0)
           } else {
             const r = this.players.upsert(p)
+            this.sports.snapshotTeam(p.id, p.team ?? 0)
             if (p.action) {
               const def = this.actions.get(p.action.id)
               if (def) {
@@ -1288,11 +1382,13 @@ export class GameCore {
       case 'join':
         if (m.player.id !== this.selfId) {
           this.players.upsert(m.player)
+          this.sports.snapshotTeam(m.player.id, m.player.team ?? 0)
           this.events.emit('playerJoined', { id: m.player.id, name: m.player.name })
         }
         break
       case 'leave':
         this.players.remove(m.id)
+        this.sports.remove(m.id)
         this.events.emit('playerLeft', { id: m.id })
         break
       case 'move':
@@ -1359,6 +1455,18 @@ export class GameCore {
         if (this.arenaState.set(m.layout) && this.zone === 'arena' && performance.now() > this.arenaQuietUntil) {
           this.toast('arena.changed', { name: t(ARENA_LAYOUTS[this.arenaState.layout]!.label) })
         }
+        break
+      case 'match':
+        this.sports.onMatch(m)
+        break
+      case 'score':
+        this.sports.onScore(m)
+        break
+      case 'team':
+        this.sports.onTeam(m)
+        break
+      case 'balls':
+        this.sports.onBalls(m)
         break
       case 'cars':
         this.vehicles.onCars(m.ack, m.cars, performance.now())
@@ -1482,6 +1590,10 @@ export class GameCore {
           if (this.incense.add(censerId, performance.now())) this.wake()
         },
       },
+      sport: {
+        current: () => (this.zone === 'arena' ? this.sports.sportKey : null),
+        aimDir: () => this.aimDir(),
+      },
       setStat: (key, label, value) => {
         if (value === null) this.stats.delete(key)
         else this.stats.set(key, { label, value })
@@ -1546,6 +1658,8 @@ export class GameCore {
       const ss = sessionState(now + this.serverOffset)
       curRide.session = this.fairOverride === null ? { open: ss.open, secs: Math.ceil(ss.msToChange / 1000) } : { open: this.fairOverride, secs: 0, manual: true }
     }
+    const curMatch = this.sports.ui(curZone === 'arena')
+    const curMatchKey = this.sports.uiKey(curZone === 'arena')
     const curRideKey = `${curRide.session ? `${curRide.session.open}/${curRide.session.secs}/${curRide.session.manual}` : ''}:${curRide.riding}:${curRide.nearCar}:${curRide.booth ? curRide.booth.left.join(',') : ''}:${this.claimUi.open}:${this.claimUi.pending}:${this.claimUi.result}:${this.claimUi.error}`
 
     let dirty = force
@@ -1565,7 +1679,8 @@ export class GameCore {
         curChatLen !== this.lastUiChatLen ||
         curStatsSize !== this.lastUiStatsSize ||
         activeCooldowns !== this.lastUiPendingCooldowns ||
-        curRideKey !== this.lastUiRideKey
+        curRideKey !== this.lastUiRideKey ||
+        curMatchKey !== this.lastUiMatchKey
       ) {
         dirty = true
       }
@@ -1614,6 +1729,7 @@ export class GameCore {
     this.lastUiStatsSize = curStatsSize
     this.lastUiPendingCooldowns = activeCooldowns
     this.lastUiRideKey = curRideKey
+    this.lastUiMatchKey = curMatchKey
     this.lastUiPerfFps = curFps
     this.lastUiPerfFrameMs = curFrameMs
     this.lastUiPerfCalls = curCalls
@@ -1634,7 +1750,7 @@ export class GameCore {
       zone: curZone,
       outfit: curOutfit,
       auth: curAuth,
-      actions: actionList.filter((a) => !a.hidden).map((a) => {
+      actions: actionList.filter((a) => !a.hidden && a.shown?.() !== false).map((a) => {
         const unavailable = a.unavailableReason?.(curZone)
         return {
           id: a.id,
@@ -1649,6 +1765,7 @@ export class GameCore {
       stats: [...this.stats].map(([key, s]) => ({ key, label: t(s.label), value: s.value })),
       ride: curRide,
       arena: curZone === 'arena' ? { layout: this.arenaState.layout, layouts: ARENA_LAYOUTS.map((l) => ({ id: l.id, label: t(l.label) })) } : null,
+      match: curMatch,
       perf: {
         fps: curFps,
         frameMs: curFrameMs,

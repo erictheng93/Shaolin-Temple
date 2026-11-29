@@ -527,6 +527,90 @@ v5 的 `cars` 幀每台車只有一個 `bumped` 位元，不說撞到什麼。v6
 - 佈置這一版只有外觀：伺服器不知道佈置裡有什麼，也沒有佈置專屬的障礙物。
 - 測試：`courtyard_gate_leads_to_arena_and_back`、`arena_layout_broadcasts_to_the_whole_room`、`arena_layout_ignored_from_outside_the_arena`、`arena_layout_same_value_is_not_rebroadcast`、`arena_layout_is_replayed_after_welcome`、`arena_layout_range`。
 
+### 演武場比賽：球、隊伍、計分與足球（2026-11-29，後端工作指令）
+
+向下相容擴充，**不升協定版本**（維持 v6）。設計見 `docs/superpowers/specs/2026-11-29-arena-sports-00-foundation-design.md`（共用基礎）與 `…-01-football-design.md`（足球）。前端、mock 與共用固定資料已經完成，**參考實作是 TypeScript**：遇到文件與程式不一致，以下列檔案為準，Rust 逐行對照。
+
+| 要對照的 TS | 內容 | Rust 放哪裡 |
+|---|---|---|
+| `web/src/game/world/ball.ts` | `stepBall`、`ballAtRest`、常數 | `server/src/ball.rs` |
+| `web/src/game/world/courts.ts`、`shared/balls.json` | 足球場的碰撞形狀、球的參數 | `server/src/sports/`（參數讀 `shared/balls.json`，比照 `vehicles/params.rs`） |
+| `web/src/game/world/sports/types.ts`、`football.ts` | `PlayerView`、`Sport`、`Football`、`dribble` | `server/src/sports/mod.rs`、`football.rs` |
+| `web/src/game/world/sports/match.ts` | 比賽主機：開關、比分、時間、補步、送幀的節奏 | `server/src/sports/mod.rs` 的 `Match`，由 `room.rs` 持有 |
+| `web/src/game/net/binaryFrame.ts` 尾端 | `balls` 幀 | `server/src/protocol.rs` |
+| `web/scripts/mock-server.mjs` 的比賽部分 | 房間層的行為（誰收得到、何時清隊伍、限速） | `server/src/room.rs`、`connection.rs`、`rate_limit.rs` |
+
+**與設計文件不同、以程式為準的地方**（都已寫回設計文件或在此註明）：
+
+- 比賽有時間限制（足球 5 分鐘），`match` 帶 `endsAt`；時間到比分高的贏，相同 `winner: 2`。
+- 隊伍外觀是衣服顏色，純前端，伺服器不用管。
+- 帶球：沿「玩家 → 球」方向的速度取 `max(球原本的, 玩家速度 × 1.15, 0)`，不是直接設成玩家速度的分量（剛踢出去的球不會被踢的人拉回來，所以不需要「踢完暫時不能帶球」的計時）。
+- 進球後的 2 秒，球**繼續模擬**（滾進網裡停下）但碰不到、不再判進球，不設凍結旗標；回到中圈後才凍結 1 秒。
+- 踢球的延遲補償：由新到舊找軌跡，用第一個踢得到的點（通常就是現在的位置）。
+- `hold`（拿在手上的器材）這一包不做，羽球時再加。
+
+#### 第 1 段：純函式與固定資料（不碰房間，全部可以離線測）
+
+1. `ball.rs`：`step_ball`、`ball_at_rest`。只用加減乘除與 `sqrt`，運算順序與 TS 完全相同（浮點結果才會一致）。測試讀 `server/tests/ball-script.json`：先比對檔案裡的 `params`、`court` 與 Rust 自己的常數相同，再逐案重播，容許誤差 1e-6，事件（哪一步、`ground`／`net`／`crossX`）要完全相同。
+2. `sports/football.rs`：`Football`（`step`、`action`）與 `dribble`。時間一律以步數計，不讀時鐘。測試讀 `server/tests/football-script.json`（格式與重播規則寫在檔案的 `_comment`），容許誤差 1e-6，`acks`、`outcomes` 完全相同。`sin`／`cos` 只出現在踢球方向，誤差在容許範圍內。
+3. `protocol.rs`：
+   - `ACTIONS` 尾端加 `kick`、`hit`、`shoot`、`grab`（編號 7～10，`world.rs`）；`action_duration_ms` 補 `kick` 400、`hit` 450、`shoot` 500、`grab` 300，都不是定點動作。
+   - 上行 `{t:"match", on: bool}`、`{t:"team", team: 0..=2}`（`TEAM_COUNT = 3`，由固定資料 `teamCount` 鎖住；範圍外或不是整數＝無效訊息）。
+   - 下行 `match`（`on`、`layout`、`score: [u8; 2]`、選填 `endsAt`、選填 `winner`）、`score`（`score`、`side`、選填 `by`、選填 `target`、`reason`）、`team`（`id`、`team`）。選填欄位沒有值時**不要輸出**（不是 `null`）。`PlayerSnapshot` 加 `team`（一律輸出）。
+   - `balls` 幀（幀型 0x05）：表頭 6 bytes（幀型、球數 k ≤ 4、伺服器時間低 32 位元 LE），每顆球 16 bytes（球號、旗標 bit 0 被持有／bit 1 凍結、持有者 n 或 0xFF、保留 0、x i16 公分、y u16 公分、z i16 公分、vx／vy／vz i16 公分每秒並夾在 ±3000）。四捨五入同 `moves`（.5 遠離零）。
+   - 固定資料 `server/tests/protocol-v6.json` 已更新：`teamCount`、`server`／`client`／`invalid` 的新訊息、`binary.action.codes`（11 個）、`binary.balls.valid`／`invalid`、`binary.invalid` 的未知幀型改成 0x06、`actionData`。`tests/protocol.rs` 要全部通過。
+
+#### 第 2 段：踢著玩——房間整合（球、隊伍、開關、運動動作）
+
+1. **隊伍**：每位玩家 `team: u8`（預設 0）。上行 `team` 只接受人在演武場、與目前不同的值；限速同 `outfit`（獨立的桶）。接受後 `{t:"team", id, team}` 廣播給同房所有人（含本人、不分場景）。玩家**離開演武場**（`zone` 換場景）或**連線一斷**（不等斷線保留期）時，`team ≠ 0` 就清成 0 並廣播。以 `resumeToken` 恢復後是 0。
+2. **比賽開關**：房間持有一個 `Match`。上行 `match` 只接受人在演武場、與目前狀態不同的請求；`on: true` 還要目前的 `arena_layout` 有規則（目前只有 1 足球），否則靜默丟棄。限速與 `fair`、`arena` 共用。狀態改變時把 `match` 廣播給同房所有人。`set_arena` 改佈置之前，比賽進行中就先結束並廣播 `match`（`on: false`，沒有 `winner`），再廣播 `arena`。
+3. **模擬**：`run` 另開一個 60 Hz 的 `interval`（不和碰碰車的 30 Hz 共用）。沒有比賽時一進來就返回——不模擬、不送任何球的幀。有比賽時照 `Match::tick`：補到現在、一次最多 6 步、再多就丟掉時間。
+   - 規則看到的玩家（`PlayerView`）：人在演武場、在線、沒有在開車，依短編號由小到大。**速度**由最近兩筆位置與時間差推得（`stop`、或超過 300 ms 沒有新位置＝0；兩筆相隔不到 20 ms 沿用上一次的值；大小上限 4 m/s）。**位置**＝最後一筆位置＋速度 × min(距離上一筆的時間, 0.15 秒)（位置約 10 Hz 才更新，不外插的話球會被一跳一跳地推）。
+4. **`balls` 幀**：只送給人在演武場的在線玩家。球在動時每 2 步一則（30 Hz），所有球都靜止、凍結或被持有時每 30 步一則（2 Hz）；開賽後的第一步一定送一則（否則開賽後半秒看不到球）。節奏照 `Match::tick` 的 `sendBalls`。背壓比照 `cars`（`try_send`，滿了就丟這一則）。
+5. **運動動作**（`kick`／`hit`／`shoot`／`grab`）：
+   - `data` 驗證（`connection.rs` 目前是「非空就不支援」）：這四個動作可以沒有 `data`、空物件、或只有一個鍵 `dir` 且值是有限數字（缺少當 0）；其他內容、以及其他動作帶非空的 `data`，照舊回 `ack { ok: false, reason: "unsupported_data" }`。案例在固定資料的 `actionData`。
+   - **另開一個限速額度**：每秒 4 則、突發 4 則，被規則拒絕的也算；`jump` 與參拜動作仍用原本的額度。
+   - `reqId` 去重照舊。人不在演武場或沒有比賽回 `ack { ok: false, reason: "no_match" }`。否則交給 `Match::action`：回 `None` 就 `ack ok` 並照一般動作廣播 `action` 幀（同場景）；回原因就 `ack { ok: false, reason }`（`no_team`、`out_of_reach`、`wrong_sport`），**不廣播**。`ack` 在規則套用之後送出，所以 `ack ok` 代表已經踢到。
+   - 運動動作不寫進玩家快照的 `action`（不是定點動作，重連不必補播）。
+
+#### 第 3 段：正式比賽——計分、勝負、時間
+
+1. **得分**：`Football::step` 回報 `Outcome::Score` 時，該隊加一分（上限 255），把 `score` 廣播給同房所有人。`by` 是玩家 id（不是短編號）。
+2. **獲勝**：分數到達 `target`（足球 5）就結束，`match`（`on: false`）帶 `winner`（0 龍、1 虎）。
+3. **時間**：開始時 `ends_at = 現在 + 5 分鐘`（伺服器 Unix 毫秒），`match`（`on: true`）帶 `endsAt`。照牆上時鐘走，進球後的等待不停錶。時間到就結束，`winner` 是比分高的一方，相同是 2。
+4. **沒人看就結束**：演武場連續 120 秒沒有在線玩家，比賽結束（沒有 `winner`）。房間結束時一併清掉。
+5. **補送**：比賽進行中，新進與恢復的連線在 `welcome` 之後（`arena` 補送之後）補收一則目前的 `match`（含 `endsAt` 與目前比分）。`welcome`／`join` 的快照帶每個人的 `team`。
+6. **指標**（比照既有的 `metrics.rs`）：進行中的比賽數、`balls` 幀被背壓丟棄的數量。
+
+#### 驗收
+
+- `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test` 通過。
+- 固定資料：`ball-script.json`、`football-script.json`、`protocol-v6.json`（含 `binary.balls`、`actionData`、`teamCount`、新的動作編號）全部通過，Rust 自己的場地與參數常數和固定資料相同。
+- 房間測試至少涵蓋（名稱可以自己取）：只有在演武場的人能選隊／開賽；空場不能開賽；切換佈置會先結束比賽；沒有比賽時不送 `balls`；`balls` 只送給演武場的人；`match`／`score`／`team` 送給全房；離開演武場與斷線會清隊伍並廣播；觀戰者踢球回 `no_team`；背對球回 `out_of_reach` 而且不廣播動畫；非法 `data` 回 `unsupported_data`；運動動作用自己的限速額度、不影響參拜動作；進球會加分、到 5 分結束並帶 `winner`；時間到平手帶 `winner: 2`；演武場沒人 120 秒後結束；比賽中重連會補收 `match`。
+- 與前端對接：`VITE_WS_URL` 指向 Rust 伺服器，兩個視窗進演武場、換成足球、各選一隊、開始比賽，走一遍 `…-00-…` 與 `…-01-…` 兩份設計文件的驗收清單；行為要與 `npm run mock` 相同。
+- 負載條件照 `AGENTS.md` 附上（一個房間一場比賽、演武場 N 人時的 CPU 與下行流量；`balls` 幀每人約 30 × 22 bytes ≈ 0.7 KB/s）。
+
+#### Rust 實作與驗證（2026-11-29）
+
+三段均已接入 Rust 房間。足球的規則與計時在 [sports/football.rs](../server/src/sports/football.rs) 與 [sports/mod.rs](../server/src/sports/mod.rs)。房間在比賽中才啟用獨立的 60 Hz 定時器。運動動作在房間完成 `reqId` 去重後才扣該玩家的額度，命中和拒絕都會快取回覆。進行中的場數可查 `temple_matches`；球幀因佇列已滿而丟棄時，計入 `temple_dropped_total{t="balls"}`。
+
+| 查核項目 | 實際結果 |
+| --- | --- |
+| 共用固定資料 | Rust 比對整份球參數與場地形狀後重播 11 組物理案例、12 組足球案例。協定測試核對 JSON 往返、選填欄位省略、動作編號、球幀位元組與無效輸入；前端對應的 4 個測試檔共 103 項通過。 |
+| 規則邊界 | 高度恰為 1.0 公尺時踢不到，0.999 公尺時可踢。進球判定在最後觸球後第 600 步仍可署名，第 601 步起省略進球者。 |
+| Rust 工具鏈 | macOS、Rust 1.95.0，`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 與 `cargo test --locked` 通過，共 262 項測試。 |
+| 前後端對接 | 桌面 Chrome 雙視窗分別連到 Rust 與 mock 驗證選隊、開賽、背向踢球、進球、重新整理與切換場地。Rust 人為增加單程 150 ms 延遲後仍能踢進球，兩個新版視窗均收到 0 比 5、虎隊獲勝結果。既有 v6 前端同場觀戰可繼續運作。 |
+| 慢速接收與重連 | 測試填滿單一連線佇列，確認只丟球幀、增加計數且保留連線。另以本機迴路讓同房 50 條 WebSocket 同時重連，50 人都保有原身分、房號，並補收到目前的比賽。 |
+
+**單房負載抽測**（macOS、Apple M5、Rust release、本機 WebSocket 迴路）。16 條連線全部在演武場，單場比賽、每人可見其餘 15 人。1 人踢球、15 人觀戰，取樣期間沒有移動輸入。CPU 以整個伺服器程序累積 CPU 時間除以牆鐘時間，100% 為一個核心；下行計應用層酬載。
+
+| 狀態 | 取樣時間 | 每人球幀率 | 每人球幀下行 | 全房總下行 | 伺服器 CPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 開賽後球靜止（含首幀） | 12.00 秒 | 2.08 Hz | 45.8 B/s | 1.23 KB/s | 0.33% |
+| 踢出後球在動 | 2.00 秒 | 29.94 Hz | 658.7 B/s | 10.54 KB/s | 1.00% |
+
+CPU 取樣精度為 0.01 秒，動球數字是短時間觀察值。另有一條連線在動球期間暫停讀取 1.5 秒，恢復後 16 人的累計球幀數一致。正式 Linux VPS 與手機持續遊玩尚未實測。
+
 ### 玩家硬碰撞與每 tick 分離（2026-11-21，後端：Task 1～3）
 
 本機驗證（Windows，rustc 1.95.0）通過 `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 和 `cargo test --locked`。後端共 213 項測試通過（合併 main 後；lib 155、gameplay 18、loadtest 2、logging 1、login 10、metrics 3、protocol 12、websocket 12）。另以本機迴路同時恢復滿房 50 條 WebSocket 連線，所有玩家都保有原本的身分與房間。

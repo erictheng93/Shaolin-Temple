@@ -7,6 +7,10 @@ vi.mock('../render/AvatarFactory', () => {
     setOutfit(o: number) {
       this.outfit = o
     },
+    team: 0,
+    setTeam(t: number) {
+      this.team = t
+    },
     root: { visible: true, position: { set() {} }, rotation: { y: 0 } },
     pivot: {},
     head: {},
@@ -274,5 +278,36 @@ describe('Players 釋放', () => {
     p.dispose()
     expect(spy).toHaveBeenCalledTimes(1)
     expect(npcs).toHaveLength(0)
+  })
+})
+
+describe('Players 隊伍', () => {
+  const teamOf = (a: unknown) => (a as { team: number }).team
+  it('setTeam 更新本機（null）與遠端玩家；不認得的值當 0，沒變或找不到時回傳 false', () => {
+    const p = makePlayers()
+    const r = p.upsert(snap('b', 1), 0)
+    expect(r.team).toBe(0)
+    expect(p.local.team).toBe(0)
+    expect(p.setTeam('b', 2)).toBe(true)
+    expect(teamOf(r.avatar)).toBe(2)
+    expect(p.setTeam('b', 2)).toBe(false)
+    expect(p.setTeam(null, 1)).toBe(true)
+    expect(teamOf(p.local.avatar)).toBe(1)
+    expect(p.setTeam(null, 7)).toBe(true) // 不認得的值當觀戰
+    expect(p.local.team).toBe(0)
+    expect(p.setTeam(null, 0)).toBe(false)
+    expect(p.setTeam('zzz', 1)).toBe(false)
+  })
+
+  it('upsert 從快照讀隊伍：新玩家套用，既有玩家有帶才更新', () => {
+    const p = makePlayers()
+    const r = p.upsert({ ...snap('b', 1), team: 1 }, 0)
+    expect(r.team).toBe(1)
+    expect(teamOf(r.avatar)).toBe(1)
+    p.upsert(snap('b', 1), 10)
+    expect(r.team).toBe(1)
+    p.upsert({ ...snap('b', 1), team: 2 }, 20)
+    expect(teamOf(r.avatar)).toBe(2)
+    expect(p.upsert({ ...snap('c', 2), team: 9 }, 0).team).toBe(0)
   })
 })

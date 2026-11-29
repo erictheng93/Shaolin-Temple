@@ -115,3 +115,28 @@ export function synthesizeKnock(ctx: BaseAudioContext, flight = 0.9, random: () 
     return v
   })
 }
+
+/** 踢足球：皮球的「砰」，短促的悶響加一點皮面的啪聲，沒有餘韻。 */
+export function synthesizeKick(ctx: BaseAudioContext, random: () => number = Math.random): AudioBuffer {
+  const thump = sweep(ctx.sampleRate, 210, 85, 0.015)
+  const leather = noise(random, 0.4)
+  return render(ctx, 0.22, (t) =>
+    thump(t) * Math.exp(-t / 0.045) +
+    // 皮球裡的空氣：一聲很短的共鳴
+    0.3 * Math.sin(TAU * 340 * t) * Math.exp(-t / 0.02) +
+    1.2 * leather()[0] * Math.exp(-t / 0.006),
+  )
+}
+
+/** 進球的大鼓：低沉的「咚」，鼓皮的音高落下、鼓身的嗡聲留一點短餘韻。 */
+export function synthesizeDrum(ctx: BaseAudioContext, random: () => number = Math.random): AudioBuffer {
+  const skin = sweep(ctx.sampleRate, 105, 58, 0.06)
+  const mallet = noise(random, 0.08)
+  return render(ctx, 1.6, (t) =>
+    skin(t) * Math.exp(-t / 0.45) +
+    0.35 * Math.sin(TAU * 58 * 1.59 * t) * Math.exp(-t / 0.18) +
+    0.18 * Math.sin(TAU * 58 * 2.14 * t) * Math.exp(-t / 0.1) +
+    // 包布的鼓槌
+    2.5 * mallet()[0] * Math.exp(-t / 0.012),
+  )
+}

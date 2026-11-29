@@ -14,6 +14,8 @@ export interface RemotePlayer {
   anim: AnimState
   /** 衣裝編號（world/outfits.ts）。 */
   outfit: number
+  /** 隊伍（0 觀戰、1 龍隊、2 虎隊）：選了隊的衣服換成隊伍顏色。 */
+  team: number
   x: number
   z: number
   heading: number
@@ -37,6 +39,8 @@ export interface LocalPlayer {
   avatar: Avatar
   /** 衣裝編號（world/outfits.ts）。 */
   outfit: number
+  /** 隊伍（0 觀戰、1 龍隊、2 虎隊）。 */
+  team: number
   anim: AnimState
   mover: MoverState
   /** 鎖住移動直到此時間（毫秒），由需要定身的動作設定。 */
@@ -77,6 +81,7 @@ export class Players {
     this.local = {
       avatar,
       outfit,
+      team: 0,
       anim: createAnimState(),
       mover: { x: SPAWN.x, z: SPAWN.z, heading: SPAWN.heading, target: null },
       lockedUntil: 0,
@@ -110,6 +115,7 @@ export class Players {
         existing.outfit = outfit
         existing.avatar.setOutfit(outfit)
       }
+      if (p.team !== undefined) this.setTeam(p.id, p.team)
       this.rename(p.id, p.name)
       this.snapTo(existing, p.x, p.z, p.heading, now)
       return existing
@@ -122,6 +128,7 @@ export class Players {
       name: p.name,
       avatar,
       outfit,
+      team: 0,
       anim: createAnimState(),
       x: p.x,
       z: p.z,
@@ -136,6 +143,7 @@ export class Players {
     }
     this.remotes.set(p.id, r)
     this.byN.set(p.n, r)
+    if (p.team !== undefined) this.setTeam(p.id, p.team)
     this.cullTimer = CULL_INTERVAL_S // 下一幀重新計算可見性
     return r
   }
@@ -288,6 +296,17 @@ export class Players {
     if (o === p.outfit) return false
     p.outfit = o
     p.avatar.setOutfit(o)
+    return true
+  }
+
+  /** 設定隊伍（0 觀戰、1 龍隊、2 虎隊；playerId 為 null 是本機玩家）：衣服換成隊伍顏色。不認得的值當觀戰。回傳是否改變。 */
+  setTeam(playerId: string | null, team: number): boolean {
+    const p = playerId === null ? this.local : this.remotes.get(playerId)
+    if (!p) return false
+    const t = team === 1 || team === 2 ? team : 0
+    if (t === p.team) return false
+    p.team = t
+    p.avatar.setTeam(t)
     return true
   }
 
