@@ -25,3 +25,28 @@ export const FOOTBALL_COURT: Court = {
   nets: [...goalParts(1).nets, ...goalParts(-1).nets],
   planes: [12.5, -12.5],
 }
+
+/** 羽球：雙打外框 13.4×6.1，網在 x = 0。器材（球拍架）在場外 +z 側。 */
+export const BADMINTON = {
+  halfLength: 6.7,
+  halfWidth: 3.05,
+  /** 發球位：得分方那一邊的 (±serveX, serveY, 0)。 */
+  serveX: 3.5,
+  serveY: 1.0,
+  /** 兩個球拍架的中心；外觀見 render/sportsProps.ts。 */
+  racks: [
+    { x: 3.5, z: 4.6 },
+    { x: -3.5, z: 4.6 },
+  ],
+  /** 球拍總數（兩架各一半）。 */
+  rackets: 8,
+} as const
+
+export const BADMINTON_COURT: Court = {
+  bounds: ARENA_BOUNDS,
+  ceiling: 12,
+  posts: [-3.05, 3.05].map((z) => ({ x: 0, z, r: 0.04, h: 1.55 })),
+  bars: [],
+  nets: [{ axis: 'x', at: 0, from: -3.05, to: 3.05, y0: 0.77, y1: 1.54, restitution: 0.1 }],
+  planes: [],
+}

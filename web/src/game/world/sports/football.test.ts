@@ -338,7 +338,7 @@ describe('共用固定資料 football-script.json', () => {
         p.x += p.vx / 60
         p.z += p.vz / 60
       }
-      for (const o of f.step(players)) outcomes.push({ step, side: o.side, by: o.by ?? null, reason: o.reason })
+      for (const o of f.step(players)) if (o.t === 'score') outcomes.push({ step, side: o.side, by: o.by ?? null, reason: o.reason })
       if (step % 30 === 29) {
         const b = f.balls[0]!
         samples.push({ step, x: b.x, y: b.y, z: b.z, frozen: b.frozen })

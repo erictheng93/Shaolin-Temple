@@ -47,21 +47,35 @@ describe('GameCore 的接線：演武場比賽（原始碼檢查）', () => {
     const i = code.indexOf(`case '${name}':`)
     return i < 0 ? '' : code.slice(i, code.indexOf('break', i))
   }
-  it('match／score／team／balls 都分派給 Sports', () => {
+  it('match／score／team／hold／balls 都分派給 Sports', () => {
     expect(caseBody('match')).toMatch(/this\.sports\.onMatch\(m\)/)
     expect(caseBody('score')).toMatch(/this\.sports\.onScore\(m\)/)
     expect(caseBody('team')).toMatch(/this\.sports\.onTeam\(m\)/)
+    expect(caseBody('hold')).toMatch(/this\.sports\.onHold\(m\)/)
     expect(caseBody('balls')).toMatch(/this\.sports\.onBalls\(m\)/)
   })
-  it('welcome 重設比賽並由快照重建隊伍；join 帶隊伍、leave 移除', () => {
+  it('welcome 重設比賽並由快照重建隊伍與 hold；join 帶隊伍與 hold、leave 移除', () => {
     expect(caseBody('welcome')).toMatch(/this\.sports\.reset\(\)/)
     expect(code.slice(code.indexOf("case 'welcome':"), code.indexOf("case 'join':")).match(/this\.sports\.snapshotTeam\(/g)).toHaveLength(2)
+    expect(code.slice(code.indexOf("case 'welcome':"), code.indexOf("case 'join':")).match(/this\.sports\.snapshotHold\(p\.id, p\.hold \?\? 0\)/g)).toHaveLength(2)
     expect(code.slice(code.indexOf("case 'join':"), code.indexOf("case 'leave':"))).toMatch(/this\.sports\.snapshotTeam\(m\.player\.id/)
+    expect(code.slice(code.indexOf("case 'join':"), code.indexOf("case 'leave':"))).toMatch(/this\.sports\.snapshotHold\(m\.player\.id, m\.player\.hold \?\? 0\)/)
     expect(code.slice(code.indexOf("case 'leave':"), code.indexOf("case 'move':"))).toMatch(/this\.sports\.remove\(m\.id\)/)
   })
   it('動作列與按動作都尊重 shown；送出時帶 data', () => {
     expect(code).toMatch(/def\.shown\?\.\(\) === false/)
     expect(code).toMatch(/a\.shown\?\.\(\) !== false/)
     expect(code).toMatch(/this\.net\.sendAction\(id, data\)/)
+  })
+  it('E 鍵在演武場先問 Sports 的次要動作；F 鍵先看 primaryHint；本機跳記到 Sports；SportsProps 建立、注入與釋放', () => {
+    const keyE = code.slice(code.indexOf("code === 'KeyE'"), code.indexOf("code === 'Space'"))
+    expect(keyE).toMatch(/this\.sports\.secondaryAction\(\)/)
+    expect(keyE).toMatch(/this\.toggleRide\(\)/)
+    const keyF = code.slice(code.indexOf("code === 'KeyF'"), code.indexOf('this.watchBattery()'))
+    expect(keyF).toMatch(/this\.sports\.primaryHint\(\)/)
+    expect(code).toMatch(/if \(id === 'jump'\) this\.sports\.jumpedAt = now/)
+    expect(code).toMatch(/new SportsProps\(this\.renderer\.scene, this\.tracker\)/)
+    expect(code).toMatch(/props: this\.sportsProps/)
+    expect(code).toMatch(/this\.sportsProps\.dispose\(\)/)
   })
 })

@@ -612,6 +612,60 @@ v5 的 `cars` 幀每台車只有一個 `bumped` 位元，不說撞到什麼。v6
 
 CPU 取樣精度為 0.01 秒，動球數字是短時間觀察值。另有一條連線在動球期間暫停讀取 1.5 秒，恢復後 16 人的累計球幀數一致。正式 Linux VPS 與手機持續遊玩尚未實測。
 
+### 演武場比賽：羽球與 `hold`（2026-11-29，後端工作指令）
+
+向下相容擴充，不升協定版本。設計見 `docs/superpowers/specs/2026-11-29-arena-sports-03-badminton-design.md`。做法同足球那一包：**TypeScript 是參考實作**，Rust 逐行對照，固定資料鎖住結果。固定資料與規則數值不要手改，要改請告訴前端由 TS 重新產生。
+
+| 要對照的 TS | 內容 | Rust 放哪裡 |
+|---|---|---|
+| `web/src/game/world/sports/badminton.ts` | `Badminton`（拿／放球拍、擊球、發球、得分）與常數 | `server/src/sports/badminton.rs` |
+| `web/src/game/world/courts.ts` 的 `BADMINTON`、`BADMINTON_COURT`；`shared/balls.json` 的 `shuttle` | 場地形狀、發球位、球拍架位置、羽毛球參數 | `server/src/sports/court.rs` |
+| `web/src/game/world/sports/match.ts` | `SPORTS[2]`（21 分、10 分鐘）；`tick` 把規則回報的 `hold` 原樣放進 msgs | `server/src/sports/mod.rs` |
+| `web/src/game/world/sports/types.ts` | `PlayerView.jumped`、`Outcome` 的 `hold` | 同上 |
+| `web/scripts/mock-server.mjs` 的 hold 部分 | 房間層：`hold` 的保存、廣播與清除時機、`jumped` | `server/src/room/arena.rs` |
+
+**與設計文件不同、以程式為準的地方**：
+
+- 球拍是 8 支的**共用池**，不分架：靠近任一個球拍架（1.5 公尺內）都能拿或放，池子空了回 `empty`。規則自己記「誰手上有拍」。
+- 出球初速由算式 `shotSpeed(kind, d, y)` 直接算出（依種類、擊球點離網的距離與高度；只有加減乘除與夾值），不做落點反推的迭代。瞄準輔助是把方向往對方半場中心拉 30%。
+- 同一隊在上一次擊球後不到 30 步（0.5 秒）內再擊到球，回 `out_of_reach`（不失分）；滿 30 步之後才判連擊 `fault`。
+- 規則回報的 `hold`（`item ≠ 0`）到達時，玩家若已不在演武場就丟棄，不可把球拍塞回離場的人手上。
+- 發球方 480 步沒發球時：對方有人持拍（在 `players` 清單裡、而且在規則的持拍名單裡）才**把發球權換給對方**（球移到對方的發球位、重新倒數）；對方沒人持拍就只重新倒數，球不動。不是讓對方到發球方的位置代發。
+- 發球一律用最大力（`shotSpeed('lift', SHOT_FAR, y)`），不看發球位離網多遠。
+- 落地以「球心高度 ≤ 半徑」判斷，不用 `ground` 事件（羽毛球落地很慢時不會觸發彈跳事件）。
+- 每一分結束後球**繼續模擬**到停住（不凍結），120 步後才到得分方的發球位懸停（凍結旗標為 1，但發球時打得到）。
+- `grab` 產生的 `hold` 結果排入佇列，在**下一次 `step`** 回報（所以 `ack ok` 比 `hold` 廣播早最多一步）。
+- 不在 `players` 清單裡的持拍者（離開演武場、斷線），下一步就從規則的持拍名單移除，球拍回到池子。
+
+#### 第 1 段：純函式與固定資料
+
+1. `Match` 要能容納第二種運動（目前 `football: Option<Football>` 寫死）：改成能分派到足球或羽球的形式（enum 或 trait 都可以），`start` 依 `layout`（1 足球、2 羽球）建立；獲勝分數與比賽長度依運動（足球 5 分／5 分鐘，羽球 21 分／10 分鐘）；`ball_at_rest` 用該運動的球參數。足球的行為與固定資料不可變。
+2. `sports/badminton.rs`：逐行對照 `badminton.ts`。測試讀 `server/tests/badminton-script.json`（格式與重播規則在檔案的 `_comment`；比足球多了 `jumped`、`remove`，`outcomes` 有 `score` 與 `hold` 兩種），容許誤差 1e-6。
+3. `ball-script.json` 的格式擴充了：每個案例可指定 `kind`（省略為 football），頂層的 `params`／`court` 同時帶足球與羽球兩種。既有足球案例的數值不變。Rust 的重播測試要跟著改，並比對兩種球的參數與兩個場地的常數。
+4. 協定：下行 `{ t:"hold", id, item }`（`item` 是 u8：0 沒有、1 羽球拍）；`PlayerSnapshot` 加 `hold`（一律輸出）。`protocol-v6.json` 已加有效與無效的向量。沒有新的上行訊息、沒有新的二進位幀。
+
+第 1 段已完成。Rust 與前端共用的 24 組羽球規則、12 組足球規則與 18 組球體物理案例均通過，協定 v6 的有效與無效向量也已驗證。另有比賽層測試從拿拍、發球走到第 21 分，檢查開賽時限、下一步的 `hold` 及勝方。
+
+#### 第 2 段：房間整合
+
+1. 每位玩家 `hold: u8`（預設 0），進快照。`Match::tick` 回報 `hold` 時，設到玩家身上並廣播給同房所有人（不分場景）。
+2. **清除 `hold`**（≠ 0 就設成 0 並廣播 `item: 0`）：玩家離開演武場、連線一斷（不等保留期）、以及**比賽結束**——不論是按鈕、切換佈置、時間到、分出勝負或演武場沒人，只要比賽從進行變成結束，就清掉所有人的 `hold`。順序：先廣播 `match`（結束），再廣播各個 `hold` 0。以 `resumeToken` 恢復後手上是空的。
+3. `PlayerView.jumped`：`jump` 動作被接受時記下時刻；組 `PlayerView` 時，距離最近一次 `jump` 不超過 650 ms 為 true。
+4. 運動動作 `hit`、`grab` 走既有的運動動作路徑（去重 → `data` 驗證 → 運動限速 → 是否在演武場 → 規則），不用另外寫。規則會回的拒絕原因多了 `no_racket`、`empty`。
+
+#### 驗收
+
+- `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test` 通過；`badminton-script.json`、擴充後的 `ball-script.json`、`football-script.json`、`protocol-v6.json` 全部通過。
+- 房間測試至少涵蓋：羽球佈置可以開賽、`endsAt` 是 10 分鐘後；拿拍後全房收到 `hold` 且進快照；沒拍擊球回 `no_racket`；第 9 個人拿拍回 `empty`；離開演武場、斷線、比賽結束（每一種結束方式）都會清 `hold` 並廣播，順序在 `match` 之後；`jump` 後 650 ms 內 `jumped` 為 true；足球的既有測試不變。
+- 與前端對接：兩個視窗連 Rust 伺服器，換成羽球、各選一隊、開賽、各拿一支球拍對打，走一遍設計文件 03 的驗收清單（第 6 項「8 支都被拿走」可用測試代替）；行為與 `npm run mock` 相同。
+
+#### 第 2 段實作與驗證（2026-11-30）
+
+玩家持拍狀態進入 `welcome` 與 `join` 快照，拿放拍時整房都會收到更新。離開演武場與斷線立即歸還；若在下一個模擬步前就重連或重新進場，會移除舊的持拍資格與待送事件。按鈕、換佈置、時間到、21 分與空場逾時共用同一個結束通知，先廣播 `match`，再逐人廣播 `hold` 歸零。只有接受的新 `jump` 會更新起跳時間，滿 650 毫秒仍可打高球。
+
+- Rust 格式檢查、Clippy 與 269 項測試通過。房間測試涵蓋跨場景廣播、8 支球拍用盡、五種結束方式的訊息順序、快速重連、慢速接收者在廣播期間斷線，以及跳躍截止時間。
+- 前端 7 個相關測試檔共 208 項通過。桌面 Chrome 雙視窗分別連本機 Rust 與 mock，驗證沒拍提示、拿放拍、雙方回擊、出界、同隊連擊，以及打滿 21 分後雙方清拍。持拍時重新整理，恢復快照保有對方的球拍；對方持拍離場後，場內的球拍數回到 8 支。
+
 ### 玩家硬碰撞與每 tick 分離（2026-11-21，後端：Task 1～3）
 
 本機驗證（Windows，rustc 1.95.0）通過 `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 和 `cargo test --locked`。後端共 213 項測試通過（合併 main 後；lib 155、gameplay 18、loadtest 2、logging 1、login 10、metrics 3、protocol 12、websocket 12）。另以本機迴路同時恢復滿房 50 條 WebSocket 連線，所有玩家都保有原本的身分與房間。

@@ -2,6 +2,7 @@
 // Rust 伺服器的房間（server/src/room.rs + server/src/sports/）行為相同。回傳的訊息就是要廣播的下行 JSON。
 import { BALL_DT, ballAtRest } from '../ball.ts'
 import { encodeBalls } from '../../net/binaryFrame.ts'
+import { Badminton, SHUTTLE } from './badminton.ts'
 import { FOOTBALL_BALL, Football } from './football.ts'
 import type { PlayerView, Sport } from './types.ts'
 
@@ -9,7 +10,7 @@ import type { PlayerView, Sport } from './types.ts'
 export const SPORTS: ReadonlyArray<{ key: string; target: number; durationMs: number; create(): Sport; params: typeof FOOTBALL_BALL } | null> = [
   null,
   { key: 'football', target: 5, durationMs: 5 * 60_000, create: () => new Football(), params: FOOTBALL_BALL },
-  null,
+  { key: 'badminton', target: 21, durationMs: 10 * 60_000, create: () => new Badminton(), params: SHUTTLE },
   null,
   null,
 ]
@@ -22,6 +23,8 @@ const STEP_MS = BALL_DT * 1000
 const MAX_CATCH_UP = 6
 
 export type MatchMsg = { t: 'match'; on: boolean; layout: number; score: [number, number]; endsAt?: number; winner?: number }
+/** 某位玩家手上的東西變了（規則回報；主機要記到玩家身上，進快照）。 */
+export type HoldMsg = { t: 'hold'; id: string; item: number }
 export type ScoreMsg = { t: 'score'; score: [number, number]; side: number; by?: string; target?: string; reason: string }
 
 export class Match {
@@ -73,8 +76,8 @@ export class Match {
    * 推進到 now。players 是規則看得到的玩家（依 n 排序），arenaOnline 是演武場的在線人數。
    * 回傳要廣播給全房的訊息，以及這次要不要送球的幀（動的時候 30 Hz、靜止或凍結 2 Hz）。
    */
-  tick(now: number, players: ReadonlyArray<PlayerView>, arenaOnline: number): { msgs: Array<MatchMsg | ScoreMsg>; sendBalls: boolean } {
-    const msgs: Array<MatchMsg | ScoreMsg> = []
+  tick(now: number, players: ReadonlyArray<PlayerView>, arenaOnline: number): { msgs: Array<MatchMsg | ScoreMsg | HoldMsg>; sendBalls: boolean } {
+    const msgs: Array<MatchMsg | ScoreMsg | HoldMsg> = []
     if (!this.on || !this.sport) return { msgs, sendBalls: false }
     if (arenaOnline > 0) this.emptySince = now
     else if (now - this.emptySince >= EMPTY_STOP_MS) return { msgs: [this.stop()!], sendBalls: false }
@@ -89,6 +92,10 @@ export class Match {
       this.simAt += STEP_MS
       this.steps++
       for (const o of this.sport.step(players)) {
+        if (o.t === 'hold') {
+          msgs.push(o)
+          continue
+        }
         if (this.score[o.side]! < 255) this.score[o.side]!++
         msgs.push({ t: 'score', score: [this.score[0], this.score[1]], side: o.side, ...(o.by ? { by: o.by } : {}), ...(o.target ? { target: o.target } : {}), reason: o.reason })
         if (this.score[o.side]! >= def.target) {

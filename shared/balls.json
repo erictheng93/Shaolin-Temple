@@ -8,5 +8,15 @@
     "rollFriction": 1.2,
     "restitutionWall": 0.6,
     "restLinger": 0.05
+  },
+  "shuttle": {
+    "radius": 0.035,
+    "gravity": 9.81,
+    "dragLinear": 0,
+    "dragQuadratic": 0.21,
+    "restitutionGround": 0.05,
+    "rollFriction": 8,
+    "restitutionWall": 0.1,
+    "restLinger": 0.1
   }
 }

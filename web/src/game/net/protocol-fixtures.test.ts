@@ -186,6 +186,17 @@ it('固定資料涵蓋運動訊息：match、team 上下行都有，score 只有
   expect(scores.some((m) => !('by' in m))).toBe(true)
 })
 
+it('固定資料涵蓋 hold（server）與帶 hold 的快照；hold 的 action 上行（grab、hit）與無效的 hold', () => {
+  const holds = fixtures.server.filter((m) => m.t === 'hold')
+  expect(holds.some((m) => 'item' in m && m.item === 1)).toBe(true)
+  expect(holds.some((m) => 'item' in m && m.item === 0)).toBe(true)
+  const snaps = (fixtures.server as Array<{ t: string; player?: { hold?: number }; players?: Array<{ hold?: number }> }>).flatMap((m) => (m.t === 'join' ? [m.player!] : (m.players ?? [])))
+  expect(snaps.some((p) => p.hold === 1)).toBe(true)
+  expect(fixtures.client.some((m) => m.t === 'action' && 'id' in m && m.id === 'grab')).toBe(true)
+  expect(fixtures.client.some((m) => m.t === 'action' && 'id' in m && m.id === 'hit')).toBe(true)
+  expect(fixtures.invalid.server.filter((v) => v.message.t === 'hold' || ('player' in v.message && 'hold' in (v.message.player as object))).length).toBeGreaterThanOrEqual(3)
+})
+
 describe('balls 二進位幀（與 Rust 共用的測試向量）', () => {
   const { balls } = fixtures.binary
 

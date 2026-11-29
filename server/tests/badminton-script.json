@@ -1,0 +1,6006 @@
+{
+ "_comment": "羽球規則 Badminton 的共用固定資料。每個案例從開賽（球懸在龍隊發球位 (3.5, 1.0, 0)、凍結）開始，players 是初始玩家（team 0 觀戰、1 龍隊、2 虎隊；x、z 是位置，vx、vz 是每秒速度；選填 jumped 布林，省略視為 false），球拍是 8 支的共用池（不分架，靠近任一個球拍架 (±3.5, 4.6) 1.5 公尺內都能拿或放）。重播規則與 football-script.json 相同：第 step 步（從 0 起算，共 steps 步）先依陣列順序套用 script 中 at === step 的項目——set 把同 n 的玩家整份換成給定資料（可改位置、速度、隊伍、jumped；該 n 不在清單中時加到清單尾端）、remove 是 n 的陣列，把這些短編號的玩家從清單移除（測持拍者離場，之後不再出現在 sport.step 的 players）、action 以該 n 的目前玩家資料呼叫 sport.action(who, action, dir)，結果（null 接受，或原因字串）依序放進 acks——然後每位玩家照自己的速度前進一步（x += vx/60、z += vz/60），再以所有玩家（依清單順序）呼叫 sport.step(players)，回報的結果記入 outcomes：t 為 'score' 時是 { step, t, side, by, reason }（side 0 龍 1 虎，by 沒有時為 null），t 為 'hold' 時是 { step, t, id, item }（item 0 放下、1 球拍）。samples 是每 30 步（step % 30 === 29）結束後的球位置與凍結旗標；ball 是最後的球狀態。數值容許誤差 1e-6，其餘（acks、outcomes、frozen）要完全相同。以前端 web/src/game/world/sports/badminton.ts 為準，更新方式：在 web/ 執行 UPDATE_FIXTURES=1 npx vitest run src/game/world/sports/badminton.test.ts。Rust 的 server/src/sports/ 必須得到相同結果。與設計文件不同、以程式為準：球拍是共用池而不是兩架各四支；出球初速由 shotSpeed(kind, d, y) 純算式算出（d 是擊球點離網的距離 |x|，y 是擊球點高度；不做落點反推的迭代）：挑球 h = 6 + 16t、v = 17 + 3t；平抽 h = 11 + 10t、v = 3 + 2.5t + 7·low（low = clamp(1.8 − y, 0, 1)）；殺球 h = 18 + 7t、v = −7 + 9t + 3·reach（reach = clamp(2.7 − y, 0, 0.5)）；t = clamp(d / 6, 0, 1)；落地以球心高度 ≤ 半徑判斷，不看 ground 事件；hold 的結果由 action 排入佇列、在下一次 sport.step 回報（同一個重播迴圈步內，action 之後的 step 就會回報）；不在 players 清單中的持拍者在下一次 step 就從持拍名單移除（同一步內 remove 之後的 grab 仍看得到他佔著球拍）；發球一律用最大力（shotSpeed('lift', SHOT_FAR, y)，d 固定 6，所以發球是 h = 22、v = 20，不看發球位離網多遠），仍有瞄準輔助；發球方 480 步沒發球時，只有 players 清單裡有對方隊（team − 1 為另一方）而且在持拍名單裡的人，發球權才換給對方：球移到對方的發球位 (±3.5, 1.0, 0)（凍結）並重新倒數 480 步；否則球留在原位、重新倒數 480 步（一個人練習時不跳來跳去）；非發球方的 hit 一律 out_of_reach；同一隊在上一次擊球後不到 30 步（REHIT_GRACE_STEPS，擊球成功時歸零、每次 step 加一）再擊到球回 out_of_reach（球不變、不失分），滿 30 步才是 fault（對方得分、球不改向），發球與對方隊不受影響。案例中的時間點是照物理軌跡算出的：龍隊從 (3.5, 1.0, 0) 發球（dir −π/2，action 在第 S 步）後球在第 i 步（i 從發球那一步起算為 0，執行第 S + i + 1 步的 action 時看到的是第 i 步結束後的位置）位於 (x, y)，例如 i=83 約 (−4.57, 2.44)（殺球高度）、i=88 約 (−4.74, 2.00)（平抽）、i=103 約 (−5.17, 0.56)（挑球），第 109 步落地於 (−5.31, 0)、最高約 4.6 公尺。虎隊在 (−5, 0) 附近接球。固定資料鎖不到的規則（Rust 只能讀碼對照）：擊球高度下限 0.1（球心低於 0.1 時軌跡上較早的點會讓它仍打得到，落地後即為 dead）、挑球與平抽的分界剛好 1.0 與平抽與殺球的分界剛好 2.3 的邊界值、瞄準輔助錐形剛好 60° 的邊界、水平距離剛好 1.6 的邊界，這些只有單元測試（badminton.test.ts）。",
+ "cases": [
+  {
+   "name": "開賽與拿放球拍：觀戰者 no_team、kick 等非 hit／grab 回 wrong_sport、離架 1.5 公尺外 out_of_reach；拿到回報 hold 1、再拿回報 hold 0；沒拍 no_racket；持拍離架仍可 out_of_reach；任一架都能放",
+   "steps": 14,
+   "players": [
+    {
+     "id": "o",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 0
+    },
+    {
+     "id": "a",
+     "n": 1,
+     "x": 3.5,
+     "z": 6.2,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "kick",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 1,
+       "x": 3.5,
+       "z": 6.09,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      }
+     ]
+    },
+    {
+     "at": 1,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 3,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 4,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 5,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 6,
+     "set": [
+      {
+       "id": "a",
+       "n": 1,
+       "x": 3.5,
+       "z": 6.2,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      }
+     ]
+    },
+    {
+     "at": 6,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 7,
+     "set": [
+      {
+       "id": "a",
+       "n": 1,
+       "x": -3.5,
+       "z": 4.6,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      }
+     ]
+    },
+    {
+     "at": 7,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 8,
+     "action": {
+      "n": 1,
+      "action": "bow",
+      "dir": 0
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": 3.5,
+     "y": 1,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": true
+    },
+    "acks": [
+     "no_team",
+     "no_team",
+     "wrong_sport",
+     "out_of_reach",
+     null,
+     "out_of_reach",
+     null,
+     "no_racket",
+     null,
+     "out_of_reach",
+     null,
+     "wrong_sport"
+    ],
+    "outcomes": [
+     {
+      "step": 1,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 3,
+      "t": "hold",
+      "id": "a",
+      "item": 0
+     },
+     {
+      "step": 5,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 7,
+      "t": "hold",
+      "id": "a",
+      "item": 0
+     }
+    ],
+    "samples": []
+   }
+  },
+  {
+   "name": "球拍是 8 支的共用池：第 9 個人 empty，有人放下後才拿得到；放下的人可以再拿",
+   "steps": 6,
+   "players": [
+    {
+     "id": "p0",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "p1",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    },
+    {
+     "id": "p2",
+     "n": 2,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "p3",
+     "n": 3,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    },
+    {
+     "id": "p4",
+     "n": 4,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "p5",
+     "n": 5,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    },
+    {
+     "id": "p6",
+     "n": 6,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "p7",
+     "n": 7,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    },
+    {
+     "id": "p8",
+     "n": 8,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 2,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 3,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 4,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 5,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 6,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 7,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 8,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 8,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 3,
+     "action": {
+      "n": 8,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 4,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": 3.5,
+     "y": 1,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": true
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     "empty",
+     null,
+     null,
+     null,
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "p0",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "p1",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "p2",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "p3",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "p4",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "p5",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "p6",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "p7",
+      "item": 1
+     },
+     {
+      "step": 1,
+      "t": "hold",
+      "id": "p0",
+      "item": 0
+     },
+     {
+      "step": 2,
+      "t": "hold",
+      "id": "p8",
+      "item": 1
+     },
+     {
+      "step": 3,
+      "t": "hold",
+      "id": "p8",
+      "item": 0
+     },
+     {
+      "step": 4,
+      "t": "hold",
+      "id": "p0",
+      "item": 1
+     }
+    ],
+    "samples": []
+   }
+  },
+  {
+   "name": "持拍者離場：remove 之後下一步才從持拍名單移除（同一步仍 empty），之後第 9 個人拿得到；回到場上的人沒有球拍",
+   "steps": 7,
+   "players": [
+    {
+     "id": "p0",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "p1",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    },
+    {
+     "id": "p2",
+     "n": 2,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "p3",
+     "n": 3,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    },
+    {
+     "id": "p4",
+     "n": 4,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "p5",
+     "n": 5,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    },
+    {
+     "id": "p6",
+     "n": 6,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "p7",
+     "n": 7,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    },
+    {
+     "id": "p8",
+     "n": 8,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 2,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 3,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 4,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 5,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 6,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 7,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "action": {
+      "n": 8,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 2,
+     "remove": [
+      0
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 8,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 3,
+     "action": {
+      "n": 8,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 4,
+     "set": [
+      {
+       "id": "p0",
+       "n": 0,
+       "x": 3.5,
+       "z": 4.6,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      }
+     ]
+    },
+    {
+     "at": 4,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 5,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": 3.5,
+     "y": 1,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": true
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     "empty",
+     "empty",
+     null,
+     "empty",
+     "no_racket"
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "p0",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "p1",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "p2",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "p3",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "p4",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "p5",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "p6",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "p7",
+      "item": 1
+     },
+     {
+      "step": 3,
+      "t": "hold",
+      "id": "p8",
+      "item": 1
+     }
+    ],
+    "samples": []
+   }
+  },
+  {
+   "name": "發球權交換（雙方都持拍）：發球方 480 步沒發，球移到對方發球位；第 479 步虎隊非發球方 out_of_reach、480 步起換龍隊 out_of_reach 而虎隊可發球；再 480 步後換回龍隊",
+   "steps": 1100,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 479,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 480,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 959,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 960,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 960,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": -5.460477283663396,
+     "y": 0.035,
+     "z": 3.840696938494833e-16,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": false
+    },
+    "acks": [
+     "no_racket",
+     null,
+     null,
+     "out_of_reach",
+     "out_of_reach",
+     "out_of_reach",
+     "out_of_reach",
+     "out_of_reach",
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 1069,
+      "t": "score",
+      "side": 0,
+      "by": "a",
+      "reason": "rally"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 59,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 89,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 119,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 149,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 179,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 209,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 239,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 269,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 299,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 329,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 359,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 389,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 419,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 449,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 479,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 509,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 539,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 569,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 599,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 629,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 659,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 689,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 719,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 749,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 779,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 809,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 839,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 869,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 899,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 929,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 959,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 989,
+      "x": -1.3012366689710286,
+      "y": 4.472032189570816,
+      "z": 2.0579366915114944e-16,
+      "frozen": false
+     },
+     {
+      "step": 1019,
+      "x": -3.453929523167401,
+      "y": 4.083921381988304,
+      "z": 2.980637636215134e-16,
+      "frozen": false
+     },
+     {
+      "step": 1049,
+      "x": -4.774454626125121,
+      "y": 1.910757689089901,
+      "z": 3.546649530400949e-16,
+      "frozen": false
+     },
+     {
+      "step": 1079,
+      "x": -5.45727933156727,
+      "y": 0.035,
+      "z": 3.8393262118654115e-16,
+      "frozen": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "發球權交換要對方持拍：虎隊沒拿拍時 480 步後球不換、重新倒數（球留在龍隊發球位）；虎隊第 700 步才拿拍，下一次倒數結束（第 959 步）才換，第 960 步虎隊發球",
+   "steps": 1300,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -3.5,
+       "z": 4.6,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 481,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 700,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 705,
+     "set": [
+      {
+       "id": "b",
+       "n": 1,
+       "x": -3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 958,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 960,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 960,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": -3.5,
+     "y": 1,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": true
+    },
+    "acks": [
+     null,
+     "no_racket",
+     "no_racket",
+     null,
+     "out_of_reach",
+     "out_of_reach",
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 700,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 1069,
+      "t": "score",
+      "side": 1,
+      "by": "b",
+      "reason": "rally"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 59,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 89,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 119,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 149,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 179,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 209,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 239,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 269,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 299,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 329,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 359,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 389,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 419,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 449,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 479,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 509,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 539,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 569,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 599,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 629,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 659,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 689,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 719,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 749,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 779,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 809,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 839,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 869,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 899,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 929,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 959,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 989,
+      "x": 1.3012366689710286,
+      "y": 4.472032189570816,
+      "z": 2.0579366915114944e-16,
+      "frozen": false
+     },
+     {
+      "step": 1019,
+      "x": 3.453929523167401,
+      "y": 4.083921381988304,
+      "z": 2.980637636215134e-16,
+      "frozen": false
+     },
+     {
+      "step": 1049,
+      "x": 4.774454626125121,
+      "y": 1.910757689089901,
+      "z": 3.546649530400949e-16,
+      "frozen": false
+     },
+     {
+      "step": 1079,
+      "x": 5.45727933156727,
+      "y": 0.035,
+      "z": 3.8393262118654115e-16,
+      "frozen": false
+     },
+     {
+      "step": 1109,
+      "x": 5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 1139,
+      "x": 5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 1169,
+      "x": 5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 1199,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 1229,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 1259,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 1289,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "發球權交換後虎隊發球：球飛向龍隊半場，虎隊得分並記 by",
+   "steps": 800,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 480,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": -3.5,
+     "y": 1,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": true
+    },
+    "acks": [
+     null,
+     null,
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 589,
+      "t": "score",
+      "side": 1,
+      "by": "b",
+      "reason": "rally"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 59,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 89,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 119,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 149,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 179,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 209,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 239,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 269,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 299,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 329,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 359,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 389,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 419,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 449,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 479,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 509,
+      "x": 1.3012366689710286,
+      "y": 4.472032189570816,
+      "z": 2.0579366915114944e-16,
+      "frozen": false
+     },
+     {
+      "step": 539,
+      "x": 3.453929523167401,
+      "y": 4.083921381988304,
+      "z": 2.980637636215134e-16,
+      "frozen": false
+     },
+     {
+      "step": 569,
+      "x": 4.774454626125121,
+      "y": 1.910757689089901,
+      "z": 3.546649530400949e-16,
+      "frozen": false
+     },
+     {
+      "step": 599,
+      "x": 5.45727933156727,
+      "y": 0.035,
+      "z": 3.8393262118654115e-16,
+      "frozen": false
+     },
+     {
+      "step": 629,
+      "x": 5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 659,
+      "x": 5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 689,
+      "x": 5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 719,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 749,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 779,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "發球一律是最大力的挑球加瞄準輔助：dir 指向側邊（−z）也被拉向對方半場",
+   "steps": 200,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -5,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": 3.141592653589793
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": -0.029704926515249135,
+     "y": 0.035,
+     "z": -8.235978161868916,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": false
+    },
+    "acks": [
+     null,
+     null,
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 111,
+      "t": "score",
+      "side": 1,
+      "by": null,
+      "reason": "out"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": 1.6825662997968074,
+      "y": 4.407799122930379,
+      "z": -4.240678633807451,
+      "frozen": false
+     },
+     {
+      "step": 59,
+      "x": 0.8057821820965357,
+      "y": 4.176499281175593,
+      "z": -6.286508241774755,
+      "frozen": false
+     },
+     {
+      "step": 89,
+      "x": 0.26686469583382844,
+      "y": 2.0909069200580626,
+      "z": -7.543982376387738,
+      "frozen": false
+     },
+     {
+      "step": 119,
+      "x": -0.023295460695966896,
+      "y": 0.035,
+      "z": -8.221022741623925,
+      "frozen": false
+     },
+     {
+      "step": 149,
+      "x": -0.029704926515249135,
+      "y": 0.035,
+      "z": -8.235978161868916,
+      "frozen": false
+     },
+     {
+      "step": 179,
+      "x": -0.029704926515249135,
+      "y": 0.035,
+      "z": -8.235978161868916,
+      "frozen": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "殺球（擊球點 2.3～2.7，離網 4.6 公尺）不做瞄準輔助：斜向 0.9 rad 出手照著 dir 飛",
+   "steps": 260,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -5,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 86,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 2.4707963267948965
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": 0.652406256266595,
+     "y": 0.035,
+     "z": -6.575496474172096,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": false
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 140,
+      "t": "score",
+      "side": 0,
+      "by": null,
+      "reason": "out"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": -1.1137208985660698,
+      "y": 4.407799122930379,
+      "z": 1.9775624857058655e-16,
+      "frozen": false
+     },
+     {
+      "step": 59,
+      "x": -3.3395171996428523,
+      "y": 4.176499281175593,
+      "z": 2.9315974961895613e-16,
+      "frozen": false
+     },
+     {
+      "step": 89,
+      "x": -3.7686037945827415,
+      "y": 2.448700118729031,
+      "z": -1.0043243287216663,
+      "frozen": false
+     },
+     {
+      "step": 119,
+      "x": -0.8323996323480872,
+      "y": 1.4753304932071092,
+      "z": -4.704406132167172,
+      "frozen": false
+     },
+     {
+      "step": 149,
+      "x": 0.45244932446262653,
+      "y": 0.035,
+      "z": -6.323519103403172,
+      "frozen": false
+     },
+     {
+      "step": 179,
+      "x": 0.652406256266595,
+      "y": 0.035,
+      "z": -6.575496474172096,
+      "frozen": false
+     },
+     {
+      "step": 209,
+      "x": 0.652406256266595,
+      "y": 0.035,
+      "z": -6.575496474172096,
+      "frozen": false
+     },
+     {
+      "step": 239,
+      "x": 0.652406256266595,
+      "y": 0.035,
+      "z": -6.575496474172096,
+      "frozen": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "殺球正向出手：過網落在龍隊半場，虎隊得分並記 by",
+   "steps": 260,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -5,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 86,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": 3.828733137059374,
+     "y": 0.035,
+     "z": 8.597161498138287e-16,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": false
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 140,
+      "t": "score",
+      "side": 1,
+      "by": "b",
+      "reason": "rally"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": -1.1137208985660698,
+      "y": 4.407799122930379,
+      "z": 1.9775624857058655e-16,
+      "frozen": false
+     },
+     {
+      "step": 59,
+      "x": -3.3395171996428523,
+      "y": 4.176499281175593,
+      "z": 2.9315974961895613e-16,
+      "frozen": false
+     },
+     {
+      "step": 89,
+      "x": -3.2834598400717705,
+      "y": 2.448700118729031,
+      "z": 4.242199315957319e-16,
+      "frozen": false
+     },
+     {
+      "step": 119,
+      "x": 1.440087580512959,
+      "y": 1.4753304932071092,
+      "z": 7.13453793057723e-16,
+      "frozen": false
+     },
+     {
+      "step": 149,
+      "x": 3.5070572598847307,
+      "y": 0.035,
+      "z": 8.400191831465865e-16,
+      "frozen": false
+     },
+     {
+      "step": 179,
+      "x": 3.828733137059374,
+      "y": 0.035,
+      "z": 8.597161498138287e-16,
+      "frozen": false
+     },
+     {
+      "step": 209,
+      "x": 3.828733137059374,
+      "y": 0.035,
+      "z": 8.597161498138287e-16,
+      "frozen": false
+     },
+     {
+      "step": 239,
+      "x": 3.828733137059374,
+      "y": 0.035,
+      "z": 8.597161498138287e-16,
+      "frozen": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "平抽（擊球點 1.0～2.3）出手方向偏 59°（錐形內）：有瞄準輔助",
+   "steps": 260,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -5,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 91,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 2.600540585471551
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": 1.3054675445753627,
+     "y": 0.035,
+     "z": -5.492899561905812,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": false
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 158,
+      "t": "score",
+      "side": 0,
+      "by": null,
+      "reason": "out"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": -1.1137208985660698,
+      "y": 4.407799122930379,
+      "z": 1.9775624857058655e-16,
+      "frozen": false
+     },
+     {
+      "step": 59,
+      "x": -3.3395171996428523,
+      "y": 4.176499281175593,
+      "z": 2.9315974961895613e-16,
+      "frozen": false
+     },
+     {
+      "step": 89,
+      "x": -4.707608299029289,
+      "y": 2.0909069200580626,
+      "z": 3.5179974312215154e-16,
+      "frozen": false
+     },
+     {
+      "step": 119,
+      "x": -1.1415714086275361,
+      "y": 2.4042567000807353,
+      "z": -3.2700290137702113,
+      "frozen": false
+     },
+     {
+      "step": 149,
+      "x": 0.5616666548444699,
+      "y": 0.7709794062926446,
+      "z": -4.817236802514192,
+      "frozen": false
+     },
+     {
+      "step": 179,
+      "x": 1.3054675445753627,
+      "y": 0.035,
+      "z": -5.492899561905812,
+      "frozen": false
+     },
+     {
+      "step": 209,
+      "x": 1.3054675445753627,
+      "y": 0.035,
+      "z": -5.492899561905812,
+      "frozen": false
+     },
+     {
+      "step": 239,
+      "x": 1.3054675445753627,
+      "y": 0.035,
+      "z": -5.492899561905812,
+      "frozen": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "平抽出手方向偏 61°（超過 60°）：不做瞄準輔助",
+   "steps": 260,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -5,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 91,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 2.6354471705114375
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": -0.7808531386616595,
+     "y": 0.035,
+     "z": -7.1449632632729045,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": false
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 158,
+      "t": "score",
+      "side": 0,
+      "by": null,
+      "reason": "out"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": -1.1137208985660698,
+      "y": 4.407799122930379,
+      "z": 1.9775624857058655e-16,
+      "frozen": false
+     },
+     {
+      "step": 59,
+      "x": -3.3395171996428523,
+      "y": 4.176499281175593,
+      "z": 2.9315974961895613e-16,
+      "frozen": false
+     },
+     {
+      "step": 89,
+      "x": -4.707608299029289,
+      "y": 2.0909069200580626,
+      "z": 3.5179974312215154e-16,
+      "frozen": false
+     },
+     {
+      "step": 119,
+      "x": -2.383598336177413,
+      "y": 2.4042567000807353,
+      "z": -4.253534387422558,
+      "frozen": false
+     },
+     {
+      "step": 149,
+      "x": -1.2680228677596683,
+      "y": 0.7709794062926446,
+      "z": -6.266085807057455,
+      "frozen": false
+     },
+     {
+      "step": 179,
+      "x": -0.7808531386616595,
+      "y": 0.035,
+      "z": -7.1449632632729045,
+      "frozen": false
+     },
+     {
+      "step": 209,
+      "x": -0.7808531386616595,
+      "y": 0.035,
+      "z": -7.1449632632729045,
+      "frozen": false
+     },
+     {
+      "step": 239,
+      "x": -0.7808531386616595,
+      "y": 0.035,
+      "z": -7.1449632632729045,
+      "frozen": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "挑球（擊球點低於 1.0）：高遠球過網落在龍隊半場",
+   "steps": 280,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -5,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 106,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": 3.2853915331872297,
+     "y": 0.035,
+     "z": 6.235204035342236e-16,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": false
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 212,
+      "t": "score",
+      "side": 1,
+      "by": "b",
+      "reason": "rally"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": -1.1137208985660698,
+      "y": 4.407799122930379,
+      "z": 1.9775624857058655e-16,
+      "frozen": false
+     },
+     {
+      "step": 59,
+      "x": -3.3395171996428523,
+      "y": 4.176499281175593,
+      "z": 2.9315974961895613e-16,
+      "frozen": false
+     },
+     {
+      "step": 89,
+      "x": -4.707608299029289,
+      "y": 2.0909069200580626,
+      "z": 3.5179974312215154e-16,
+      "frozen": false
+     },
+     {
+      "step": 119,
+      "x": -2.4085003351996392,
+      "y": 3.069894959005435,
+      "z": 4.539705178381412e-16,
+      "frozen": false
+     },
+     {
+      "step": 149,
+      "x": 0.38875288595382823,
+      "y": 4.226044860302951,
+      "z": 5.372657357439804e-16,
+      "frozen": false
+     },
+     {
+      "step": 179,
+      "x": 2.0605869826745082,
+      "y": 2.920421307664655,
+      "z": 5.870487816032814e-16,
+      "frozen": false
+     },
+     {
+      "step": 209,
+      "x": 3.0512348790544763,
+      "y": 0.26555530560491214,
+      "z": 6.165478029192364e-16,
+      "frozen": false
+     },
+     {
+      "step": 239,
+      "x": 3.2853915331872297,
+      "y": 0.035,
+      "z": 6.235204035342236e-16,
+      "frozen": false
+     },
+     {
+      "step": 269,
+      "x": 3.2853915331872297,
+      "y": 0.035,
+      "z": 6.235204035342236e-16,
+      "frozen": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "低平抽（擊球點約 1.1，向上帶）：過網落在龍隊半場，不掛網",
+   "steps": 260,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -5,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 101,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": 3.440330790562267,
+     "y": 0.035,
+     "z": 6.187740526136161e-16,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": false
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 180,
+      "t": "score",
+      "side": 1,
+      "by": "b",
+      "reason": "rally"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": -1.1137208985660698,
+      "y": 4.407799122930379,
+      "z": 1.9775624857058655e-16,
+      "frozen": false
+     },
+     {
+      "step": 59,
+      "x": -3.3395171996428523,
+      "y": 4.176499281175593,
+      "z": 2.9315974961895613e-16,
+      "frozen": false
+     },
+     {
+      "step": 89,
+      "x": -4.707608299029289,
+      "y": 2.0909069200580626,
+      "z": 3.5179974312215154e-16,
+      "frozen": false
+     },
+     {
+      "step": 119,
+      "x": -1.398014429725256,
+      "y": 2.5871386511582752,
+      "z": 4.747169702332979e-16,
+      "frozen": false
+     },
+     {
+      "step": 149,
+      "x": 1.4077902431035787,
+      "y": 2.2182602874260287,
+      "z": 5.582571097838953e-16,
+      "frozen": false
+     },
+     {
+      "step": 179,
+      "x": 3.0027403494120106,
+      "y": 0.10305456280870874,
+      "z": 6.05745217472771e-16,
+      "frozen": false
+     },
+     {
+      "step": 209,
+      "x": 3.440330790562267,
+      "y": 0.035,
+      "z": 6.187740526136161e-16,
+      "frozen": false
+     },
+     {
+      "step": 239,
+      "x": 3.440330790562267,
+      "y": 0.035,
+      "z": 6.187740526136161e-16,
+      "frozen": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "擊球水平範圍：距離 1.61 公尺打不到、1.59 公尺打得到（平抽）",
+   "steps": 260,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -5,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 91,
+     "set": [
+      {
+       "id": "b",
+       "n": 1,
+       "x": -6.351,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 91,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 91,
+     "set": [
+      {
+       "id": "b",
+       "n": 1,
+       "x": -6.331,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 91,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": 3.427851864077157,
+     "y": 0.035,
+     "z": 5.964076302169159e-16,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": false
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     "out_of_reach",
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 158,
+      "t": "score",
+      "side": 1,
+      "by": "b",
+      "reason": "rally"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": -1.1137208985660698,
+      "y": 4.407799122930379,
+      "z": 1.9775624857058655e-16,
+      "frozen": false
+     },
+     {
+      "step": 59,
+      "x": -3.3395171996428523,
+      "y": 4.176499281175593,
+      "z": 2.9315974961895613e-16,
+      "frozen": false
+     },
+     {
+      "step": 89,
+      "x": -4.707608299029289,
+      "y": 2.0909069200580626,
+      "z": 3.5179974312215154e-16,
+      "frozen": false
+     },
+     {
+      "step": 119,
+      "x": 0.12192489690728206,
+      "y": 2.4042567000807353,
+      "z": 4.980051706237885e-16,
+      "frozen": false
+     },
+     {
+      "step": 149,
+      "x": 2.4229837493510673,
+      "y": 0.7709794062926446,
+      "z": 5.664972616462498e-16,
+      "frozen": false
+     },
+     {
+      "step": 179,
+      "x": 3.427851864077157,
+      "y": 0.035,
+      "z": 5.964076302169159e-16,
+      "frozen": false
+     },
+     {
+      "step": 209,
+      "x": 3.427851864077157,
+      "y": 0.035,
+      "z": 5.964076302169159e-16,
+      "frozen": false
+     },
+     {
+      "step": 239,
+      "x": 3.427851864077157,
+      "y": 0.035,
+      "z": 5.964076302169159e-16,
+      "frozen": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "擊球高度上限：球心高 2.771 打不到、2.690 打得到（殺球）",
+   "steps": 260,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -4.5,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 82,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 83,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": -3.5,
+     "y": 1,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": true
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     "out_of_reach",
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 137,
+      "t": "score",
+      "side": 1,
+      "by": "b",
+      "reason": "rally"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": -1.1137208985660698,
+      "y": 4.407799122930379,
+      "z": 1.9775624857058655e-16,
+      "frozen": false
+     },
+     {
+      "step": 59,
+      "x": -3.3395171996428523,
+      "y": 4.176499281175593,
+      "z": 2.9315974961895613e-16,
+      "frozen": false
+     },
+     {
+      "step": 89,
+      "x": -2.412158776706329,
+      "y": 2.5965779218936937,
+      "z": 4.656964626856801e-16,
+      "frozen": false
+     },
+     {
+      "step": 119,
+      "x": 1.8030753594069007,
+      "y": 1.30260670876466,
+      "z": 7.238051123080663e-16,
+      "frozen": false
+     },
+     {
+      "step": 149,
+      "x": 3.694173738244598,
+      "y": 0.035,
+      "z": 8.396014911338832e-16,
+      "frozen": false
+     },
+     {
+      "step": 179,
+      "x": 3.92630932271026,
+      "y": 0.035,
+      "z": 8.53815696158087e-16,
+      "frozen": false
+     },
+     {
+      "step": 209,
+      "x": 3.92630932271026,
+      "y": 0.035,
+      "z": 8.53815696158087e-16,
+      "frozen": false
+     },
+     {
+      "step": 239,
+      "x": 3.92630932271026,
+      "y": 0.035,
+      "z": 8.53815696158087e-16,
+      "frozen": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "跳起來擊球：高度上限放寬到 3.1（3.157 打不到、3.082 打得到，殺球）",
+   "steps": 260,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -4.2,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 77,
+     "set": [
+      {
+       "id": "b",
+       "n": 1,
+       "x": -4.2,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2,
+       "jumped": true
+      }
+     ]
+    },
+    {
+     "at": 77,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 78,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": -3.5,
+     "y": 1,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": true
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     "out_of_reach",
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 135,
+      "t": "score",
+      "side": 1,
+      "by": "b",
+      "reason": "rally"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": -1.1137208985660698,
+      "y": 4.407799122930379,
+      "z": 1.9775624857058655e-16,
+      "frozen": false
+     },
+     {
+      "step": 59,
+      "x": -3.3395171996428523,
+      "y": 4.176499281175593,
+      "z": 2.9315974961895613e-16,
+      "frozen": false
+     },
+     {
+      "step": 89,
+      "x": -1.1887525231230425,
+      "y": 2.8228907985991394,
+      "z": 5.192482394996137e-16,
+      "frozen": false
+     },
+     {
+      "step": 119,
+      "x": 2.38766858200332,
+      "y": 1.2603221883341573,
+      "z": 7.382408724394158e-16,
+      "frozen": false
+     },
+     {
+      "step": 149,
+      "x": 4.03469663898793,
+      "y": 0.035,
+      "z": 8.3909225434402e-16,
+      "frozen": false
+     },
+     {
+      "step": 179,
+      "x": 4.168714924337161,
+      "y": 0.035,
+      "z": 8.472985075530278e-16,
+      "frozen": false
+     },
+     {
+      "step": 209,
+      "x": 4.168714924337161,
+      "y": 0.035,
+      "z": 8.472985075530278e-16,
+      "frozen": false
+     },
+     {
+      "step": 239,
+      "x": 4.168714924337161,
+      "y": 0.035,
+      "z": 8.472985075530278e-16,
+      "frozen": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "延遲補償：球飛離 1.6 公尺外後，軌跡上由新到舊第一個打得到的點出手（球從那一點出發）",
+   "steps": 260,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -3.19,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 97,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": 3.377927661504411,
+     "y": 0.035,
+     "z": 5.973323314653317e-16,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": false
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 163,
+      "t": "score",
+      "side": 1,
+      "by": "b",
+      "reason": "rally"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": -1.1137208985660698,
+      "y": 4.407799122930379,
+      "z": 1.9775624857058655e-16,
+      "frozen": false
+     },
+     {
+      "step": 59,
+      "x": -3.3395171996428523,
+      "y": 4.176499281175593,
+      "z": 2.9315974961895613e-16,
+      "frozen": false
+     },
+     {
+      "step": 89,
+      "x": -4.707608299029289,
+      "y": 2.0909069200580626,
+      "z": 3.5179974312215154e-16,
+      "frozen": false
+     },
+     {
+      "step": 119,
+      "x": -0.5691888488360228,
+      "y": 2.440263491469453,
+      "z": 4.798407342721152e-16,
+      "frozen": false
+     },
+     {
+      "step": 149,
+      "x": 2.042903813247582,
+      "y": 1.1226039571538782,
+      "z": 5.575934274294838e-16,
+      "frozen": false
+     },
+     {
+      "step": 179,
+      "x": 3.3342653875015285,
+      "y": 0.035,
+      "z": 5.960326611119871e-16,
+      "frozen": false
+     },
+     {
+      "step": 209,
+      "x": 3.377927661504411,
+      "y": 0.035,
+      "z": 5.973323314653317e-16,
+      "frozen": false
+     },
+     {
+      "step": 239,
+      "x": 3.377927661504411,
+      "y": 0.035,
+      "z": 5.973323314653317e-16,
+      "frozen": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "延遲補償視窗 18 步：軌跡上最後一個打得到的點剛好還在窗內時打得到",
+   "steps": 260,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -3.19,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 109,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": 3.377927661504411,
+     "y": 0.035,
+     "z": 5.973323314653317e-16,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": false
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 175,
+      "t": "score",
+      "side": 1,
+      "by": "b",
+      "reason": "rally"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": -1.1137208985660698,
+      "y": 4.407799122930379,
+      "z": 1.9775624857058655e-16,
+      "frozen": false
+     },
+     {
+      "step": 59,
+      "x": -3.3395171996428523,
+      "y": 4.176499281175593,
+      "z": 2.9315974961895613e-16,
+      "frozen": false
+     },
+     {
+      "step": 89,
+      "x": -4.707608299029289,
+      "y": 2.0909069200580626,
+      "z": 3.5179974312215154e-16,
+      "frozen": false
+     },
+     {
+      "step": 119,
+      "x": -2.2858542196026237,
+      "y": 2.412364811394665,
+      "z": 4.287417216817173e-16,
+      "frozen": false
+     },
+     {
+      "step": 149,
+      "x": 1.1881328677794127,
+      "y": 1.8445541665617133,
+      "z": 5.321499414431152e-16,
+      "frozen": false
+     },
+     {
+      "step": 179,
+      "x": 2.9982346699819975,
+      "y": 0.035,
+      "z": 5.860302237367734e-16,
+      "frozen": false
+     },
+     {
+      "step": 209,
+      "x": 3.377927661504411,
+      "y": 0.035,
+      "z": 5.973323314653317e-16,
+      "frozen": false
+     },
+     {
+      "step": 239,
+      "x": 3.377927661504411,
+      "y": 0.035,
+      "z": 5.973323314653317e-16,
+      "frozen": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "延遲補償視窗 18 步：晚一步窗內沒有打得到的點，out_of_reach；球落地龍隊得分",
+   "steps": 260,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -3.19,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 110,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": 3.5,
+     "y": 1,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": true
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     "out_of_reach"
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 111,
+      "t": "score",
+      "side": 0,
+      "by": "a",
+      "reason": "rally"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": -1.1137208985660698,
+      "y": 4.407799122930379,
+      "z": 1.9775624857058655e-16,
+      "frozen": false
+     },
+     {
+      "step": 59,
+      "x": -3.3395171996428523,
+      "y": 4.176499281175593,
+      "z": 2.9315974961895613e-16,
+      "frozen": false
+     },
+     {
+      "step": 89,
+      "x": -4.707608299029289,
+      "y": 2.0909069200580626,
+      "z": 3.5179974312215154e-16,
+      "frozen": false
+     },
+     {
+      "step": 119,
+      "x": -5.444206271193582,
+      "y": 0.035,
+      "z": 3.8337227533258173e-16,
+      "frozen": false
+     },
+     {
+      "step": 149,
+      "x": -5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 179,
+      "x": -5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 209,
+      "x": -5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 239,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "同隊連擊（隊友站在球的路徑上）：擊球後第 29 步 out_of_reach（球不變、不失分）、第 30 步 fault（龍隊得分）",
+   "steps": 300,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    },
+    {
+     "id": "d",
+     "n": 3,
+     "x": -3,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 3,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -5,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      },
+      {
+       "id": "d",
+       "n": 3,
+       "x": 0.2,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 91,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 120,
+     "action": {
+      "n": 3,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 121,
+     "action": {
+      "n": 3,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": 3.5,
+     "y": 1,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": true
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     null,
+     null,
+     "out_of_reach",
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "d",
+      "item": 1
+     },
+     {
+      "step": 121,
+      "t": "score",
+      "side": 0,
+      "by": null,
+      "reason": "fault"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": -1.1137208985660698,
+      "y": 4.407799122930379,
+      "z": 1.9775624857058655e-16,
+      "frozen": false
+     },
+     {
+      "step": 59,
+      "x": -3.3395171996428523,
+      "y": 4.176499281175593,
+      "z": 2.9315974961895613e-16,
+      "frozen": false
+     },
+     {
+      "step": 89,
+      "x": -4.707608299029289,
+      "y": 2.0909069200580626,
+      "z": 3.5179974312215154e-16,
+      "frozen": false
+     },
+     {
+      "step": 119,
+      "x": 0.12192489690728206,
+      "y": 2.4042567000807353,
+      "z": 4.980051706237885e-16,
+      "frozen": false
+     },
+     {
+      "step": 149,
+      "x": 2.4229837493510673,
+      "y": 0.7709794062926446,
+      "z": 5.664972616462498e-16,
+      "frozen": false
+     },
+     {
+      "step": 179,
+      "x": 3.427851864077157,
+      "y": 0.035,
+      "z": 5.964076302169159e-16,
+      "frozen": false
+     },
+     {
+      "step": 209,
+      "x": 3.427851864077157,
+      "y": 0.035,
+      "z": 5.964076302169159e-16,
+      "frozen": false
+     },
+     {
+      "step": 239,
+      "x": 3.427851864077157,
+      "y": 0.035,
+      "z": 5.964076302169159e-16,
+      "frozen": false
+     },
+     {
+      "step": 269,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 299,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "同一個人連擊：擊球後第 29 步 out_of_reach、第 30 步 fault",
+   "steps": 300,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -5,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 91,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 120,
+     "set": [
+      {
+       "id": "b",
+       "n": 1,
+       "x": 0.2,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 120,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 121,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": 3.5,
+     "y": 1,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": true
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     null,
+     "out_of_reach",
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 121,
+      "t": "score",
+      "side": 0,
+      "by": null,
+      "reason": "fault"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": -1.1137208985660698,
+      "y": 4.407799122930379,
+      "z": 1.9775624857058655e-16,
+      "frozen": false
+     },
+     {
+      "step": 59,
+      "x": -3.3395171996428523,
+      "y": 4.176499281175593,
+      "z": 2.9315974961895613e-16,
+      "frozen": false
+     },
+     {
+      "step": 89,
+      "x": -4.707608299029289,
+      "y": 2.0909069200580626,
+      "z": 3.5179974312215154e-16,
+      "frozen": false
+     },
+     {
+      "step": 119,
+      "x": 0.12192489690728206,
+      "y": 2.4042567000807353,
+      "z": 4.980051706237885e-16,
+      "frozen": false
+     },
+     {
+      "step": 149,
+      "x": 2.4229837493510673,
+      "y": 0.7709794062926446,
+      "z": 5.664972616462498e-16,
+      "frozen": false
+     },
+     {
+      "step": 179,
+      "x": 3.427851864077157,
+      "y": 0.035,
+      "z": 5.964076302169159e-16,
+      "frozen": false
+     },
+     {
+      "step": 209,
+      "x": 3.427851864077157,
+      "y": 0.035,
+      "z": 5.964076302169159e-16,
+      "frozen": false
+     },
+     {
+      "step": 239,
+      "x": 3.427851864077157,
+      "y": 0.035,
+      "z": 5.964076302169159e-16,
+      "frozen": false
+     },
+     {
+      "step": 269,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 299,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "對方隊在寬限期內照常能打：虎隊擊球後 10 步，龍隊在網前也能擊球（故意打向自己這邊，落回龍隊半場，虎隊得分且沒有 by）",
+   "steps": 300,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -5,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 91,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 101,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": -2.4,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      }
+     ]
+    },
+    {
+     "at": 101,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": -3.5,
+     "y": 1,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": true
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 142,
+      "t": "score",
+      "side": 1,
+      "by": null,
+      "reason": "rally"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": -1.1137208985660698,
+      "y": 4.407799122930379,
+      "z": 1.9775624857058655e-16,
+      "frozen": false
+     },
+     {
+      "step": 59,
+      "x": -3.3395171996428523,
+      "y": 4.176499281175593,
+      "z": 2.9315974961895613e-16,
+      "frozen": false
+     },
+     {
+      "step": 89,
+      "x": -4.707608299029289,
+      "y": 2.0909069200580626,
+      "z": 3.5179974312215154e-16,
+      "frozen": false
+     },
+     {
+      "step": 119,
+      "x": 1.4996401803715824,
+      "y": 1.5698551438516364,
+      "z": 6.628111099767001e-16,
+      "frozen": false
+     },
+     {
+      "step": 149,
+      "x": 4.292036465378526,
+      "y": 0.035,
+      "z": 8.33796068595936e-16,
+      "frozen": false
+     },
+     {
+      "step": 179,
+      "x": 4.920721503662592,
+      "y": 0.035,
+      "z": 8.722919245862568e-16,
+      "frozen": false
+     },
+     {
+      "step": 209,
+      "x": 4.920721503662592,
+      "y": 0.035,
+      "z": 8.722919245862568e-16,
+      "frozen": false
+     },
+     {
+      "step": 239,
+      "x": 4.920721503662592,
+      "y": 0.035,
+      "z": 8.722919245862568e-16,
+      "frozen": false
+     },
+     {
+      "step": 269,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 299,
+      "x": -3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "同隊連擊（超過寬限）：龍隊隊友在虎隊半場擊中龍隊自己發的球，fault；得分後 120 步內 out_of_reach；之後球在虎隊發球位，只有虎隊發得了",
+   "steps": 400,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    },
+    {
+     "id": "c",
+     "n": 2,
+     "x": 3,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 2,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -5,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      },
+      {
+       "id": "c",
+       "n": 2,
+       "x": -5,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 91,
+     "action": {
+      "n": 2,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 100,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 220,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": -3,
+       "z": -0.5,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      },
+      {
+       "id": "c",
+       "n": 2,
+       "x": 3,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      }
+     ]
+    },
+    {
+     "at": 225,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 226,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": 5.460477283663396,
+     "y": 0.035,
+     "z": 3.840696938494833e-16,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": false
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     null,
+     null,
+     "out_of_reach",
+     "out_of_reach",
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "c",
+      "item": 1
+     },
+     {
+      "step": 91,
+      "t": "score",
+      "side": 1,
+      "by": null,
+      "reason": "fault"
+     },
+     {
+      "step": 335,
+      "t": "score",
+      "side": 1,
+      "by": "b",
+      "reason": "rally"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": -1.1137208985660698,
+      "y": 4.407799122930379,
+      "z": 1.9775624857058655e-16,
+      "frozen": false
+     },
+     {
+      "step": 59,
+      "x": -3.3395171996428523,
+      "y": 4.176499281175593,
+      "z": 2.9315974961895613e-16,
+      "frozen": false
+     },
+     {
+      "step": 89,
+      "x": -4.707608299029289,
+      "y": 2.0909069200580626,
+      "z": 3.5179974312215154e-16,
+      "frozen": false
+     },
+     {
+      "step": 119,
+      "x": -5.444206271193582,
+      "y": 0.035,
+      "z": 3.8337227533258173e-16,
+      "frozen": false
+     },
+     {
+      "step": 149,
+      "x": -5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 179,
+      "x": -5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 209,
+      "x": -5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 239,
+      "x": -0.5094805964045666,
+      "y": 3.4939796391653872,
+      "z": 1.2818155053904198e-16,
+      "frozen": false
+     },
+     {
+      "step": 269,
+      "x": 2.4337031056441947,
+      "y": 4.5773841070845585,
+      "z": 2.5433416803962555e-16,
+      "frozen": false
+     },
+     {
+      "step": 299,
+      "x": 4.158778237560785,
+      "y": 3.229986060613013,
+      "z": 3.282754388902878e-16,
+      "frozen": false
+     },
+     {
+      "step": 329,
+      "x": 5.171664098967377,
+      "y": 0.5621695764823076,
+      "z": 3.7169039887284966e-16,
+      "frozen": false
+     },
+     {
+      "step": 359,
+      "x": 5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 389,
+      "x": 5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "完整一場（多分、發球權來回）：龍隊 3 分、虎隊 2 分，虎隊先得分後換虎隊發球，龍隊回擊得分後換龍隊發球；含 rally 帶 by、fault、out、非發球方 out_of_reach",
+   "steps": 1300,
+   "players": [
+    {
+     "id": "a",
+     "n": 0,
+     "x": 3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    },
+    {
+     "id": "b",
+     "n": 1,
+     "x": -3.5,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 2
+    },
+    {
+     "id": "c",
+     "n": 2,
+     "x": 3,
+     "z": 4.6,
+     "vx": 0,
+     "vz": 0,
+     "team": 1
+    }
+   ],
+   "script": [
+    {
+     "at": 0,
+     "action": {
+      "n": 0,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 1,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 0,
+     "action": {
+      "n": 2,
+      "action": "grab",
+      "dir": 0
+     }
+    },
+    {
+     "at": 1,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -5,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      },
+      {
+       "id": "c",
+       "n": 2,
+       "x": 3,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      }
+     ]
+    },
+    {
+     "at": 2,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 86,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 255,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": -3,
+       "z": -0.5,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      },
+      {
+       "id": "c",
+       "n": 2,
+       "x": 3,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      }
+     ]
+    },
+    {
+     "at": 262,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 265,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 1.5707963267948966
+     }
+    },
+    {
+     "at": 350,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 5,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      }
+     ]
+    },
+    {
+     "at": 354,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 545,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -5,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      }
+     ]
+    },
+    {
+     "at": 550,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 785,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      }
+     ]
+    },
+    {
+     "at": 790,
+     "action": {
+      "n": 0,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 860,
+     "set": [
+      {
+       "id": "c",
+       "n": 2,
+       "x": -5,
+       "z": 0,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      }
+     ]
+    },
+    {
+     "at": 874,
+     "action": {
+      "n": 2,
+      "action": "hit",
+      "dir": -1.5707963267948966
+     }
+    },
+    {
+     "at": 995,
+     "set": [
+      {
+       "id": "a",
+       "n": 0,
+       "x": 3.5,
+       "z": 4.6,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      },
+      {
+       "id": "b",
+       "n": 1,
+       "x": -3.5,
+       "z": 0.4,
+       "vx": 0,
+       "vz": 0,
+       "team": 2
+      },
+      {
+       "id": "c",
+       "n": 2,
+       "x": 3,
+       "z": 4.6,
+       "vx": 0,
+       "vz": 0,
+       "team": 1
+      }
+     ]
+    },
+    {
+     "at": 1000,
+     "action": {
+      "n": 1,
+      "action": "hit",
+      "dir": 0
+     }
+    }
+   ],
+   "expected": {
+    "ball": {
+     "x": 3.5,
+     "y": 1,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0,
+     "frozen": true
+    },
+    "acks": [
+     null,
+     null,
+     null,
+     null,
+     null,
+     "out_of_reach",
+     null,
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    "outcomes": [
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "a",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "b",
+      "item": 1
+     },
+     {
+      "step": 0,
+      "t": "hold",
+      "id": "c",
+      "item": 1
+     },
+     {
+      "step": 140,
+      "t": "score",
+      "side": 1,
+      "by": "b",
+      "reason": "rally"
+     },
+     {
+      "step": 421,
+      "t": "score",
+      "side": 0,
+      "by": "a",
+      "reason": "rally"
+     },
+     {
+      "step": 659,
+      "t": "score",
+      "side": 0,
+      "by": "a",
+      "reason": "rally"
+     },
+     {
+      "step": 874,
+      "t": "score",
+      "side": 1,
+      "by": null,
+      "reason": "fault"
+     },
+     {
+      "step": 1109,
+      "t": "score",
+      "side": 0,
+      "by": null,
+      "reason": "out"
+     }
+    ],
+    "samples": [
+     {
+      "step": 29,
+      "x": -1.1137208985660698,
+      "y": 4.407799122930379,
+      "z": 1.9775624857058655e-16,
+      "frozen": false
+     },
+     {
+      "step": 59,
+      "x": -3.3395171996428523,
+      "y": 4.176499281175593,
+      "z": 2.9315974961895613e-16,
+      "frozen": false
+     },
+     {
+      "step": 89,
+      "x": -3.2834598400717705,
+      "y": 2.448700118729031,
+      "z": 4.242199315957319e-16,
+      "frozen": false
+     },
+     {
+      "step": 119,
+      "x": 1.440087580512959,
+      "y": 1.4753304932071092,
+      "z": 7.13453793057723e-16,
+      "frozen": false
+     },
+     {
+      "step": 149,
+      "x": 3.5070572598847307,
+      "y": 0.035,
+      "z": 8.400191831465865e-16,
+      "frozen": false
+     },
+     {
+      "step": 179,
+      "x": 3.828733137059374,
+      "y": 0.035,
+      "z": 8.597161498138287e-16,
+      "frozen": false
+     },
+     {
+      "step": 209,
+      "x": 3.828733137059374,
+      "y": 0.035,
+      "z": 8.597161498138287e-16,
+      "frozen": false
+     },
+     {
+      "step": 239,
+      "x": 3.828733137059374,
+      "y": 0.035,
+      "z": 8.597161498138287e-16,
+      "frozen": false
+     },
+     {
+      "step": 269,
+      "x": -2.11386001848259,
+      "y": 2.2233928314156817,
+      "z": 5.941361620374137e-17,
+      "frozen": false
+     },
+     {
+      "step": 299,
+      "x": 1.7382445449898802,
+      "y": 4.575392277504794,
+      "z": 2.245249795310529e-16,
+      "frozen": false
+     },
+     {
+      "step": 329,
+      "x": 3.7246523927250466,
+      "y": 3.8182938415816277,
+      "z": 3.096676599696049e-16,
+      "frozen": false
+     },
+     {
+      "step": 359,
+      "x": 3.219414006327077,
+      "y": 2.3497466196080286,
+      "z": 3.9854865822117504e-16,
+      "frozen": false
+     },
+     {
+      "step": 389,
+      "x": -0.7911758152629502,
+      "y": 2.1624038756439448,
+      "z": 5.179257366572042e-16,
+      "frozen": false
+     },
+     {
+      "step": 419,
+      "x": -2.787973812626846,
+      "y": 0.2046039816582528,
+      "z": 5.773613612800462e-16,
+      "frozen": false
+     },
+     {
+      "step": 449,
+      "x": -3.427851864077157,
+      "y": 0.035,
+      "z": 5.964076302169159e-16,
+      "frozen": false
+     },
+     {
+      "step": 479,
+      "x": -3.427851864077157,
+      "y": 0.035,
+      "z": 5.964076302169159e-16,
+      "frozen": false
+     },
+     {
+      "step": 509,
+      "x": -3.427851864077157,
+      "y": 0.035,
+      "z": 5.964076302169159e-16,
+      "frozen": false
+     },
+     {
+      "step": 539,
+      "x": -3.427851864077157,
+      "y": 0.035,
+      "z": 5.964076302169159e-16,
+      "frozen": false
+     },
+     {
+      "step": 569,
+      "x": -0.2679530858803478,
+      "y": 3.9990509268276027,
+      "z": 1.615044090086266e-16,
+      "frozen": false
+     },
+     {
+      "step": 599,
+      "x": -2.845367777475226,
+      "y": 4.46135913277278,
+      "z": 2.7197920183342267e-16,
+      "frozen": false
+     },
+     {
+      "step": 629,
+      "x": -4.411992751393892,
+      "y": 2.770709196373561,
+      "z": 3.3912888092550567e-16,
+      "frozen": false
+     },
+     {
+      "step": 659,
+      "x": -5.308269508668225,
+      "y": 0.035,
+      "z": 3.7754566709362213e-16,
+      "frozen": false
+     },
+     {
+      "step": 689,
+      "x": -5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 719,
+      "x": -5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 749,
+      "x": -5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 779,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 809,
+      "x": -0.2679530858803478,
+      "y": 3.9990509268276027,
+      "z": 1.615044090086266e-16,
+      "frozen": false
+     },
+     {
+      "step": 839,
+      "x": -2.845367777475226,
+      "y": 4.46135913277278,
+      "z": 2.7197920183342267e-16,
+      "frozen": false
+     },
+     {
+      "step": 869,
+      "x": -4.411992751393892,
+      "y": 2.770709196373561,
+      "z": 3.3912888092550567e-16,
+      "frozen": false
+     },
+     {
+      "step": 899,
+      "x": -5.308269508668225,
+      "y": 0.035,
+      "z": 3.7754566709362213e-16,
+      "frozen": false
+     },
+     {
+      "step": 929,
+      "x": -5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 959,
+      "x": -5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 989,
+      "x": -5.460477283663396,
+      "y": 0.035,
+      "z": 3.840696938494833e-16,
+      "frozen": false
+     },
+     {
+      "step": 1019,
+      "x": -2.0157305633308034,
+      "y": 3.9990509268276027,
+      "z": 3.4632953522281262,
+      "frozen": false
+     },
+     {
+      "step": 1049,
+      "x": -1.0004371758701074,
+      "y": 4.46135913277278,
+      "z": 5.8323132563030855,
+      "frozen": false
+     },
+     {
+      "step": 1079,
+      "x": -0.38331336500745977,
+      "y": 2.770709196373561,
+      "z": 7.272268814982595,
+      "frozen": false
+     },
+     {
+      "step": 1109,
+      "x": -0.030252653449143338,
+      "y": 0.035,
+      "z": 8.096077141952,
+      "frozen": false
+     },
+     {
+      "step": 1139,
+      "x": 0.02970492651525053,
+      "y": 0.035,
+      "z": 8.235978161868916,
+      "frozen": false
+     },
+     {
+      "step": 1169,
+      "x": 0.02970492651525053,
+      "y": 0.035,
+      "z": 8.235978161868916,
+      "frozen": false
+     },
+     {
+      "step": 1199,
+      "x": 0.02970492651525053,
+      "y": 0.035,
+      "z": 8.235978161868916,
+      "frozen": false
+     },
+     {
+      "step": 1229,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 1259,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     },
+     {
+      "step": 1289,
+      "x": 3.5,
+      "y": 1,
+      "z": 0,
+      "frozen": true
+     }
+    ]
+   }
+  }
+ ]
+}

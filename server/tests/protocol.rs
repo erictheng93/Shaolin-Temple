@@ -17,14 +17,13 @@ fn shared_frontend_fixtures_round_trip() {
         let mut expected = value.clone();
         if let Some(players) = expected.get_mut("players").and_then(|v| v.as_array_mut()) {
             for player in players {
-                player
-                    .as_object_mut()
-                    .unwrap()
-                    .entry("team")
-                    .or_insert(serde_json::json!(0));
+                let player = player.as_object_mut().unwrap();
+                player.entry("team").or_insert(serde_json::json!(0));
+                player.entry("hold").or_insert(serde_json::json!(0));
             }
         }
         if let Some(player) = expected.get_mut("player").and_then(|v| v.as_object_mut()) {
+            player.entry("hold").or_insert(serde_json::json!(0));
             player.entry("team").or_insert(serde_json::json!(0));
         }
         assert_eq!(normalize(actual), normalize(expected));

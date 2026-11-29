@@ -1,15 +1,16 @@
 /// <reference types="node" />
 import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { BALL_DT, ballAtRest, stepBall, type Ball, type StepEvents } from './ball'
-import { FOOTBALL_COURT } from './courts'
+import { BALL_DT, ballAtRest, stepBall, type Ball, type BallParams, type Court, type StepEvents } from './ball'
+import { BADMINTON_COURT, FOOTBALL_COURT } from './courts'
+import { SHUTTLE } from './sports/badminton'
 import { FOOTBALL_BALL } from './sports/football'
 
 const at = (x: number, y: number, z: number, vx = 0, vy = 0, vz = 0): Ball => ({ x, y, z, vx, vy, vz })
-const run = (b: Ball, steps: number) => {
+const run = (b: Ball, steps: number, params: BallParams = FOOTBALL_BALL, court: Court = FOOTBALL_COURT) => {
   const events: Array<StepEvents & { step: number }> = []
   for (let i = 0; i < steps; i++) {
-    const ev = stepBall(b, BALL_DT, FOOTBALL_BALL, FOOTBALL_COURT)
+    const ev = stepBall(b, BALL_DT, params, court)
     if (ev.ground || ev.net || ev.crossX) events.push({ step: i, ...ev })
   }
   return events
@@ -72,6 +73,8 @@ describe('stepBall', () => {
 
 interface Case {
   name: string
+  /** 省略視為 football。 */
+  kind?: 'football' | 'shuttle'
   ball: Ball
   steps: number
   expected?: { ball: Ball; events: Array<StepEvents & { step: number }> }
@@ -82,21 +85,23 @@ describe('共用固定資料 ball-script.json', () => {
   const file = JSON.parse(readFileSync(FIXTURE, 'utf8')) as { _comment: string; params: unknown; court: unknown; cases: Case[] }
   const play = (c: Case) => {
     const ball = { ...c.ball }
-    return { events: run(ball, c.steps), ball }
+    const shuttle = c.kind === 'shuttle'
+    return { events: run(ball, c.steps, shuttle ? SHUTTLE : FOOTBALL_BALL, shuttle ? BADMINTON_COURT : FOOTBALL_COURT), ball }
   }
   if (process.env.UPDATE_FIXTURES === '1') {
     it('寫回預期結果', () => {
-      file.params = FOOTBALL_BALL
-      file.court = FOOTBALL_COURT
+      file.params = { football: FOOTBALL_BALL, shuttle: SHUTTLE }
+      file.court = { football: FOOTBALL_COURT, badminton: BADMINTON_COURT }
       for (const c of file.cases) c.expected = play(c)
       writeFileSync(FIXTURE, JSON.stringify(file, null, 1) + '\n')
     })
     return
   }
   it('參數與場地和程式裡的相同（Rust 也比對自己的常數）', () => {
-    expect(file.params).toEqual(FOOTBALL_BALL)
-    expect(file.court).toEqual(JSON.parse(JSON.stringify(FOOTBALL_COURT)))
+    expect(file.params).toEqual({ football: FOOTBALL_BALL, shuttle: SHUTTLE })
+    expect(file.court).toEqual(JSON.parse(JSON.stringify({ football: FOOTBALL_COURT, badminton: BADMINTON_COURT })))
     expect(file.cases.length).toBeGreaterThanOrEqual(8)
+    expect(file.cases.filter((c) => c.kind === 'shuttle').length).toBeGreaterThanOrEqual(6)
   })
   it.each(file.cases.map((c) => [c.name, c] as const))('%s', (_, c) => {
     const r = play(c)

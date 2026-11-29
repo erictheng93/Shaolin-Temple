@@ -59,8 +59,9 @@ export interface GameplayApi {
   /**
    * 演武場的比賽：current() 是人在演武場而且比賽進行中時的運動 key（'football'…），否則 null（運動動作的 shown 用它）；
    * aimDir() 是此刻的出手方向（弧度，與 heading 同定義）：有搖桿或方向鍵輸入時取輸入的世界方向，沒有就是角色面向。
+   * holding() 是自己手上拿的東西（hold：0 沒有、1 羽球拍）；nearRack() 是本機離任一球拍架 RACK_REACH 內（只看距離）。
    */
-  sport: { current(): string | null; aimDir(): number }
+  sport: { current(): string | null; aimDir(): number; holding(): number; nearRack(): boolean }
 }
 
 /**
