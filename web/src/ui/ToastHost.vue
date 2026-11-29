@@ -25,6 +25,11 @@ defineProps<{ toasts: Array<{ id: number; text: string }> }>()
   z-index: 70;
 }
 
+/* 橫向矮畫面：右側欄（選隊、比賽、場地）佔到離底約 160px，提示移到它上方才不會貼在一起 */
+@media (orientation: landscape) and (max-height: 500px) {
+  .toasts { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 170px); }
+}
+
 .toast {
   padding: 10px 16px;
   font-size: 0.9rem;
