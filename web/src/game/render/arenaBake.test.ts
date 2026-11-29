@@ -23,7 +23,7 @@ describe('演武場烘焙', () => {
   })
 
   it('接收者都有 uv1；圖集的 uv1 在 (0, 1) 內', () => {
-    expect(bake.receivers.length).toBeGreaterThan(5)
+    expect(bake.receivers.length).toBe(5) // 鋪石、草地、石、紅牆、瓦
     for (const { mesh, kind } of bake.receivers) {
       const uv1 = mesh.geometry.attributes.uv1!
       expect(uv1.count).toBe(mesh.geometry.attributes.position!.count)
@@ -53,8 +53,14 @@ describe('演武場烘焙', () => {
   it('遠景與場地佈置不接收烘焙、不與接收烘焙的材質共用', () => {
     const receivers = new Set(bake.receivers.map((r) => r.mesh))
     const baked = new Set<THREE.Material>([...bake.atlasMaterials, ...bake.groundMaterials])
-    const far = arena.root.children.filter((o) => o.name.startsWith('arena-'))
+    const named = arena.root.children.filter((o) => o.name.startsWith('arena-')) as THREE.Mesh[]
+    // 牆邊的樹只擋光（影子烘在地面與牆上），與外圈樹林同一個幾何與材質
+    const near = named.find((o) => o.name === 'arena-near-trees')!
+    expect(bake.occluders).toEqual([near])
+    expect(baked.has(near.material as THREE.Material)).toBe(false)
+    const far = named.filter((o) => o !== near)
     expect(far.length).toBe(2)
+    expect((far.find((o) => o.name === 'arena-trees')!.material)).toBe(near.material)
     for (const o of far as THREE.Mesh[]) {
       expect(receivers.has(o)).toBe(false)
       expect(baked.has(o.material as THREE.Material)).toBe(false)
