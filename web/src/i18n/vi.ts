@@ -68,6 +68,11 @@ const vi: Record<MessageKey, string> = {
   'zone.courtyard': 'Sân chùa',
   'zone.hall': 'Thiếu Lâm Tự',
   'zone.arena': 'Võ trường',
+  'arena.button': 'Sân',
+  'arena.layout.empty': 'Sân trống',
+  'arena.layout.football': 'Bóng đá',
+  'arena.layout.badminton': 'Cầu lông',
+  'arena.changed': 'Sân đổi thành: {name}',
   'zone.entered': 'Vào {zone}',
   'zone.returned': 'Trở ra {zone}',
 

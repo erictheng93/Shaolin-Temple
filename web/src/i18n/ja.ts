@@ -68,6 +68,11 @@ const ja: Record<MessageKey, string> = {
   'zone.courtyard': '境内',
   'zone.hall': '少林寺',
   'zone.arena': '演武場',
+  'arena.button': '場地',
+  'arena.layout.empty': '空き地',
+  'arena.layout.football': 'サッカー',
+  'arena.layout.badminton': 'バドミントン',
+  'arena.changed': '場地が変わりました：{name}',
   'zone.entered': '{zone}に入りました',
   'zone.returned': '{zone}に戻りました',
 

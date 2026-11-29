@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
 import type { QualityPreset } from '../core/settings'
+import { ARENA_LAYOUTS, normalizeArenaLayout } from '../world/arena'
+import { buildArenaLayout } from './arenaLayouts'
 import { mergeStatic } from './mergeStatic'
 import type { ResourceTracker } from './ResourceTracker'
 import { canopyGeometry, SURFACE_SPECS, texBox, type SurfaceSpec } from './TempleScene'
@@ -165,12 +167,23 @@ export function buildArenaScene(
   })
   mergeStatic(root, tracker, (o) => o === ground)
 
+  /** 各佈置的群組（empty 為 null），屬於佈置的東西都在群組裡，地面上沒有任何固定的線。 */
+  const layouts = new Map<number, THREE.Group | null>()
 
   return {
     root,
     walkSurface: ground,
-    // 佈置之後才加
-    setLayout() {},
+    setLayout(n) {
+      const id = normalizeArenaLayout(n)
+      // 第一次用到才建構；之後只切換可見性
+      if (!layouts.has(id)) {
+        const g = buildArenaLayout(ARENA_LAYOUTS[id]!.key, tracker)
+        if (g) root.add(g)
+        layouts.set(id, g)
+      }
+      for (const [k, g] of layouts) if (g) g.visible = k === id
+      onChange()
+    },
     dispose() {
       disposed = true
     },

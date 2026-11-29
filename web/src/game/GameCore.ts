@@ -23,6 +23,8 @@ import { ResourceTracker } from './render/ResourceTracker'
 import { buildHallScene, type HallScene } from './render/HallScene'
 import { IncenseSystem } from './render/IncenseSystem'
 import { buildArenaScene, type ArenaScene } from './render/ArenaScene'
+import { ArenaState } from './core/arenaState'
+import { ARENA_LAYOUTS } from './world/arena'
 import { HALL_ENV, OUTDOOR_ENV, SceneRenderer } from './render/SceneRenderer'
 import { buildTempleScene, type TempleScene } from './render/TempleScene'
 import { CarFleet } from './render/CarFleet'
@@ -111,6 +113,8 @@ export interface UiState {
   chat: ChatEntry[]
   stats: Array<{ key: string; label: string; value: string | number }>
   ride: RideUi
+  /** 演武場的佈置與可選清單；只在演武場時非 null。 */
+  arena: { layout: number; layouts: Array<{ id: number; label: string }> } | null
   /**
    * pos：本機玩家的場景與座標（取整到 0.1 公尺），只在開啟「顯示效能資訊」時帶出；
    * 沒開時為 null，走路不會讓 UiState 的內容改變而多推送。
@@ -177,6 +181,14 @@ export class GameCore {
   private hall: HallScene | null = null
   /** 演武場：第一次走進去時才建立。 */
   private arena: ArenaScene | null = null
+  /** 演武場目前的佈置（全房共用，不論人在哪個場景都記住；場景還沒建立時建立後套用）。 */
+  private readonly arenaState = new ArenaState((n) => {
+    this.arena?.setLayout(n)
+    this.wake()
+    this.pushUi(true)
+  })
+  /** welcome 之後補送的 arena 不提示（performance.now() 的截止時間）。 */
+  private arenaQuietUntil = 0
   private zone: ZoneId = 'courtyard'
   /** 各場景的顯示設定：新增場景只要在這裡加一筆。 */
   private readonly zoneViews: Record<ZoneId, ZoneView> = {
@@ -201,6 +213,7 @@ export class GameCore {
         if (!this.arena) {
           this.arena = buildArenaScene(this.renderer.renderer, this.tracker, this.assetPreset(), () => this.wake())
           this.renderer.scene.add(this.arena.root)
+          this.arena.setLayout(this.arenaState.layout)
         }
         return this.arena
       },
@@ -549,6 +562,15 @@ export class GameCore {
   /** 手動開關廟會時段（暫時的功能）：送出與目前相反的狀態，畫面等伺服器廣播才變。 */
   toggleFair(): void {
     if (this.net.enabled && this.selfId !== null) this.net.sendFair(this.sessionClosed())
+  }
+
+  /** 切換演武場佈置：連線時以伺服器廣播為準、不先套用；離線模式直接套用。 */
+  setArenaLayout(n: number): void {
+    if (this.net.enabled) {
+      if (this.selfId !== null) this.net.sendArena(n)
+      return
+    }
+    if (this.arenaState.set(n)) this.toast('arena.changed', { name: t(ARENA_LAYOUTS[this.arenaState.layout]!.label) })
   }
 
   /** 開關領車視窗。 */
@@ -1253,6 +1275,9 @@ export class GameCore {
         }
         this.vehicles.onWelcome(m.cars ?? [])
         this.fairOverride = null
+        // 伺服器佈置為 0 時不補送，所以先歸零；補送的 arena 約在同時抵達，不提示
+        this.arenaQuietUntil = performance.now() + 1000
+        this.arenaState.reset()
         // 快照帶進來的動作已直接套到角色上（不經 actionPerformed，不補播聲音、不補效果）；另外通知玩法，例如合力敲鐘要分組、對齊。
         this.events.emit('snapshotActions', { actions: snapshotActions })
         break
@@ -1325,6 +1350,12 @@ export class GameCore {
       case 'fair':
         this.fairOverride = m.open
         this.pushUi(true)
+        break
+      case 'arena':
+        // 只提示收到當下人在演武場的玩家；welcome 後的補送、走進演武場都不提示
+        if (this.arenaState.set(m.layout) && this.zone === 'arena' && performance.now() > this.arenaQuietUntil) {
+          this.toast('arena.changed', { name: t(ARENA_LAYOUTS[this.arenaState.layout]!.label) })
+        }
         break
       case 'cars':
         this.vehicles.onCars(m.ack, m.cars, performance.now())
@@ -1614,6 +1645,7 @@ export class GameCore {
       chat: this.chatLog,
       stats: [...this.stats].map(([key, s]) => ({ key, label: t(s.label), value: s.value })),
       ride: curRide,
+      arena: curZone === 'arena' ? { layout: this.arenaState.layout, layouts: ARENA_LAYOUTS.map((l) => ({ id: l.id, label: t(l.label) })) } : null,
       perf: {
         fps: curFps,
         frameMs: curFrameMs,

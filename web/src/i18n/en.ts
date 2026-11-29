@@ -68,6 +68,11 @@ const en: Record<MessageKey, string> = {
   'zone.courtyard': 'Courtyard',
   'zone.hall': 'Shaolin Temple',
   'zone.arena': 'Training Ground',
+  'arena.button': 'Field',
+  'arena.layout.empty': 'Open ground',
+  'arena.layout.football': 'Football',
+  'arena.layout.badminton': 'Badminton',
+  'arena.changed': 'Field changed to: {name}',
   'zone.entered': 'Entering {zone}',
   'zone.returned': 'Back to the {zone}',
 

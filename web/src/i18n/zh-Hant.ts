@@ -71,6 +71,11 @@ const zhHant = {
   'zone.courtyard': '庭院',
   'zone.hall': '少林寺',
   'zone.arena': '演武場',
+  'arena.button': '場地',
+  'arena.layout.empty': '空場',
+  'arena.layout.football': '足球',
+  'arena.layout.badminton': '羽球',
+  'arena.changed': '場地換成：{name}',
   'zone.entered': '進入 {zone}',
   'zone.returned': '回到{zone}',
 
