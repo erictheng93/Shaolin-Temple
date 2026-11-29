@@ -93,7 +93,7 @@ function texBoxWithout(w: number, h: number, d: number, tile: number, face: numb
  * 曲面屋頂：簷口為 w×d 的矩形（y=0），向上收到 rw×rd 的矩形（y=h；rd=0 為正脊，rw=rd=0 為攢尖）。
  * 坡面下緩上陡，四角依 lift 起翹成飛簷。UV 以公尺為單位，v 沿坡面向上。
  */
-function hipRoof(w: number, d: number, h: number, rw: number, rd: number, lift: number, tile: number): THREE.BufferGeometry {
+export function hipRoof(w: number, d: number, h: number, rw: number, rd: number, lift: number, tile: number): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry()
   const pos: number[] = []
   const uv: number[] = []

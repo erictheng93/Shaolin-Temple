@@ -195,6 +195,8 @@ Vue 管理選單、音量設定、房間資訊、個人計數與連線提示。�
 
 swiftshader 的幀時間沒有參考價值，手機 GPU 的幀率、發熱與耗電尚未量測。
 
+- **演武場（2026-11-29）**：同一套流程、同一個太陽，`npm run bake:lightmaps` 預設烘焙所有場景，`-- arena`／`-- courtyard` 只烘焙一個（`scripts/bake-lightmaps.mjs` 的 `SCENES` 表；Blender 腳本多收一個場景名參數；`build-textures.mjs` 的第二個參數是檔名前綴，只重編碼該場景）。差別只有：地面貼圖投影範圍是 `ARENA_GROUND_BOUNDS`（x ∈ [-42, 28]、z ∈ [-24, 26]，涵蓋圍牆與牆外的樹，最長的影子約 15 公尺朝 -x、-z）、檔名 `arena_{atlas,ground}_{1k,512}.ktx2`、指紋在 `arenaBake.generated.ts`（`arenaBake.test.ts` 比對）。`prepareLightmapUvs`／`collectBakeSetup` 的 `groundBounds` 參數預設是庭院的範圍，庭院的指紋因此不變。接收者是牆內鋪石、牆外草地（兩者都是地面類）、牆、山門、樹幹與樹冠（依材質合併後 5 個）；佈置（`arenaLayouts.ts`）與遠景不烘焙。遠景（遠山、山門後面庭院的鋪石與主殿剪影、牆外的樹林）是兩個 Mesh（頂點色合併的一個、樹林的一個 InstancedMesh），不投影、不接收、不進指紋；演武場靜態部分共 9 個 draw call。圖集 texel 約 4.2 公分（1k）。
+
 ### 殿內場景（少林寺）
 
 - 兩個場景（zone）：`courtyard`（庭院）與 `hall`（殿內），定義在 `src/game/world/zones.ts`：各自的可走範圍、障礙物、出生點、出入口、鏡頭距離與室內鏡頭邊界。場景建模、碰撞與（未來的）伺服器驗證都以此為準。

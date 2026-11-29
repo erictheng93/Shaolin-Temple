@@ -3,7 +3,7 @@
 //   assets/lightmaps/*.png → public/lightmaps/*.ktx2（庭院烘焙貼圖，RGBA 線性：RGB = AO、A = 太陽可見度）
 //   assets/statues/*.png   → public/statues/*.ktx2（殿內神像的底色 sRGB 與法線，由 process-statues 產生）
 //   assets/backdrops/*.png → public/backdrops/*.ktx2（殿門兩側的景 sRGB＋alpha，由 capture-doorway 產生）
-// 用法：node scripts/build-textures.mjs [textures|lightmaps|statues|backdrops]（不給參數全部都做）。
+// 用法：node scripts/build-textures.mjs [textures|lightmaps|statues|backdrops] [檔名前綴]（不給參數全部都做；前綴例如 arena_ 只編碼演武場的烘焙貼圖）。
 // 需要 Khronos KTX-Software 的 ktx 執行檔：放在 PATH，或以環境變數 KTX 指定路徑。
 // ponytail: 全部用 ETC1S，下載量與 JPG 相近；法線若看得出色塊再改 UASTC（下載量約 4 倍）。
 import { execFileSync } from 'node:child_process'
@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 
 const ktx = process.env.KTX ?? 'ktx'
 const only = process.argv[2]
+const prefix = process.argv[3] ?? ''
 
 
 const jobs = [
@@ -61,7 +62,7 @@ for (const job of jobs) {
   const out = fileURLToPath(new URL(`../public/${job.name}/`, import.meta.url))
   if (!existsSync(src)) continue
   mkdirSync(out, { recursive: true })
-  for (const name of readdirSync(src).filter((f) => f.endsWith(job.ext))) {
+  for (const name of readdirSync(src).filter((f) => f.endsWith(job.ext) && f.startsWith(prefix))) {
     execFileSync(ktx, [...job.args(name), join(src, name), join(out, name.slice(0, -job.ext.length) + '.ktx2')], { stdio: 'inherit' })
     console.log(name)
   }
