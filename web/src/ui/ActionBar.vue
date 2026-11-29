@@ -29,6 +29,8 @@ watch(
 
 // 按鈕超出寬度（窄螢幕）時可橫向捲動：在還有按鈕的那一側邊緣淡出，提示可以滑動。
 const nav = ref<HTMLElement | null>(null)
+// 動作平常收在左側，按「動作」鈕才向右展開。
+const open = ref(false)
 const fadeLeft = ref(false)
 const fadeRight = ref(false)
 function updateFade() {
@@ -58,44 +60,55 @@ const progress = (a: UiAction) => (a.readyAt > now.value ? (a.readyAt - now.valu
 </script>
 
 <template>
-  <nav
-    v-if="actions.length"
-    ref="nav"
-    class="bar"
-    :class="{ 'fade-left': fadeLeft, 'fade-right': fadeRight }"
-    :aria-label="t('actions.label')"
-    @scroll.passive="updateFade"
-  >
+  <nav v-if="actions.length" class="bar" :class="{ open }" :aria-label="t('actions.label')">
     <button
-      v-for="a in actions"
-      :key="a.id"
       type="button"
-      class="action"
-      :class="{ unavailable: a.unavailable }"
-      :disabled="!a.unavailable && progress(a) > 0"
-      :aria-disabled="a.unavailable ? 'true' : undefined"
-      :title="a.unavailable"
-      :style="{ '--p': a.unavailable ? 0 : progress(a) }"
-      @click="$emit('perform', a.id)"
+      class="action toggle"
+      :aria-expanded="open"
+      aria-controls="action-items"
+      @click="open = !open"
     >
-      <span class="ring" aria-hidden="true" />
-      <span v-if="a.glyph" class="glyph" aria-hidden="true">{{ a.glyph }}</span>
-      <span class="label">{{ a.label }}</span>
+      <span class="label">{{ t('actions.label') }}</span>
+      <span class="chevron" aria-hidden="true">›</span>
     </button>
+    <div
+      id="action-items"
+      ref="nav"
+      class="items"
+      :class="{ 'fade-left': fadeLeft, 'fade-right': fadeRight }"
+      :inert="!open"
+      @scroll.passive="updateFade"
+    >
+      <button
+        v-for="a in actions"
+        :key="a.id"
+        type="button"
+        class="action"
+        :class="{ unavailable: a.unavailable }"
+        :disabled="!a.unavailable && progress(a) > 0"
+        :aria-disabled="a.unavailable ? 'true' : undefined"
+        :title="a.unavailable"
+        :style="{ '--p': a.unavailable ? 0 : progress(a) }"
+        @click="$emit('perform', a.id)"
+      >
+        <span class="ring" aria-hidden="true" />
+        <span v-if="a.glyph" class="glyph" aria-hidden="true">{{ a.glyph }}</span>
+        <span class="label">{{ a.label }}</span>
+      </button>
+    </div>
   </nav>
 </template>
 
 <style scoped>
 .bar {
+  --gap: 10px;
+  --size: 64px;
   position: absolute;
-  left: 50%;
+  left: calc(12px + env(safe-area-inset-left));
   bottom: max(16px, env(safe-area-inset-bottom));
-  transform: translateX(-50%);
   display: flex;
-  gap: 10px;
   padding: 8px;
-  max-width: calc(100% - 24px);
-  overflow-x: auto;
+  max-width: calc(100% - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
   border-radius: 999px;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -105,22 +118,50 @@ const progress = (a: UiAction) => (a.readyAt > now.value ? (a.readyAt - now.valu
   overscroll-behavior-x: contain;
 }
 
-.bar::-webkit-scrollbar {
+.items {
+  display: flex;
+  gap: var(--gap);
+  /* 收合時寬度為 0；展開時最多到列的剩餘寬度，放不下時橫向捲動 */
+  max-width: 0;
+  opacity: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  transition: max-width 0.3s ease, opacity 0.2s, margin-left 0.3s ease;
+}
+
+.bar.open .items {
+  max-width: 100vw;
+  margin-left: var(--gap);
+  opacity: 1;
+}
+
+.items::-webkit-scrollbar {
   display: none;
 }
 
+.chevron {
+  font-size: 1rem;
+  line-height: 1;
+  transition: transform 0.3s;
+}
+
+.bar.open .chevron {
+  transform: rotate(180deg);
+}
+
 /* 還有按鈕在畫面外的一側淡出 */
-.bar.fade-right {
+.items.fade-right {
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
   mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
 }
 
-.bar.fade-left {
+.items.fade-left {
   -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent);
   mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent);
 }
 
-.bar.fade-left.fade-right {
+.items.fade-left.fade-right {
   -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent);
   mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent);
 }
@@ -132,8 +173,8 @@ const progress = (a: UiAction) => (a.readyAt > now.value ? (a.readyAt - now.valu
   place-items: center;
   align-content: center;
   gap: 2px;
-  width: 64px;
-  height: 64px;
+  width: var(--size);
+  height: var(--size);
   border-radius: 50%;
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.06);
@@ -196,39 +237,28 @@ const progress = (a: UiAction) => (a.readyAt > now.value ? (a.readyAt - now.valu
 /* 手機直式：五個按鈕在 390 寬（含 360 寬）排得下；更窄時可橫向捲動 */
 @media (max-width: 420px) {
   .bar {
-    gap: 8px;
+    --gap: 8px;
+    --size: 60px;
     padding: 7px;
-  }
-
-  .action {
-    width: 60px;
-    height: 60px;
   }
 }
 
 @media (max-width: 370px) {
   .bar {
-    gap: 6px;
-  }
-
-  .action {
-    width: 56px;
-    height: 56px;
+    --gap: 6px;
+    --size: 56px;
   }
 }
 
-/* 橫向矮畫面：按鈕縮小（仍 ≥ 44px），兩側讓給搖桿提示圈（左）與說話、上車鈕（右），放不下時橫向捲動 */
+/* 橫向矮畫面：按鈕縮小（仍 ≥ 44px），左側讓給搖桿提示圈、右側讓給說話與上車鈕，放不下時橫向捲動 */
 @media (orientation: landscape) and (max-height: 500px) {
   .bar {
+    --gap: 8px;
+    --size: 52px;
+    left: calc(160px + env(safe-area-inset-left));
     bottom: max(12px, env(safe-area-inset-bottom));
-    gap: 8px;
     padding: 6px;
-    max-width: calc(100% - 2 * (160px + max(env(safe-area-inset-left), env(safe-area-inset-right))));
-  }
-
-  .action {
-    width: 52px;
-    height: 52px;
+    max-width: calc(100% - 320px - env(safe-area-inset-left) - env(safe-area-inset-right));
   }
 }
 </style>
