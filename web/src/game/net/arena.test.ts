@@ -10,7 +10,7 @@ describe('演武場佈置協定', () => {
 
   it('isArenaLayout（上行）只接受範圍內的整數', () => {
     for (const ok of [0, 2]) expect(isArenaLayout(ok)).toBe(true)
-    for (const bad of [-1, 3, 1.5, NaN, '1', null, undefined, true]) expect(isArenaLayout(bad)).toBe(false)
+    for (const bad of [-1, ARENA_LAYOUT_COUNT, 1.5, NaN, '1', null, undefined, true]) expect(isArenaLayout(bad)).toBe(false)
   })
 
   it('下行寬鬆（0～255 的整數），其餘整則忽略；上行原樣編碼', () => {
@@ -75,7 +75,7 @@ describe('NetworkClient.sendArena', () => {
     last().receive(welcome)
     client.sendArena(1)
     expect(arenas(last())).toEqual([{ t: 'arena', layout: 1 }])
-    client.sendArena(3)
+    client.sendArena(ARENA_LAYOUT_COUNT)
     client.sendArena(-1)
     expect(arenas(last())).toHaveLength(1)
   })

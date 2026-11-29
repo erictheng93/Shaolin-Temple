@@ -101,8 +101,8 @@ pub enum ClientMessage {
     },
 }
 
-/// 演武場佈置數量（空場、足球、羽球）。與前端 `ARENA_LAYOUT_COUNT` 相同，由固定資料 `tests/protocol-v6.json` 的 `arenaLayoutCount` 鎖住。
-pub const ARENA_LAYOUT_COUNT: u8 = 3;
+/// 演武場佈置數量（空場、足球、羽球、籃球、排球）。與前端 `ARENA_LAYOUT_COUNT` 相同，由固定資料 `tests/protocol-v6.json` 的 `arenaLayoutCount` 鎖住。
+pub const ARENA_LAYOUT_COUNT: u8 = 5;
 
 /// 碰碰車種類數量（4 款）。由固定資料 `tests/protocol-v6.json` 的 `kindCount` 鎖住。
 pub const KIND_COUNT: u8 = 4;

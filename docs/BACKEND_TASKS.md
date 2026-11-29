@@ -520,7 +520,7 @@ v5 的 `cars` 幀每台車只有一個 `bumped` 位元，不說撞到什麼。v6
 
 - 場景 `arena`（`world.rs` 的 `ARENA`，`ZONES` 第三筆）：可走範圍 x ±18、z ±12，沒有障礙物；`spawn` (0, -10, heading 0)。數值抄自前端 `world/zones.ts`，改時兩邊與 mock 一起改。
 - 出入口：庭院山門前的可走範圍南緣（x ±2.2、z 17.2～18）→ 演武場 (0, -10, 0)；演武場北側（x ±2.2、z -12～-11.3）→ 庭院 (0, 15.8, π)。場景切換驗證沿用 `switch_zone`（依出入口表）。車輛只在庭院，不受影響。
-- 佈置編號 `0..ARENA_LAYOUT_COUNT-1`（目前 3：空場、足球、羽球；`protocol.rs` 與前端 `protocol.ts` 各一份，由固定資料的 `arenaLayoutCount` 鎖住；mock 另有一份手動同步；新增只能加在尾端）。
+- 佈置編號 `0..ARENA_LAYOUT_COUNT-1`（目前 5：空場、足球、羽球、籃球、排球；`protocol.rs` 與前端 `protocol.ts` 各一份，由固定資料的 `arenaLayoutCount` 鎖住；mock 另有一份手動同步；新增只能加在尾端）。
 - 上行 `{ t:'arena', layout: n }`：不是範圍內的整數＝無效訊息。限速與 `outfit`、`fair` 共用額度。
 - 房間記住 `arena_layout`（預設 0）。只接受**目前在演武場**的玩家送的、且與目前不同的值，否則靜默丟棄。演武場沒人時也保留，房間結束或伺服器重啟歸零。**任何在場內的玩家都能切，沒有權限檢查**（與 `fair` 一樣是暫時的做法）。
 - 下行 `{ t:'arena', layout }` 廣播給同房所有人（含本人、不分場景）；佈置不是 0 時，新進與恢復的連線在 `welcome` 之後（`fair` 補送之後）補收一則。

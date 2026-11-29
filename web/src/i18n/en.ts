@@ -72,6 +72,8 @@ const en: Record<MessageKey, string> = {
   'arena.layout.empty': 'Open ground',
   'arena.layout.football': 'Football',
   'arena.layout.badminton': 'Badminton',
+  'arena.layout.basketball': 'Basketball',
+  'arena.layout.volleyball': 'Volleyball',
   'arena.changed': 'Field changed to: {name}',
   'zone.entered': 'Entering {zone}',
   'zone.returned': 'Back to the {zone}',

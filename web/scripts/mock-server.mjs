@@ -86,7 +86,7 @@ const takeChatToken = (p) => takeToken(p, 'chat')
 const OUTFIT_COUNT = 8
 // 演武場佈置：編號 0..ARENA_LAYOUT_COUNT-1（與 protocol.ts 的 ARENA_LAYOUT_COUNT 相同，改時兩邊一起改，固定資料的 arenaLayoutCount 只鎖住 protocol.ts 與 Rust；這裡同樣不能 import protocol.ts）。
 // 只接受在演武場的玩家送的、與目前不同的值；沒人時也保留，重啟歸零。
-const ARENA_LAYOUT_COUNT = 3
+const ARENA_LAYOUT_COUNT = 5
 let arenaLayout = 0
 const validOutfit = (v) => Number.isInteger(v) && v >= 0 && v < OUTFIT_COUNT
 const RESUME_GRACE_MS = 30_000

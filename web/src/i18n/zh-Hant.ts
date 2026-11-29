@@ -75,6 +75,8 @@ const zhHant = {
   'arena.layout.empty': '空場',
   'arena.layout.football': '足球',
   'arena.layout.badminton': '羽球',
+  'arena.layout.basketball': '籃球',
+  'arena.layout.volleyball': '排球',
   'arena.changed': '場地換成：{name}',
   'zone.entered': '進入 {zone}',
   'zone.returned': '回到{zone}',

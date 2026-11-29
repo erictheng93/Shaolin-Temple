@@ -54,7 +54,54 @@ function badmintonGeometry(): THREE.BufferGeometry {
   return merge(parts)
 }
 
-/** 合併前統一屬性（RingGeometry 與 BoxGeometry 都有 position／normal／uv，且皆有索引）。 */
+/** 貼地圓弧：圓心 (cx, cz)、半徑 r，從角度 start 起畫 length（0 朝 +x，逆時針看是往 -z）。 */
+const arc = (cx: number, cz: number, r: number, start: number, length: number) =>
+  new THREE.RingGeometry(r - LINE_W / 2, r + LINE_W / 2, 48, 1, start, length).rotateX(-Math.PI / 2).translate(cx, LINE_H + 0.004, cz)
+
+/** 籃球場 28×15：中線與中圈、兩端的禁區、罰球半圓、三分線；籃架在底線外，籃板與籃框伸進場內。 */
+function basketballGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = []
+  rectLines(0, 0, 28, 15, parts)
+  parts.push(line(0, 0, LINE_W, 15), arc(0, 0, 1.8, 0, Math.PI * 2))
+  // 三分線：離籃框中心 6.75 的弧，兩側在離邊線 0.9 處改成直線
+  const a = Math.asin(6.6 / 6.75)
+  const cornerLen = 1.575 + 6.75 * Math.cos(a)
+  for (const side of [-1, 1]) {
+    const base = side * 14
+    const hoop = side * (14 - 1.575)
+    // 禁區 5.8×4.9 與罰球半圓（朝場內）
+    rectLines(base - side * 2.9, 0, 5.8, 4.9, parts)
+    parts.push(arc(base - side * 5.8, 0, 1.8, side < 0 ? -Math.PI / 2 : Math.PI / 2, Math.PI))
+    parts.push(arc(hoop, 0, 6.75, side < 0 ? -a : Math.PI - a, a * 2))
+    for (const z of [-6.6, 6.6]) parts.push(line(base - (side * cornerLen) / 2, z, cornerLen, LINE_W))
+    // 籃架：柱子在底線外 1 公尺，橫臂伸到籃板（離底線 1.2），籃框高 3.05
+    parts.push(bar(base + side, 1.6, 0, 0.18, 3.2, 0.18))
+    parts.push(bar(base - side * 0.1, 3.2, 0, 2.2, 0.14, 0.14))
+    parts.push(bar(base - side * 1.2, 3.5, 0, 0.05, 1.05, 1.8))
+    parts.push(new THREE.TorusGeometry(0.225, 0.02, 6, 24).rotateX(Math.PI / 2).translate(hoop, 3.05, 0))
+  }
+  return merge(parts)
+}
+
+/** 排球場 18×9：中線、兩條攻擊線（離中線 3）；網柱在邊線外 0.5，網頂高 2.43。 */
+function volleyballGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = []
+  rectLines(0, 0, 18, 9, parts)
+  for (const x of [0, -3, 3]) parts.push(line(x, 0, LINE_W, 9))
+  for (const z of [-5, 5]) parts.push(bar(0, 1.275, z, 0.1, 2.55, 0.1))
+  parts.push(bar(0, 2.4, 0, 0.05, 0.07, 10))
+  return merge(parts)
+}
+
+/** 各佈置的線與器材，以及半透明網面（中心高度、網高、沿 z 的寬度；沒有網的為 null）。 */
+const LAYOUT_PARTS: Record<Exclude<ArenaLayoutDef['key'], 'empty'>, { body: () => THREE.BufferGeometry; net: [number, number, number] | null }> = {
+  football: { body: footballGeometry, net: null },
+  badminton: { body: badmintonGeometry, net: [1.15, 0.77, 6.1] },
+  basketball: { body: basketballGeometry, net: null },
+  volleyball: { body: volleyballGeometry, net: [1.9, 1, 10] },
+}
+
+/** 合併前統一屬性（RingGeometry、TorusGeometry 與 BoxGeometry 都有 position／normal／uv，且皆有索引）。 */
 function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const g = mergeGeometries(parts, false)!
   for (const p of parts) p.dispose()
@@ -63,20 +110,21 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 
 /**
  * 各佈置的外觀（只有看得見，沒有碰撞）。'empty' 回傳 null。
- * 幾何依材質合併：場地線與器材一個 draw call，羽球網面再一個（半透明）。材質是這裡另建的，不與庭院共用。
+ * 幾何依材質合併：場地線與器材一個 draw call，有網的佈置網面再一個（半透明）。材質是這裡另建的，不與庭院共用。
  */
 export function buildArenaLayout(key: ArenaLayoutDef['key'], tracker: ResourceTracker): THREE.Group | null {
   if (key === 'empty') return null
   const group = new THREE.Group()
   group.name = `arena-layout-${key}`
   const white = tracker.trackMaterial(new THREE.MeshStandardMaterial({ color: '#f4f1e8', roughness: 0.8 }))
-  const body = new THREE.Mesh(tracker.track(key === 'football' ? footballGeometry() : badmintonGeometry()), white)
-  group.add(body)
-  if (key === 'badminton') {
+  const parts = LAYOUT_PARTS[key]
+  group.add(new THREE.Mesh(tracker.track(parts.body()), white))
+  if (parts.net) {
+    const [y, h, w] = parts.net
     const netMat = tracker.trackMaterial(
       new THREE.MeshBasicMaterial({ color: '#e8e8e8', transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }),
     )
-    group.add(new THREE.Mesh(tracker.track(bar(0, 1.15, 0, 0.02, 0.77, 6.1)), netMat))
+    group.add(new THREE.Mesh(tracker.track(bar(0, y, 0, 0.02, h, w)), netMat))
   }
   group.traverse((o) => {
     o.matrixAutoUpdate = false

@@ -72,6 +72,8 @@ const vi: Record<MessageKey, string> = {
   'arena.layout.empty': 'Sân trống',
   'arena.layout.football': 'Bóng đá',
   'arena.layout.badminton': 'Cầu lông',
+  'arena.layout.basketball': 'Bóng rổ',
+  'arena.layout.volleyball': 'Bóng chuyền',
   'arena.changed': 'Sân đổi thành: {name}',
   'zone.entered': 'Vào {zone}',
   'zone.returned': 'Trở ra {zone}',

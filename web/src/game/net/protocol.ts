@@ -200,8 +200,8 @@ export type ServerMessage =
   /** 演武場佈置被切換（同房所有人；佈置不是 0 時 welcome 之後也補送一則）。 */
   | { t: 'arena'; layout: number }
 
-/** 演武場佈置數量（空場、足球、羽球）：編號 0..ARENA_LAYOUT_COUNT-1，與 Rust 的 ARENA_LAYOUT_COUNT 由固定資料鎖住。 */
-export const ARENA_LAYOUT_COUNT = 3
+/** 演武場佈置數量（空場、足球、羽球、籃球、排球）：編號 0..ARENA_LAYOUT_COUNT-1，與 Rust 的 ARENA_LAYOUT_COUNT 由固定資料鎖住。 */
+export const ARENA_LAYOUT_COUNT = 5
 
 /** 上行（arena）只送這種值，伺服器同樣嚴格驗證。 */
 export const isArenaLayout = (v: unknown): v is number =>

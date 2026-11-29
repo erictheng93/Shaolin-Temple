@@ -3,7 +3,7 @@ import { ARENA_LAYOUT_COUNT } from '../net/protocol'
 
 export interface ArenaLayoutDef {
   id: number
-  key: 'empty' | 'football' | 'badminton'
+  key: 'empty' | 'football' | 'badminton' | 'basketball' | 'volleyball'
   label: MessageKey
 }
 
@@ -12,6 +12,8 @@ export const ARENA_LAYOUTS: readonly ArenaLayoutDef[] = [
   { id: 0, key: 'empty', label: 'arena.layout.empty' },
   { id: 1, key: 'football', label: 'arena.layout.football' },
   { id: 2, key: 'badminton', label: 'arena.layout.badminton' },
+  { id: 3, key: 'basketball', label: 'arena.layout.basketball' },
+  { id: 4, key: 'volleyball', label: 'arena.layout.volleyball' },
 ]
 
 /** 不認得的編號（之後新增佈置時的舊分頁）當作空場。 */

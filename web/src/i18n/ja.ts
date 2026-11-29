@@ -72,6 +72,8 @@ const ja: Record<MessageKey, string> = {
   'arena.layout.empty': '空き地',
   'arena.layout.football': 'サッカー',
   'arena.layout.badminton': 'バドミントン',
+  'arena.layout.basketball': 'バスケットボール',
+  'arena.layout.volleyball': 'バレーボール',
   'arena.changed': '場地が変わりました：{name}',
   'zone.entered': '{zone}に入りました',
   'zone.returned': '{zone}に戻りました',
