@@ -338,7 +338,15 @@ pub fn zone(id: &str) -> Option<&'static Zone> {
 ///
 /// 索引就是 action 二進位幀的動作編號（協定的一部分）：只能在尾端新增（舊客戶端收到不認得的編號會整則忽略），
 /// 改順序或刪除要升協定版本。
-pub const ACTIONS: [&str; 6] = ["bow", "prostrate", "chant", "chant_end", "incense", "bell"];
+pub const ACTIONS: [&str; 7] = [
+    "bow",
+    "prostrate",
+    "chant",
+    "chant_end",
+    "incense",
+    "bell",
+    "jump",
+];
 const _: () = assert!(ACTIONS.len() <= 256);
 
 /// 動作在清單中的索引（action 幀的動作編號）；不在清單內為 `None`。

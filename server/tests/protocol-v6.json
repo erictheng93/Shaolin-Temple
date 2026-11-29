@@ -3644,7 +3644,8 @@
         "chant",
         "chant_end",
         "incense",
-        "bell"
+        "bell",
+        "jump"
       ],
       "valid": [
         {
@@ -3730,6 +3731,20 @@
             "id": "bell",
             "startedAtLow": 3785838567
           }
+        },
+        {
+          "name": "跳躍（jump）",
+          "input": {
+            "n": 3,
+            "id": "jump",
+            "startedAt": 1794787202024
+          },
+          "hex": "030306e853a7e1",
+          "decoded": {
+            "n": 3,
+            "id": "jump",
+            "startedAtLow": 3785839592
+          }
         }
       ],
       "invalid": [
@@ -3754,8 +3769,8 @@
           "hex": "03ff00004ca7e1"
         },
         {
-          "name": "未知動作編號 6（對照表之外）",
-          "hex": "030006004ca7e1"
+          "name": "未知動作編號 7（對照表之外）",
+          "hex": "030007004ca7e1"
         },
         {
           "name": "未知動作編號 255",

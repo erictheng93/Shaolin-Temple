@@ -16,7 +16,7 @@ const en: Record<MessageKey, string> = {
   'entry.enter': 'Enter the temple',
   'entry.preparing': 'Preparing…',
   'entry.hintPointer': 'Click the ground to walk · Drag to look around · Pinch or scroll to zoom',
-  'entry.hintKeys': 'Keyboard: WASD / arrow keys',
+  'entry.hintKeys': 'Keyboard: WASD / arrow keys, Space to jump',
   'entry.namePlaceholder': 'Leave blank for a random Dharma name',
   'entry.shuffleName': 'Pick another Dharma name',
   'entry.enterAsGuest': 'Enter as a guest',
@@ -52,6 +52,7 @@ const en: Record<MessageKey, string> = {
   'action.chantEnd': 'Rise',
   'action.incense': 'Offer incense',
   'action.bell': 'Ring bell',
+  'action.jump': 'Jump',
   'stat.worship': 'Devotions',
 
   'reason.prostrateInHall': 'Prostrations are made on a cushion in the main hall.',

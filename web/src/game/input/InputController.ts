@@ -136,6 +136,8 @@ export class InputController {
   private onKeyDown = (e: KeyboardEvent): void => {
     if (this.isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return
     if (!e.repeat) this.cb.onKey?.(e.code)
+    // 空白鍵是跳躍：擋掉捲動頁面與「按下焦點所在的按鈕」（按鈕在 keyup 觸發，所以 keyup 也要擋）
+    if (e.code === 'Space') e.preventDefault()
     if (!(e.code in MOVE_KEYS)) return
     e.preventDefault()
     if (!this.keys.has(e.code)) {
@@ -145,6 +147,7 @@ export class InputController {
   }
 
   private onKeyUp = (e: KeyboardEvent): void => {
+    if (e.code === 'Space' && !this.isTyping(e)) e.preventDefault()
     if (this.keys.delete(e.code)) this.cb.onActivity()
   }
 
