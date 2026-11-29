@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use temple_server::{
     ServerOptions, app_with_options,
     protocol::{
-        BatchKind, FRAME_ACTION, OUTFIT_COUNT, PROTOCOL_VERSION, decode_action, decode_batch,
-        unwrap_started_at,
+        BatchKind, FRAME_ACTION, FRAME_BALLS, OUTFIT_COUNT, PROTOCOL_VERSION, decode_action,
+        decode_balls, decode_batch, unwrap_started_at,
     },
     room::RoomConfig,
 };
@@ -71,6 +71,10 @@ fn batch_json(raw: &[u8]) -> Value {
         let a = decode_action(raw).expect("valid action frame");
         return json!({ "t": "action", "n": a.n, "id": a.id, "startedAtLow": a.started_at_low });
     }
+    if raw.first() == Some(&FRAME_BALLS) {
+        let (time_low, balls) = decode_balls(raw).expect("valid balls frame");
+        return json!({ "t": "balls", "timeLow": time_low, "balls": balls });
+    }
     let (kind, m) = decode_batch(raw).expect("valid binary frame");
     let t = match kind {
         BatchKind::Moves => "moves",
@@ -84,8 +88,10 @@ fn batch_json(raw: &[u8]) -> Value {
 }
 /// 讀到第一則 `t` 為 `kind` 的訊息（途中的 join 等訊息略過）。
 async fn recv_kind(ws: &mut Ws, kind: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        let message = recv(ws, Duration::from_secs(5)).await.expect(kind);
+        let wait = deadline.checked_duration_since(Instant::now()).expect(kind);
+        let message = recv(ws, wait).await.expect(kind);
         if message["t"] == kind {
             return message;
         }
@@ -747,5 +753,108 @@ async fn websocket_walking_into_standing_player_pushes_them_over_wire() {
     assert!(
         dist >= temple_server::collide::MIN_DIST - temple_server::collide::TOLERANCE - 1e-4,
         "A 與 B 最終距離應 >= 0.45，實際為 {dist}"
+    );
+}
+
+#[tokio::test]
+async fn football_match_team_and_action_limits_over_websocket() {
+    let server = server_with(options()).await;
+    let mut a = connect(&server).await;
+    let me = hello(&mut a, None).await;
+    // 依出生點到山門的距離累積移動額度，走到山門才可入場。
+    sleep(Duration::from_millis(1500)).await;
+    send(&mut a, position("stop", 0.0, 17.3)).await;
+    send(
+        &mut a,
+        json!({"t":"zone","zone":"arena","x":0,"z":0,"heading":0}),
+    )
+    .await;
+    assert_eq!(recv_kind(&mut a, "zone").await["zone"], "arena");
+    let mut yard = connect(&server).await;
+    hello(&mut yard, None).await;
+
+    send(&mut a, json!({"t":"arena","layout":1})).await;
+    send(&mut a, json!({"t":"match","on":true})).await;
+    let started = recv_kind(&mut a, "match").await;
+    assert_eq!(started["on"], true);
+    assert_eq!(started["score"], json!([0, 0]));
+    assert!(started["endsAt"].as_u64().is_some());
+    assert_eq!(recv_kind(&mut yard, "match").await, started);
+    assert_eq!(recv_kind(&mut a, "balls").await["balls"][0]["id"], 0);
+
+    for (id, data) in [("array", json!([])), ("extra", json!({"dir":0,"power":1}))] {
+        send(
+            &mut a,
+            json!({"t":"action","id":"kick","reqId":id,"data":data}),
+        )
+        .await;
+        assert_eq!(
+            recv_kind(&mut a, "ack").await,
+            json!({"t":"ack","reqId":id,"ok":false,"reason":"unsupported_data"})
+        );
+    }
+    // 四次觀戰者的踢球都被規則拒絕、都扣額度；同一 reqId 的重送沿用原回覆。
+    for id in ["k0", "k0", "k1", "k2", "k3", "k4"] {
+        send(
+            &mut a,
+            json!({"t":"action","id":"kick","reqId":id,"data":{"dir":0}}),
+        )
+        .await;
+    }
+    send(&mut a, json!({"t":"action","id":"bow","reqId":"bow"})).await;
+    for (id, reason) in [
+        ("k0", "no_team"),
+        ("k0", "no_team"),
+        ("k1", "no_team"),
+        ("k2", "no_team"),
+        ("k3", "no_team"),
+        ("k4", "rate_limited"),
+    ] {
+        assert_eq!(
+            recv_kind(&mut a, "ack").await,
+            json!({"t":"ack","reqId":id,"ok":false,"reason":reason})
+        );
+    }
+    assert_eq!(
+        recv_kind(&mut a, "ack").await,
+        json!({"t":"ack","reqId":"bow","ok":true})
+    );
+
+    send(&mut a, json!({"t":"team","team":2})).await;
+    for ws in [&mut a, &mut yard] {
+        assert_eq!(
+            recv_kind(ws, "team").await,
+            json!({"t":"team","id":me.id,"team":2})
+        );
+    }
+    assert!(
+        collect(&mut yard, Duration::from_millis(550))
+            .await
+            .iter()
+            .all(|m| m["t"] != "balls")
+    );
+    drop(a);
+    assert_eq!(
+        recv_kind(&mut yard, "team").await,
+        json!({"t":"team","id":me.id,"team":0})
+    );
+    let mut resumed = connect(&server).await;
+    let again = hello(&mut resumed, Some(&me.token)).await;
+    assert_eq!(again.id, me.id);
+    let own = again.welcome["players"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == me.id)
+        .unwrap();
+    assert_eq!(own["team"], 0);
+    // 先收到場地，再收到帶同一個截止時刻的比賽狀態。
+    assert_eq!(
+        recv(&mut resumed, Duration::from_secs(2)).await.unwrap()["t"],
+        "arena"
+    );
+    assert_eq!(
+        recv(&mut resumed, Duration::from_secs(2)).await.unwrap(),
+        started
     );
 }

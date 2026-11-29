@@ -48,6 +48,13 @@ export interface GameActionDef {
   endAction?: string
   /** 不顯示在動作列（例如只用來結束其他動作的「起身」）。 */
   hidden?: boolean
+  /**
+   * 現在要不要出現（動作列與按鍵）：回傳 false 時和 hidden 一樣不列出、按了也不執行。
+   * 用於只在某種比賽進行中才有的運動動作；狀態改變時由擁有者要求重新推送 UiState。
+   */
+  shown?: () => boolean
+  /** 送出時附帶的資料（上行 action 的 data）。只有運動動作可帶，內容是 { dir }。 */
+  data?: () => Record<string, unknown>
 }
 
 export class ActionRegistry {

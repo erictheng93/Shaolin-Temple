@@ -2,6 +2,7 @@
 # 不 import 前端或 Rust 的任何程式；要增修向量時改這個腳本，執行後把輸出貼回固定資料的 "binary"。
 # 協定版本 5 新增 cars 幀（0x04），原本未知的 0x04 標籤改成 0x05。
 # 協定版本 6：cars 旗標的 bit 5–6 由單一撞擊位元改為 2 位元撞擊種類 bump（0 沒撞、1 wall、2 tree、3 car），bit 7 保留。
+# balls 幀（0x05，v6 的向下相容擴充，不升版）：原本未知的 0x05 標籤改成 0x06；動作編號尾端加 kick、hit、shoot、grab。
 # 用法：python server/tests/protocol-v6-vectors.py > binary.json
 import json, math, struct, sys
 PI = math.pi
@@ -41,7 +42,7 @@ entry = enc('moves', [[0, 0, 0, 0, 0]])[1:].hex()
 invalid = [
     {'name': '空的幀', 'hex': ''},
     {'name': '未知幀型 0x00', 'hex': '00'},
-    {'name': '未知幀型 0x05', 'hex': '05' + entry},
+    {'name': '未知幀型 0x06', 'hex': '06' + entry},
     {'name': '未知幀型 0x7b（JSON 的「{」）', 'hex': '7b'},
     {'name': '長度不是 1 + 6N（少 1 byte）', 'hex': '01' + entry[:-2]},
     {'name': '長度不是 1 + 6N（多 1 byte）', 'hex': '02' + entry + '00'},
@@ -51,7 +52,7 @@ invalid = [
 ]
 
 # ---- action（0x03，協定版本 3）----
-CODES = ['bow', 'prostrate', 'chant', 'chant_end', 'incense', 'bell', 'jump']
+CODES = ['bow', 'prostrate', 'chant', 'chant_end', 'incense', 'bell', 'jump', 'kick', 'hit', 'shoot', 'grab']
 WRAP = 2 ** 32
 def enc_action(n, action, started_at):
     return bytes([3, n, CODES.index(action)]) + struct.pack('<I', int(math.floor(started_at)) % WRAP)
@@ -71,6 +72,10 @@ action_cases = [
     ('上香（incense），startedAt mod 2^32 = 2^32 − 1', 7, 'incense', K - 1),
     ('敲鐘（bell）', 12, 'bell', T + 999),
     ('跳躍（jump）', 3, 'jump', T + 2024),
+    ('踢球（kick）', 5, 'kick', T + 3000),
+    ('擊球（hit）', 6, 'hit', T + 3001),
+    ('出手（shoot）', 7, 'shoot', T + 3002),
+    ('拿取（grab）', 8, 'grab', T + 3003),
 ]
 action_valid = []
 for name, n, action, started_at in action_cases:
@@ -211,10 +216,48 @@ cars_invalid = [
     ]).hex()},
 ]
 
+# ---- balls（0x05）：表頭 6 bytes（幀型、球數、伺服器時間低 32 位元）+ 每顆球 16 bytes ----
+def enc_balls(now, balls):
+    out = bytes([5, len(balls)]) + struct.pack('<I', int(math.floor(now)) % WRAP)
+    for b in balls:
+        held = b['holder'] != 255
+        out += bytes([b['id'], (1 if held else 0) | (2 if b['frozen'] else 0), b['holder'], 0])
+        out += struct.pack('<hHh', qc(b['x']), max(0, qc(b['y'])), qc(b['z']))
+        out += struct.pack('<hhh', q_vel(b['vx']), q_vel(b['vy']), q_vel(b['vz']))
+    return out
+def dec_ball(b):
+    return {'id': b['id'], 'frozen': b['frozen'], 'holder': b['holder'],
+            'x': qc(b['x']) / 100.0, 'y': max(0, qc(b['y'])) / 100.0, 'z': qc(b['z']) / 100.0,
+            'vx': q_vel(b['vx']) / 100.0, 'vy': q_vel(b['vy']) / 100.0, 'vz': q_vel(b['vz']) / 100.0}
+def ball(id=0, frozen=False, holder=255, x=0.0, y=0.11, z=0.0, vx=0.0, vy=0.0, vz=0.0):
+    return {'id': id, 'frozen': frozen, 'holder': holder, 'x': x, 'y': y, 'z': z, 'vx': vx, 'vy': vy, 'vz': vz}
+balls_cases = [
+    ('空幀（比賽剛結束）', T, []),
+    ('中圈凍結的足球', T + 16, [ball(frozen=True)]),
+    ('飛行中：x=-12.34, y=1.5, z=7.49, v=(10.24, 2.5, -6.01)', T + 33, [ball(x=-12.34, y=1.5, z=7.49, vx=10.24, vy=2.5, vz=-6.01)]),
+    ('兩顆球，第二顆被 n=5 持有；時間剛好是 2^32 的倍數', K, [ball(id=0, x=1.0, z=2.0), ball(id=1, holder=5, x=-3.0, y=1.2, z=4.0)]),
+    ('速度超過上限時夾在 ±30 m/s，y 為負時夾在 0', T + 50, [ball(vx=45.0, vy=-99.0, vz=30.0, y=-0.2)]),
+    ('四顆球（上限）', T + 66, [ball(id=i, x=float(i)) for i in range(4)]),
+]
+balls_valid = [{'name': name, 'input': {'at': now, 'balls': bs}, 'hex': enc_balls(now, bs).hex(),
+                'decoded': {'timeLow': now % WRAP, 'balls': [dec_ball(b) for b in bs]}} for name, now, bs in balls_cases]
+one_ball = enc_balls(0, [ball()])[6:]
+balls_invalid = [
+    {'name': '只有幀型', 'hex': '05'},
+    {'name': '表頭不完整（5 bytes）', 'hex': '0500000000'},
+    {'name': '球數 1 但沒有內容', 'hex': '050100000000'},
+    {'name': '球數 0 但多了一顆球的內容', 'hex': '050000000000' + one_ball.hex()},
+    {'name': '5 顆球（超過上限 4）', 'hex': '050500000000' + one_ball.hex() * 5},
+    {'name': 'x 超出 ±100 公尺（10001 公分）', 'hex': '050100000000' + one_ball[:4].hex() + struct.pack('<h', 10001).hex() + one_ball[6:].hex()},
+    {'name': 'y 超出 100 公尺（10001 公分）', 'hex': '050100000000' + one_ball[:6].hex() + struct.pack('<H', 10001).hex() + one_ball[8:].hex()},
+    {'name': 'vx 超出 ±30 m/s（3001）', 'hex': '050100000000' + one_ball[:10].hex() + struct.pack('<h', 3001).hex() + one_ball[12:].hex()},
+]
+
 sys.stdout.reconfigure(encoding='utf-8')
 print(json.dumps({
     'valid': valid,
     'invalid': invalid,
     'action': {'codes': CODES, 'valid': action_valid, 'invalid': action_invalid, 'unwrap': action_unwrap},
     'cars': {'valid': cars_valid, 'invalid': cars_invalid},
+    'balls': {'valid': balls_valid, 'invalid': balls_invalid},
 }, ensure_ascii=False))

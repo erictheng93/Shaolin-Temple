@@ -13,7 +13,21 @@ fn shared_frontend_fixtures_round_trip() {
         let message: ServerMessage = serde_json::from_value(value.clone()).unwrap();
         let actual = serde_json::to_value(message).unwrap();
         // JSON numeric representations such as 0 and 0.0 are equivalent in JavaScript.
-        assert_eq!(normalize(actual), normalize(value.clone()));
+        // 舊版 v6 的快照省略隊伍，重送時仍應輸出觀戰隊伍 0。
+        let mut expected = value.clone();
+        if let Some(players) = expected.get_mut("players").and_then(|v| v.as_array_mut()) {
+            for player in players {
+                player
+                    .as_object_mut()
+                    .unwrap()
+                    .entry("team")
+                    .or_insert(serde_json::json!(0));
+            }
+        }
+        if let Some(player) = expected.get_mut("player").and_then(|v| v.as_object_mut()) {
+            player.entry("team").or_insert(serde_json::json!(0));
+        }
+        assert_eq!(normalize(actual), normalize(expected));
     }
     let hello = fixtures["client"]
         .as_array()
@@ -154,7 +168,6 @@ fn malformed_client_fields_rejected() {
     for raw in [
         r#"{"t":"move","x":"x","z":0,"heading":0,"seq":1}"#,
         r#"{"t":"ping","ts":1e999}"#,
-        r#"{"t":"action","reqId":"r","id":"bow","data":[]}"#,
         r#"{"t":"unknown"}"#,
         r#"{"t":"chat"}"#,
         r#"{"t":"chat","text":5}"#,
@@ -531,4 +544,67 @@ fn cars_encoding_refuses_what_the_frame_cannot_carry() {
         cars: vec![dummy],
     };
     assert!(serde_json::to_string(&message).is_err());
+}
+
+#[test]
+fn sport_actions_accept_only_supported_data() {
+    use temple_server::protocol::{TEAM_COUNT, action_direction};
+    let fixtures = fixtures();
+    assert_eq!(fixtures["teamCount"], TEAM_COUNT);
+    for kind in ["accept", "reject"] {
+        for case in fixtures["actionData"][kind].as_array().unwrap() {
+            let id = case["id"].as_str().unwrap();
+            let result = action_direction(id, case.get("data"));
+            let expected = (kind == "accept").then(|| case["data"]["dir"].as_f64().unwrap_or(0.0));
+            assert_eq!(result, expected, "{}", case["name"]);
+        }
+    }
+    // 非物件資料仍保留 reqId，連線層據此回 unsupported_data。
+    let action = serde_json::from_str::<ClientMessage>(
+        r#"{"t":"action","reqId":"r","id":"kick","data":[]}"#,
+    )
+    .unwrap();
+    let ClientMessage::Action { id, data, .. } = action else {
+        unreachable!()
+    };
+    assert_eq!(action_direction(&id, data.as_ref()), None);
+    for (id, ms) in [("kick", 400), ("hit", 450), ("shoot", 500), ("grab", 300)] {
+        assert!(world::is_sport_action(id));
+        assert_eq!(world::action_duration_ms(id), Some(ms));
+        assert!(!world::action_rooted_in(id, "arena"));
+    }
+}
+
+#[test]
+fn shared_balls_vectors_encode_and_decode() {
+    use temple_server::protocol::{BallState, Frame, MAX_BALLS, decode_balls, encode_balls};
+    let fixtures = fixtures();
+    let vectors = &fixtures["binary"]["balls"];
+    for case in vectors["valid"].as_array().unwrap() {
+        let name = &case["name"];
+        let input = &case["input"];
+        let balls: Vec<BallState> = serde_json::from_value(input["balls"].clone()).unwrap();
+        let server_now = input["at"].as_u64().unwrap();
+        let bytes = hex(case["hex"].as_str().unwrap());
+        if balls.len() == MAX_BALLS {
+            let mut too_many = balls.clone();
+            too_many.push(balls[0]);
+            assert!(encode_balls(server_now, &too_many).is_none());
+        }
+        let msg = ServerMessage::Balls { server_now, balls };
+        assert!(serde_json::to_string(&msg).is_err());
+        assert_eq!(msg.to_frame(), Some(Frame::Binary(bytes.clone())), "{name}");
+        let (time_low, decoded) = decode_balls(&bytes).unwrap();
+        assert_eq!(case["decoded"]["timeLow"], time_low, "{name}");
+        let expected: Vec<BallState> =
+            serde_json::from_value(case["decoded"]["balls"].clone()).unwrap();
+        assert_eq!(decoded, expected, "{name}");
+    }
+    for case in vectors["invalid"].as_array().unwrap() {
+        assert!(
+            decode_balls(&hex(case["hex"].as_str().unwrap())).is_none(),
+            "{}",
+            case["name"]
+        );
+    }
 }

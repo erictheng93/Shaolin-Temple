@@ -2,7 +2,7 @@ import { AnimationSystem, createAnimState } from '../../anim/AnimationSystem'
 import { Emitter } from '../../core/Emitter'
 import type { AvatarRig } from '../../render/AvatarFactory'
 import { ActionRegistry } from '../ActionRegistry'
-import type { GameEvents, GameplayApi } from '../types'
+import type { GameEvents, GameplayApi, GameplayModule } from '../types'
 import { worshipModule } from './worship'
 
 /** 測試用：參拜模組安裝在假的 GameplayApi 上，記錄播放的聲音、鐘的擺動、撞木與動作時間軸的重設。 */
@@ -11,7 +11,7 @@ export const makeRig = () => {
   return { pivot: { rotation, position: { y: 0 } }, head: { rotation: { ...rotation } }, face: 0, prop: 0, propAngle: 0 } as unknown as AvatarRig
 }
 
-export function setup() {
+export function setup(mod: GameplayModule = worshipModule) {
   const anim = new AnimationSystem()
   const actions = new ActionRegistry()
   const events = new Emitter<GameEvents>()
@@ -24,6 +24,8 @@ export function setup() {
   const swingStrengths: number[] = []
   const strikes: number[] = []
   const clock = { offset: 0 }
+  /** api.sport 的回傳值：current 是目前的運動 key，aimDir 是出手方向。 */
+  const sport: { current: string | null; aimDir: number } = { current: null, aimDir: 0 }
   /** retimeAction 的呼叫紀錄。 */
   const retimed: Array<{ playerId: string; actionId: string; startedAt: number }> = []
   const api: GameplayApi = {
@@ -58,9 +60,10 @@ export function setup() {
     retimeAction: (playerId, actionId, startedAt) => {
       retimed.push({ playerId, actionId, startedAt })
     },
+    sport: { current: () => sport.current, aimDir: () => sport.aimDir },
   }
-  const uninstall = worshipModule.install(api)
-  return { anim, actions, events, sfx, stats, offered, positions, played, swings, swingStrengths, strikes, clock, retimed, uninstall }
+  const uninstall = mod.install(api)
+  return { anim, actions, events, sfx, stats, offered, positions, played, swings, swingStrengths, strikes, clock, retimed, sport, uninstall }
 }
 
 export const pose = (anim: AnimationSystem, clip: string, duration: number, p: number) => {
