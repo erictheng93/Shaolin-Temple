@@ -109,7 +109,7 @@ impl Client {
                 who: self.who.clone(),
                 req_id: req_id.into(),
                 action: action.into(),
-                data_ok,
+                direction: data_ok.then_some(0.),
             })
             .await
             .unwrap();

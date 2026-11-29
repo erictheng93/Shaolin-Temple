@@ -2,7 +2,7 @@ use crate::{
     metrics::Metrics,
     protocol::{
         AuthKind, ClientMessage, Frame, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, ServerMessage,
-        clean_chat, clean_name, parse_outfit,
+        action_direction, clean_chat, clean_name, parse_outfit,
     },
     rate_limit::{RateLimiter, Verdict},
 };
@@ -304,8 +304,8 @@ async fn session_inner(
                     ClientMessage::Action {
                         req_id, id, data, ..
                     } => {
-                        let data_ok = data.is_none_or(|d| d.is_empty());
-                        member.action(req_id, id, data_ok).await
+                        let direction = action_direction(&id, data.as_ref());
+                        member.action(req_id, id, direction).await
                     }
                     ClientMessage::Zone { zone, .. } => member.zone(zone).await,
                     ClientMessage::Chat { text } => {
@@ -323,6 +323,8 @@ async fn session_inner(
                     ClientMessage::Rename { name } => member.rename(clean_name(&name)).await,
                     ClientMessage::Claim => member.claim().await,
                     ClientMessage::Fair { open } => member.fair(open).await,
+                    ClientMessage::Team { team } => member.team(team).await,
+                    ClientMessage::Match { on } => member.set_match(on).await,
                     ClientMessage::Arena { layout } => member.arena(layout).await,
                     ClientMessage::Ride { car } => member.ride(car).await,
                     ClientMessage::Drive { seq, dir, mag } => member.drive(seq, dir, mag),

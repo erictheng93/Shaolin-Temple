@@ -27,7 +27,7 @@ const STREAK_GAP: Duration = Duration::from_secs(1);
 /// 連續超出多久就關閉連線。
 pub const DEFAULT_CLOSE_AFTER: Duration = Duration::from_secs(5);
 
-struct Bucket {
+pub(crate) struct Bucket {
     tokens: f64,
     capacity: f64,
     per_sec: f64,
@@ -41,6 +41,16 @@ impl Bucket {
             per_sec,
             at: now,
         }
+    }
+    pub(crate) fn sport(now: Instant) -> Self {
+        Self::new(4.0, 4.0, now)
+    }
+    pub(crate) fn take(&mut self, now: Instant) -> bool {
+        if !self.has_token(now) {
+            return false;
+        }
+        self.tokens -= 1.0;
+        true
     }
     fn refill(&mut self, now: Instant) {
         let elapsed = now.saturating_duration_since(self.at).as_secs_f64();
@@ -67,6 +77,7 @@ pub struct RateLimiter {
     action: Bucket,
     chat: Bucket,
     outfit: Bucket,
+    team: Bucket,
     drive: Bucket,
     close_after: Duration,
     /// 目前這一段連續超出的起點與最近一次丟棄的時間。
@@ -81,6 +92,7 @@ impl RateLimiter {
             position: Bucket::new(POSITION_BURST, POSITION_PER_SEC, now),
             action: Bucket::new(ACTION_BURST, ACTION_PER_SEC, now),
             chat: Bucket::new(CHAT_BURST, CHAT_PER_SEC, now),
+            team: Bucket::new(OUTFIT_BURST, OUTFIT_PER_SEC, now),
             outfit: Bucket::new(OUTFIT_BURST, OUTFIT_PER_SEC, now),
             drive: Bucket::new(DRIVE_BURST, DRIVE_PER_SEC, now),
             close_after,
@@ -92,6 +104,9 @@ impl RateLimiter {
     pub fn admit(&mut self, message: &ClientMessage, now: Instant) -> Verdict {
         let mut specific = match message {
             ClientMessage::Move { .. } | ClientMessage::Stop { .. } => Some(&mut self.position),
+            // 運動額度由房間在 reqId 去重後扣除。
+            ClientMessage::Action { id, .. } if crate::world::is_sport_action(id) => None,
+            ClientMessage::Team { .. } => Some(&mut self.team),
             ClientMessage::Action { .. } | ClientMessage::Claim | ClientMessage::Ride { .. } => {
                 Some(&mut self.action)
             }
@@ -99,6 +114,7 @@ impl RateLimiter {
             ClientMessage::Chat { .. } => Some(&mut self.chat),
             // fair、arena 與衣裝共用額度（都是低頻的狀態切換）
             ClientMessage::Outfit { .. }
+            | ClientMessage::Match { .. }
             | ClientMessage::Fair { .. }
             | ClientMessage::Arena { .. } => Some(&mut self.outfit),
             _ => None,
