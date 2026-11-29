@@ -146,6 +146,8 @@ export type ClientMessage =
   | { t: 'drive'; seq: number; dir: number; mag: number }
   /** 手動開關廟會時段（暫時的功能，任何玩家都能按）：伺服器記住後廣播 fair 給同房所有人；之後不再依時鐘，直到伺服器重啟。 */
   | { t: 'fair'; open: boolean }
+  /** 切換演武場佈置：伺服器只接受在演武場的玩家、值與目前不同時才廣播 arena 給同房所有人（含本人）。 */
+  | { t: 'arena'; layout: number }
 
 export type ServerMessage =
   | {
@@ -195,6 +197,19 @@ export type ServerMessage =
   | { t: 'cars'; ack: number; cars: CarState[] }
   /** 廟會時段被手動開啟或關閉（同房所有人；有手動狀態時 welcome 之後也補送一則）。沒收到過就依時鐘。 */
   | { t: 'fair'; open: boolean }
+  /** 演武場佈置被切換（同房所有人；佈置不是 0 時 welcome 之後也補送一則）。 */
+  | { t: 'arena'; layout: number }
+
+/** 演武場佈置數量（空場、足球、羽球）：編號 0..ARENA_LAYOUT_COUNT-1，與 Rust 的 ARENA_LAYOUT_COUNT 由固定資料鎖住。 */
+export const ARENA_LAYOUT_COUNT = 3
+
+/** 上行（arena）只送這種值，伺服器同樣嚴格驗證。 */
+export const isArenaLayout = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < ARENA_LAYOUT_COUNT
+
+/** 下行寬鬆：0～255 的整數都收，之後新增佈置時舊分頁不會整則解不出來（由 GameCore 當作空場）。 */
+export const isArenaLayoutWire = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 255
 
 /** 聊天訊息的字元上限（Unicode 字元），與伺服器一致。 */
 export const CHAT_MAX_CHARS = 80
@@ -401,6 +416,8 @@ export function decode(raw: unknown, ctx?: DecodeContext): ServerMessage | null 
       return isCarId(m.c) ? (m as ServerMessage) : null
     case 'fair':
       return typeof m.open === 'boolean' ? (m as ServerMessage) : null
+    case 'arena':
+      return isArenaLayoutWire(m.layout) ? (m as ServerMessage) : null
     case 'knock':
       return isStr(m.id) &&
         isNum(m.x) &&

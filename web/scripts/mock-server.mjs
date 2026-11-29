@@ -84,6 +84,10 @@ const takeChatToken = (p) => takeToken(p, 'chat')
 // 衣裝：編號 0..OUTFIT_COUNT-1（與 src/game/net/protocol.ts 的 OUTFIT_COUNT 相同；這裡不能 import protocol.ts，見上）。
 // 缺少或無效一律當作 0（hello），或丟棄（outfit 訊息）；與目前相同不廣播。
 const OUTFIT_COUNT = 8
+// 演武場佈置：編號 0..ARENA_LAYOUT_COUNT-1（與 protocol.ts 的 ARENA_LAYOUT_COUNT 相同，改時兩邊一起改，固定資料的 arenaLayoutCount 只鎖住 protocol.ts 與 Rust；這裡同樣不能 import protocol.ts）。
+// 只接受在演武場的玩家送的、與目前不同的值；沒人時也保留，重啟歸零。
+const ARENA_LAYOUT_COUNT = 3
+let arenaLayout = 0
 const validOutfit = (v) => Number.isInteger(v) && v >= 0 && v < OUTFIT_COUNT
 const RESUME_GRACE_MS = 30_000
 const broadcastChat = (from, raw) => {
@@ -879,6 +883,7 @@ wss.on('connection', (ws) => {
         if (renamed) for (const p of players.values()) if (p.ws) send(p.ws, { t: 'name', id: old.id, name })
         if (changed) broadcast({ t: 'outfit', id: old.id, outfit: old.outfit }, old.id)
         if (welcomeFair() !== null) send(ws, { t: 'fair', open: welcomeFair() })
+        if (arenaLayout !== 0) send(ws, { t: 'arena', layout: arenaLayout })
         return
       }
       const n = allocN()
@@ -912,6 +917,7 @@ wss.on('connection', (ws) => {
         auth,
       })
       if (welcomeFair() !== null) send(ws, { t: 'fair', open: welcomeFair() })
+      if (arenaLayout !== 0) send(ws, { t: 'arena', layout: arenaLayout })
       broadcast({ t: 'join', player: snapshot(me) }, id)
       return
     }
@@ -962,6 +968,12 @@ wss.on('connection', (ws) => {
         broadcast({ t: 'fair', open: fairOverride })
         if (sessionWasOpen && !fairOverride) closeSession()
         sessionWasOpen = fairOverride
+        break
+      case 'arena':
+        if (!Number.isInteger(m.layout) || m.layout < 0 || m.layout >= ARENA_LAYOUT_COUNT) break
+        if (me.zone !== 'arena' || m.layout === arenaLayout || !takeToken(me, 'fair')) break
+        arenaLayout = m.layout
+        broadcast({ t: 'arena', layout: arenaLayout })
         break
       case 'outfit':
         if (!takeToken(me, 'outfit') || !validOutfit(m.outfit) || m.outfit === me.outfit) break

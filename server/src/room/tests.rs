@@ -149,6 +149,23 @@ impl Client {
         };
         self.room.send(command).await.unwrap();
     }
+    async fn arena(&self, layout: u8) {
+        let command = RoomCommand::Arena {
+            who: self.who.clone(),
+            layout,
+        };
+        self.room.send(command).await.unwrap();
+    }
+    /// 走到山門前並進演武場（以虛擬時間等待，讓速度驗證放行），回到清空訊息的狀態。
+    async fn enter_arena(&mut self) {
+        for z in [14.0, 17.6] {
+            sleep(Duration::from_secs(2)).await;
+            self.position(0.0, z, 0.0, false).await;
+        }
+        self.zone("arena").await;
+        sleep(TICK).await;
+        self.drain();
+    }
     async fn zone(&self, zone: &str) {
         let command = RoomCommand::Zone {
             who: self.who.clone(),
@@ -256,6 +273,7 @@ fn kind(m: &ServerMessage) -> &'static str {
         ServerMessage::Knock { .. } => "knock",
         ServerMessage::Cars { .. } => "cars",
         ServerMessage::Fair { .. } => "fair",
+        ServerMessage::Arena { .. } => "arena",
     }
 }
 fn kinds(messages: &[ServerMessage]) -> Vec<&'static str> {
@@ -569,24 +587,6 @@ async fn zone_change_broadcasts_zone_then_syncs_the_switcher() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn only_portal_positions_may_change_zone() {
-    let room = spawn_room(RoomConfig::new(50));
-    let mut p = connect(&room).await;
-    // 庭院中央、未知場景、同一場景：invalid_zone，維持原場景
-    for zone in ["hall", "nowhere", "courtyard"] {
-        p.zone(zone).await;
-        sleep(TICK).await;
-        let got = p.drain();
-        assert!(
-            matches!(&got[..], [ServerMessage::Error { code, .. }] if code == "invalid_zone"),
-            "{zone}: {got:?}"
-        );
-    }
-    // 超出殿門邊界 0.60 公尺，超過伺服器容許範圍
-    p.walk_to_door().await;
-    p.position(0.0, -4.05, PI, false).await;
-    p.zone("hall").await;
-#[tokio::test(start_paused = true)]
 async fn courtyard_gate_leads_to_arena_and_back() {
     let room = spawn_room(RoomConfig::new(50));
     let mut p = connect(&room).await;
@@ -628,6 +628,24 @@ async fn courtyard_gate_leads_to_arena_and_back() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn only_portal_positions_may_change_zone() {
+    let room = spawn_room(RoomConfig::new(50));
+    let mut p = connect(&room).await;
+    // 庭院中央、未知場景、同一場景：invalid_zone，維持原場景
+    for zone in ["hall", "nowhere", "courtyard"] {
+        p.zone(zone).await;
+        sleep(TICK).await;
+        let got = p.drain();
+        assert!(
+            matches!(&got[..], [ServerMessage::Error { code, .. }] if code == "invalid_zone"),
+            "{zone}: {got:?}"
+        );
+    }
+    // 超出殿門邊界 0.60 公尺，超過伺服器容許範圍
+    p.walk_to_door().await;
+    p.position(0.0, -4.05, PI, false).await;
+    p.zone("hall").await;
     sleep(TICK).await;
     assert_eq!(count(&p.drain(), "error"), 1);
     // 容許誤差內成功，且位置是伺服器的落點
@@ -2382,4 +2400,83 @@ fn sliding_along_an_obstacle_edge_is_not_corrected() {
     let p = room.live(&a).unwrap();
     assert_eq!((p.x, p.z), (1.25, -1.3));
     assert!(std::iter::from_fn(|| a_rx.try_recv().ok()).all(|m| kind(&m) != "sync"));
+}
+
+fn arena_of(messages: &[ServerMessage]) -> Vec<u8> {
+    messages
+        .iter()
+        .filter_map(|m| match m {
+            ServerMessage::Arena { layout } => Some(*layout),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn arena_layout_broadcasts_to_the_whole_room() {
+    let room = spawn_room(RoomConfig::new(50));
+    let mut a = connect(&room).await;
+    let mut b = connect(&room).await;
+    let mut c = connect(&room).await;
+    c.enter_hall().await;
+    a.enter_arena().await;
+    b.drain();
+    c.drain();
+    a.arena(1).await;
+    sleep(TICK).await;
+    assert_eq!(arena_of(&a.drain()), vec![1], "the sender gets the echo");
+    assert_eq!(arena_of(&b.drain()), vec![1], "courtyard");
+    assert_eq!(arena_of(&c.drain()), vec![1], "hall");
+}
+
+#[tokio::test(start_paused = true)]
+async fn arena_layout_ignored_from_outside_the_arena() {
+    let room = spawn_room(RoomConfig::new(50));
+    let mut a = connect(&room).await;
+    let mut b = connect(&room).await;
+    a.enter_arena().await;
+    b.drain();
+    b.arena(2).await;
+    sleep(TICK).await;
+    assert!(arena_of(&a.drain()).is_empty());
+    assert!(arena_of(&b.drain()).is_empty());
+    // 房間仍是原值：新玩家加入時不補送
+    let mut c = connect(&room).await;
+    sleep(TICK).await;
+    assert!(arena_of(&c.drain()).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn arena_layout_same_value_is_not_rebroadcast() {
+    let room = spawn_room(RoomConfig::new(50));
+    let mut a = connect(&room).await;
+    a.enter_arena().await;
+    a.arena(1).await;
+    sleep(TICK).await;
+    assert_eq!(arena_of(&a.drain()), vec![1]);
+    a.arena(1).await;
+    sleep(TICK).await;
+    assert!(arena_of(&a.drain()).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn arena_layout_is_replayed_after_welcome() {
+    let room = spawn_room(RoomConfig::new(50));
+    let mut a = connect(&room).await;
+    // 佈置為 0：新玩家不補送
+    let mut early = connect(&room).await;
+    sleep(TICK).await;
+    assert!(arena_of(&early.drain()).is_empty());
+    a.enter_arena().await;
+    a.arena(1).await;
+    sleep(TICK).await;
+    a.drain();
+    let (out, mut rx) = mpsc::channel(64);
+    let _who = join(&room, "新", AuthKind::Guest, out).await.unwrap();
+    let got: Vec<ServerMessage> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    assert!(
+        matches!(got.first(), Some(ServerMessage::Welcome { .. })),
+        "{got:?}"
+    );
+    assert_eq!(arena_of(&got), vec![1]);
 }
