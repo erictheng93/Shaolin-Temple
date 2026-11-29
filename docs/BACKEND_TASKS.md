@@ -514,6 +514,19 @@ v5 的 `cars` 幀每台車只有一個 `bumped` 位元，不說撞到什麼。v6
 - 手動關閉沿用時段結束的處理（下一個 tick 的 `check_session`：騎士下車、每台車開始淡出）。
 - 測試：`fair_override_closes_and_reopens_the_session_for_everyone`、`fair_reopen_claim_close_between_ticks_still_fades_the_car`、`always_open_session_sends_fair_open_after_welcome`；固定資料 `protocol-v5.json` 有效與無效的 `fair`。前端按鈕在庭院的廟會倒數標籤上方（`ui/RidePanel.vue`），mock 伺服器同規則。
 
+### 演武場場景與佈置 `arena`（2026-11-29）
+
+向下相容擴充，不升協定版本。設計見 `docs/superpowers/specs/2026-11-29-arena-zone-design.md`。
+
+- 場景 `arena`（`world.rs` 的 `ARENA`，`ZONES` 第三筆）：可走範圍 x ±18、z ±12，沒有障礙物；`spawn` (0, -10, heading 0)。數值抄自前端 `world/zones.ts`，改時兩邊與 mock 一起改。
+- 出入口：庭院山門前的可走範圍南緣（x ±2.2、z 17.2～18）→ 演武場 (0, -10, 0)；演武場北側（x ±2.2、z -12～-11.3）→ 庭院 (0, 15.8, π)。場景切換驗證沿用 `switch_zone`（依出入口表）。車輛只在庭院，不受影響。
+- 佈置編號 `0..ARENA_LAYOUT_COUNT-1`（目前 3：空場、足球、羽球；`protocol.rs` 與前端 `protocol.ts` 各一份，由固定資料的 `arenaLayoutCount` 鎖住；mock 另有一份手動同步；新增只能加在尾端）。
+- 上行 `{ t:'arena', layout: n }`：不是範圍內的整數＝無效訊息。限速與 `outfit`、`fair` 共用額度。
+- 房間記住 `arena_layout`（預設 0）。只接受**目前在演武場**的玩家送的、且與目前不同的值，否則靜默丟棄。演武場沒人時也保留，房間結束或伺服器重啟歸零。**任何在場內的玩家都能切，沒有權限檢查**（與 `fair` 一樣是暫時的做法）。
+- 下行 `{ t:'arena', layout }` 廣播給同房所有人（含本人、不分場景）；佈置不是 0 時，新進與恢復的連線在 `welcome` 之後（`fair` 補送之後）補收一則。
+- 佈置這一版只有外觀：伺服器不知道佈置裡有什麼，也沒有佈置專屬的障礙物。
+- 測試：`courtyard_gate_leads_to_arena_and_back`、`arena_layout_broadcasts_to_the_whole_room`、`arena_layout_ignored_from_outside_the_arena`、`arena_layout_same_value_is_not_rebroadcast`、`arena_layout_is_replayed_after_welcome`、`arena_layout_range`。
+
 ### 玩家硬碰撞與每 tick 分離（2026-11-21，後端：Task 1～3）
 
 本機驗證（Windows，rustc 1.95.0）通過 `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 和 `cargo test --locked`。後端共 213 項測試通過（合併 main 後；lib 155、gameplay 18、loadtest 2、logging 1、login 10、metrics 3、protocol 12、websocket 12）。另以本機迴路同時恢復滿房 50 條 WebSocket 連線，所有玩家都保有原本的身分與房間。
