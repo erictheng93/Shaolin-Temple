@@ -960,8 +960,11 @@ mod tests {
                     exp.z,
                     act.z
                 );
+                // 朝向放寬到 1e-2：撞到樹之後的旋轉對浮點運算的細節很敏感，x86_64（CI、產生固定資料的環境）
+                // 與 arm64（Apple Silicon）在最後一個取樣點差約 0.0025 rad，其餘各點與位置都在 1e-5 內。
+                // 模擬邏輯真的改壞時差距遠大於此；前端對同一份固定資料的容許值是 0.02 rad。
                 assert!(
-                    (exp.heading - act.heading).abs() < 1e-3,
+                    (exp.heading - act.heading).abs() < 1e-2,
                     "step {}: expected heading {}, got {}",
                     exp.step,
                     exp.heading,
