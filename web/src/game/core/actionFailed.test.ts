@@ -1,0 +1,18 @@
+import { describe, expect, it } from 'vitest'
+import { t } from '../../i18n'
+import { actionFailedMessage } from './actionFailed'
+
+describe('actionFailedMessage', () => {
+  it('揮空類的原因不提示', () => {
+    for (const r of ['out_of_reach', 'missed', 'no_target']) expect(actionFailedMessage(r)).toBeNull()
+  })
+  it('timeout、no_team、no_match 有專屬訊息', () => {
+    expect(actionFailedMessage('timeout')).toBe(t('action.timeout'))
+    expect(actionFailedMessage('no_team')).toBe(t('team.none'))
+    expect(actionFailedMessage('no_match')).toBe(t('reason.noMatch'))
+  })
+  it('其他原因通用訊息附上 code；沒有原因用通用訊息', () => {
+    expect(actionFailedMessage('unsupported_data')).toBe(t('action.failed', { code: 'unsupported_data' }))
+    expect(actionFailedMessage()).toBe(t('action.failedUnknown'))
+  })
+})

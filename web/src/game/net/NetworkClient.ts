@@ -7,6 +7,7 @@ import {
   FrameContext,
   MAX_MESSAGE_BYTES,
   isArenaLayout,
+  isTeam,
   isOutfit,
   PROTOCOL_VERSION,
   decode,
@@ -271,6 +272,18 @@ export class NetworkClient {
   sendArena(layout: number): void {
     if (!this.enabled || this.status !== 'online' || !isArenaLayout(layout)) return
     this.sendNow({ t: 'arena', layout })
+  }
+
+  /** 開始／結束比賽（以伺服器廣播的 match 為準，不先套用）。 */
+  sendMatch(on: boolean): void {
+    if (!this.enabled || this.status !== 'online') return
+    this.sendNow({ t: 'match', on })
+  }
+
+  /** 選隊（以伺服器廣播的 team 為準，不先套用）。 */
+  sendTeam(team: number): void {
+    if (!this.enabled || this.status !== 'online' || !isTeam(team)) return
+    this.sendNow({ t: 'team', team })
   }
 
   /** 上下車（car 為車編號，null 為下車）。 */

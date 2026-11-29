@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod ball;
 pub mod collide;
 pub mod config;
 pub mod connection;
@@ -7,6 +8,7 @@ pub mod protocol;
 pub mod rate_limit;
 pub mod room;
 pub mod shutdown;
+pub mod sports;
 pub mod vehicles;
 pub mod world;
 

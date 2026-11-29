@@ -63,6 +63,8 @@ export interface Avatar extends AvatarRig {
   tickBubble(now: number): boolean
   /** 更換衣裝（衣裝編號，見 world/outfits.ts；無效值當成預設）。下一次 sync() 生效。 */
   setOutfit(outfit: number): void
+  /** 隊伍（0 觀戰、1 龍隊、2 虎隊；其他值當 0）：選了隊的衣服主色換成隊伍顏色（TEAM_ROBE）。下一次 sync() 生效。 */
+  setTeam(team: number): void
   /** 釋放此角色獨有的資源（名牌貼圖）並移出批次繪製。 */
   dispose(): void
 }
@@ -72,6 +74,8 @@ interface AvatarRecord {
   shadow: THREE.Object3D
   /** 衣裝編號（OUTFITS 的索引），外觀完全由它決定。 */
   outfit: number
+  /** 隊伍（0 觀戰、1、2），非 0 時衣服主色換成 TEAM_ROBE[team]。 */
+  team: number
   label: Nameplate
   getBubble: () => THREE.Sprite | null
   bubbleY: () => number
@@ -236,6 +240,13 @@ const HAT_HIDE_POINT = '0.0, 0.86, 0.0'
 /** 戴斗笠時名牌與對話泡泡升高的量（公尺）：鏡頭抬到俯角約 0.8 弧度時，名牌仍在帽沿之上。 */
 const HAT_LABEL_LIFT = 0.08
 
+/**
+ * 隊服的主色（sRGB），索引是隊伍編號（0 觀戰不用）。蓋在袍（或短褂上衣）、袖子與鞋（shared、robe、tunic 部位，
+ * 也就是 outfitRobe 那一色）上：那是身上面積最大的一色，一眼分得出隊伍；披帶、念珠、褲、綁腿、腰帶與斗笠照原衣裝，輪廓也不變。
+ * 黑隊用帶暖的墨色而非純黑，陰影裡才有層次。
+ */
+const TEAM_ROBE = ['#ffffff', '#b3261e', '#1c1a1a'] as const
+
 const linearRgba = (hex: string, a: number) => {
   const c = new THREE.Color(hex) // 轉成線性色彩空間
   return new THREE.Vector4(c.r, c.g, c.b, a)
@@ -249,6 +260,7 @@ const linearRgba = (hex: string, a: number) => {
 function bodyOutfitUniforms() {
   return {
     outfitRobe: { value: OUTFITS.map((o) => linearRgba(o.robe, o.tunic ? 1 : 0)) },
+    teamRobe: { value: TEAM_ROBE.map((hex) => new THREE.Color(hex)) },
     outfitSash: { value: OUTFITS.map((o) => linearRgba(o.sash ?? o.robe, o.sash ? 1 : 0)) },
     outfitBeads: { value: OUTFITS.map((o) => linearRgba(o.beads ?? o.robe, o.beads ? 1 : 0)) },
     outfitTunic: {
@@ -289,6 +301,7 @@ function patchOutfitMaterial(mat: THREE.MeshStandardMaterial, uniforms: BodyOutf
     shader.vertexShader =
       BODY_VERTEX_HEAD(n) +
       `uniform vec4 outfitSash[${n}];\nuniform vec3 outfitTunic[${n * 3}];\n` +
+      `attribute float team;\nuniform vec3 teamRobe[${TEAM_ROBE.length}];\n` +
       varyings +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
@@ -296,6 +309,7 @@ function patchOutfitMaterial(mat: THREE.MeshStandardMaterial, uniforms: BodyOutf
         ${BODY_VERTEX_HIDE}
         vOutfitBase = outfitPart == ${BODY_PART.bead} ? outfitBeads[outfitK].rgb
           : outfitPart >= ${BODY_PART.trousers} ? outfitTunic[outfitK * 3 + outfitPart - ${BODY_PART.trousers}]
+          : team > 0.5 ? teamRobe[int(team + 0.5)]
           : outfitRobe[outfitK].rgb;
         vOutfitSash = outfitPart <= ${BODY_PART.robe} ? outfitSash[outfitK] : vec4(0.0);
         vOutfitGloss = outfitPart == ${BODY_PART.bead} ? 1.0 : 0.0;
@@ -320,7 +334,7 @@ function patchOutfitMaterial(mat: THREE.MeshStandardMaterial, uniforms: BodyOutf
           '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.4, vOutfitGloss);',
         )
   }
-  mat.customProgramCacheKey = () => 'avatar-outfit-v2'
+  mat.customProgramCacheKey = () => 'avatar-outfit-v3'
 }
 
 /** 身體投影用的深度材質：與主材質相同的收合規則，不顯示的部位不投影。 */
@@ -485,6 +499,8 @@ export class AvatarFactory {
     body: THREE.InstancedMesh
     /** 每個實例的衣裝編號（身體與膚色共用的實例屬性 outfitId）。 */
     outfit: THREE.InstancedBufferAttribute
+    /** 每個實例的隊伍（只有身體用的實例屬性 team）。 */
+    team: THREE.InstancedBufferAttribute
     skin: THREE.InstancedMesh
     face: THREE.InstancedMesh
     faceIndex: THREE.InstancedBufferAttribute
@@ -572,8 +588,11 @@ export class AvatarFactory {
       // 衣裝編號是實例屬性，同一份掛在該 tier 的身體與膚色幾何上，所以替代用的圓柱與球每個 tier 各一份
       const outfit = new THREE.InstancedBufferAttribute(new Float32Array(AVATAR_CAPACITY), 1)
       outfit.setUsage(THREE.DynamicDrawUsage)
+      const team = new THREE.InstancedBufferAttribute(new Float32Array(AVATAR_CAPACITY), 1)
+      team.setUsage(THREE.DynamicDrawUsage)
       const robeGeo = t.track(makePlaceholderRobe())
       robeGeo.setAttribute('outfitId', outfit)
+      robeGeo.setAttribute('team', team)
       const headGeo = t.track(makePlaceholderHead())
       headGeo.setAttribute('outfitId', outfit)
       const body = make(robeGeo, robeMat)
@@ -586,7 +605,7 @@ export class AvatarFactory {
       face.castShadow = false
       const faceIndex = new THREE.InstancedBufferAttribute(new Float32Array(AVATAR_CAPACITY), 1)
       faceIndex.setUsage(THREE.DynamicDrawUsage)
-      return { body, outfit, skin, face, faceIndex, count: 0 }
+      return { body, outfit, team, skin, face, faceIndex, count: 0 }
     })
     this.shadows = make(shadowGeo, shadowMat)
     this.shadows.renderOrder = -1
@@ -629,6 +648,7 @@ export class AvatarFactory {
           skin.deleteAttribute('_part')
           const tier = this.tiers[i]!
           body.setAttribute('outfitId', tier.outfit)
+          body.setAttribute('team', tier.team)
           skin.setAttribute('outfitId', tier.outfit)
           tier.body.geometry = t.track(body)
           tier.skin.geometry = t.track(skin)
@@ -675,6 +695,7 @@ export class AvatarFactory {
       rig,
       shadow,
       outfit: normalizeOutfit(opts.outfit),
+      team: 0,
       label,
       getBubble: () => bubble,
       bubbleY,
@@ -717,6 +738,9 @@ export class AvatarFactory {
         record.outfit = normalizeOutfit(outfit)
         placeLabels()
       },
+      setTeam: (team: number) => {
+        record.team = team === 1 || team === 2 ? team : 0
+      },
       dispose: () => {
         this.records.delete(record)
         root.removeFromParent()
@@ -747,6 +771,7 @@ export class AvatarFactory {
       const tier = this.tiers[(root.position.x - x) ** 2 + (root.position.z - z) ** 2 <= nearRadius * nearRadius ? 0 : 1]!
       tier.body.setMatrixAt(tier.count, this.pose)
       tier.outfit.setX(tier.count, r.outfit)
+      tier.team.setX(tier.count, r.team)
       // 頭、耳朵、手與臉：同樣的傾斜，但不縮放，只跟著肩膀的高度升降（手比袖口多降約 3 公分，可接受）。
       this.rigidPose
         .compose(
@@ -778,6 +803,7 @@ export class AvatarFactory {
           setAttributeUpdateRange(m.instanceMatrix, 0, matCount)
         }
         setAttributeUpdateRange(tier.outfit, 0, tier.count)
+        setAttributeUpdateRange(tier.team, 0, tier.count)
 
         const hasFace = Boolean(tier.face.geometry.getAttribute('position'))
         tier.face.count = hasFace ? tier.count : 0

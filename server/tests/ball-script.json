@@ -1,0 +1,640 @@
+{
+ "_comment": "球的物理 stepBall 的共用固定資料：每個案例從 ball 開始，以 params（shared/balls.json 的 football）與 court（足球場）連續跑 steps 步（每步 1/60 秒），expected.ball 是最後的狀態（容許誤差 1e-6），expected.events 是有事件的那幾步（step 從 0 起算）。以前端 web/src/game/world/ball.ts 為準，更新方式：在 web/ 執行 UPDATE_FIXTURES=1 npx vitest run src/game/world/ball.test.ts。Rust 的 server/src/ball.rs 必須得到相同結果，並比對自己的參數與場地常數。",
+ "cases": [
+  {
+   "name": "從 2 公尺落下，彈到停",
+   "ball": {
+    "x": 0,
+    "y": 2,
+    "z": 0,
+    "vx": 0,
+    "vy": 0,
+    "vz": 0
+   },
+   "steps": 600,
+   "expected": {
+    "events": [
+     {
+      "step": 36,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 75,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 95,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 105,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 0,
+     "y": 0.11,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "貼地滾動到停",
+   "ball": {
+    "x": -5,
+    "y": 0.11,
+    "z": 3,
+    "vx": 3,
+    "vy": 0,
+    "vz": -1.5
+   },
+   "steps": 400,
+   "expected": {
+    "events": [],
+    "ball": {
+     "x": -1.1893735898055722,
+     "y": 0.11,
+     "z": 1.0946867949027859,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "踢出去（12 m/s 加 2.5 m/s 上拋）飛 2 秒",
+   "ball": {
+    "x": 0,
+    "y": 0.11,
+    "z": 0,
+    "vx": 8.4,
+    "vy": 2.5,
+    "vz": 8.6
+   },
+   "steps": 120,
+   "expected": {
+    "events": [
+     {
+      "step": 29,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 45,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 53,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 96,
+      "ground": false,
+      "net": false,
+      "crossX": {
+       "at": 12.5,
+       "dir": 1,
+       "y": 0.11,
+       "z": 11.400148411251289
+      }
+     }
+    ],
+    "ball": {
+     "x": 14.993929495164348,
+     "y": 0.11,
+     "z": 9.868163149936043,
+     "vx": 6.204964658329774,
+     "vy": 0,
+     "vz": -3.811621147259721
+    }
+   }
+  },
+  {
+   "name": "高速斜撞牆角與天花板",
+   "ball": {
+    "x": 15,
+    "y": 5,
+    "z": 9,
+    "vx": 22,
+    "vy": 14,
+    "vz": 18
+   },
+   "steps": 240,
+   "expected": {
+    "events": [
+     {
+      "step": 35,
+      "ground": false,
+      "net": false,
+      "crossX": {
+       "at": 12.5,
+       "dir": -1,
+       "y": 7.27082699373058,
+       "z": 7.81434594170115
+      }
+     },
+     {
+      "step": 91,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 168,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 178,
+      "ground": false,
+      "net": false,
+      "crossX": {
+       "at": -12.5,
+       "dir": -1,
+       "y": 0.5131347210423763,
+       "z": -11.513795148375113
+      }
+     },
+     {
+      "step": 208,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 229,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": -15.686068164799455,
+     "y": 0.11402135020514448,
+     "z": -7.001374876439124,
+     "vx": 5.215116503081328,
+     "vy": -0.7110299466360095,
+     "vz": 4.266913502521082
+    }
+   }
+  },
+  {
+   "name": "正面滾進 +x 球門，背網擋下",
+   "ball": {
+    "x": 11,
+    "y": 0.11,
+    "z": 0.5,
+    "vx": 8,
+    "vy": 0,
+    "vz": 0
+   },
+   "steps": 300,
+   "expected": {
+    "events": [
+     {
+      "step": 11,
+      "ground": false,
+      "net": false,
+      "crossX": {
+       "at": 12.5,
+       "dir": 1,
+       "y": 0.11,
+       "z": 0.5
+      }
+     },
+     {
+      "step": 18,
+      "ground": false,
+      "net": true,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 13.158922945101999,
+     "y": 0.11,
+     "z": 0.5,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "挑高進 -x 球門",
+   "ball": {
+    "x": -9,
+    "y": 0.11,
+    "z": -0.6,
+    "vx": -9,
+    "vy": 4,
+    "vz": 0.4
+   },
+   "steps": 200,
+   "expected": {
+    "events": [
+     {
+      "step": 23,
+      "ground": false,
+      "net": false,
+      "crossX": {
+       "at": -12.5,
+       "dir": -1,
+       "y": 0.8746962006183672,
+       "z": -0.44444444444444436
+      }
+     },
+     {
+      "step": 29,
+      "ground": false,
+      "net": true,
+      "crossX": null
+     },
+     {
+      "step": 49,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 73,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 85,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 93,
+      "ground": false,
+      "net": false,
+      "crossX": {
+       "at": -12.5,
+       "dir": 1,
+       "y": 0.11,
+       "z": -0.20619435556812685
+      }
+     }
+    ],
+    "ball": {
+     "x": -12.249502075251476,
+     "y": 0.11,
+     "z": -0.1505281500684551,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "從球門後面踢向背網",
+   "ball": {
+    "x": 16,
+    "y": 0.11,
+    "z": 0,
+    "vx": -10,
+    "vy": 0,
+    "vz": 0
+   },
+   "steps": 200,
+   "expected": {
+    "events": [
+     {
+      "step": 14,
+      "ground": false,
+      "net": true,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 13.983254700147189,
+     "y": 0.11,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "從側面踢向側網",
+   "ball": {
+    "x": 13,
+    "y": 0.11,
+    "z": 4,
+    "vx": 0,
+    "vy": 1,
+    "vz": -10
+   },
+   "steps": 200,
+   "expected": {
+    "events": [
+     {
+      "step": 11,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 14,
+      "ground": false,
+      "net": true,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 13,
+     "y": 0.11,
+     "z": 2.037335524665343,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "打中門柱",
+   "ball": {
+    "x": 11,
+    "y": 0.11,
+    "z": 1.47,
+    "vx": 10,
+    "vy": 0,
+    "vz": 0
+   },
+   "steps": 120,
+   "expected": {
+    "events": [
+     {
+      "step": 10,
+      "ground": false,
+      "net": false,
+      "crossX": {
+       "at": 12.5,
+       "dir": 1,
+       "y": 0.11,
+       "z": 1.2091577348479454
+      }
+     },
+     {
+      "step": 23,
+      "ground": false,
+      "net": true,
+      "crossX": null
+     },
+     {
+      "step": 41,
+      "ground": false,
+      "net": true,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 13.247027333237021,
+     "y": 0.11,
+     "z": -1.342809403005618,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "打中橫樑",
+   "ball": {
+    "x": 9,
+    "y": 1.2,
+    "z": 0.3,
+    "vx": 12,
+    "vy": 4.3,
+    "vz": 0
+   },
+   "steps": 120,
+   "expected": {
+    "events": [
+     {
+      "step": 53,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 92,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 112,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 0.8954503886691799,
+     "y": 0.13333913293798794,
+     "z": 0.2999999999999412,
+     "vx": -6.27548401680357,
+     "vy": -0.2909515213139816,
+     "vz": -3.2037677481415005e-14
+    }
+   }
+  },
+  {
+   "name": "超過球速上限",
+   "ball": {
+    "x": 0,
+    "y": 1,
+    "z": 0,
+    "vx": 60,
+    "vy": 10,
+    "vz": -45
+   },
+   "steps": 90,
+   "expected": {
+    "events": [
+     {
+      "step": 32,
+      "ground": false,
+      "net": false,
+      "crossX": {
+       "at": 12.5,
+       "dir": 1,
+       "y": 1.6707293406676058,
+       "z": -9.375
+      }
+     },
+     {
+      "step": 59,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 73,
+      "ground": false,
+      "net": false,
+      "crossX": {
+       "at": 12.5,
+       "dir": -1,
+       "y": 0.5406663967003945,
+       "z": -6.878373403207823
+      }
+     }
+    ],
+    "ball": {
+     "x": 9.20062919736929,
+     "y": 0.3824314783996707,
+     "z": -4.403845301234791,
+     "vx": -12.008438758416974,
+     "vy": -1.8227509705947798,
+     "vz": 9.006329068812725
+    }
+   }
+  }
+ ],
+ "params": {
+  "radius": 0.11,
+  "gravity": 9.81,
+  "dragLinear": 0.05,
+  "dragQuadratic": 0.003,
+  "restitutionGround": 0.55,
+  "rollFriction": 1.2,
+  "restitutionWall": 0.6,
+  "restLinger": 0.05
+ },
+ "court": {
+  "bounds": {
+   "minX": -18,
+   "maxX": 18,
+   "minZ": -12,
+   "maxZ": 12
+  },
+  "ceiling": 8,
+  "posts": [
+   {
+    "x": 12.5,
+    "z": -1.5,
+    "r": 0.05,
+    "h": 2
+   },
+   {
+    "x": 12.5,
+    "z": 1.5,
+    "r": 0.05,
+    "h": 2
+   },
+   {
+    "x": -12.5,
+    "z": -1.5,
+    "r": 0.05,
+    "h": 2
+   },
+   {
+    "x": -12.5,
+    "z": 1.5,
+    "r": 0.05,
+    "h": 2
+   }
+  ],
+  "bars": [
+   {
+    "ax": 12.5,
+    "az": -1.5,
+    "bx": 12.5,
+    "bz": 1.5,
+    "y": 2,
+    "r": 0.05
+   },
+   {
+    "ax": -12.5,
+    "az": -1.5,
+    "bx": -12.5,
+    "bz": 1.5,
+    "y": 2,
+    "r": 0.05
+   }
+  ],
+  "nets": [
+   {
+    "axis": "x",
+    "at": 13.5,
+    "from": -1.5,
+    "to": 1.5,
+    "y0": 0,
+    "y1": 2,
+    "restitution": 0.1
+   },
+   {
+    "axis": "z",
+    "at": -1.5,
+    "from": 12.5,
+    "to": 13.5,
+    "y0": 0,
+    "y1": 2,
+    "restitution": 0.1
+   },
+   {
+    "axis": "z",
+    "at": 1.5,
+    "from": 12.5,
+    "to": 13.5,
+    "y0": 0,
+    "y1": 2,
+    "restitution": 0.1
+   },
+   {
+    "axis": "x",
+    "at": -13.5,
+    "from": -1.5,
+    "to": 1.5,
+    "y0": 0,
+    "y1": 2,
+    "restitution": 0.1
+   },
+   {
+    "axis": "z",
+    "at": -1.5,
+    "from": -13.5,
+    "to": -12.5,
+    "y0": 0,
+    "y1": 2,
+    "restitution": 0.1
+   },
+   {
+    "axis": "z",
+    "at": 1.5,
+    "from": -13.5,
+    "to": -12.5,
+    "y0": 0,
+    "y1": 2,
+    "restitution": 0.1
+   }
+  ],
+  "planes": [
+   12.5,
+   -12.5
+  ]
+ }
+}

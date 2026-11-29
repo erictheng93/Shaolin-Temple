@@ -1,0 +1,43 @@
+// 運動規則的共用型別。規則是純邏輯（不碰 DOM、Three.js、網路），mock 伺服器與離線模式直接用 TS 版，
+// Rust 伺服器在 server/src/sports/ 逐行對照，以 server/tests/football-script.json 等固定資料鎖住。
+// 只 import 型別與帶副檔名的檔，Node 可以直接載入。
+import type { Ball } from '../ball.ts'
+
+/** 規則看到的玩家：只含人在演武場、步行中（沒有被鎖定在別的場景）的在線玩家。 */
+export interface PlayerView {
+  id: string
+  /** 房內短編號；處理順序依它由小到大。 */
+  n: number
+  x: number
+  z: number
+  /** 目前的移動速度（m/s），由主機以最近兩筆位置推得；站著不動為 0。 */
+  vx: number
+  vz: number
+  /** 0 觀戰、1 龍隊、2 虎隊。 */
+  team: number
+}
+
+/** 場上的一顆球：物理狀態加上廣播用的旗標。 */
+export interface SportBall extends Ball {
+  /** 球號（同一場比賽內固定）。 */
+  id: number
+  /** 凍結：不模擬、碰不到（開球前、回到中圈後的等待）。 */
+  frozen: boolean
+  /** 持有者的短編號；沒人持有為 0xff。 */
+  holder: number
+}
+
+/** 規則回報的結果，由主機（房間）套用與廣播。side：0 龍、1 虎。 */
+export type Outcome = { t: 'score'; side: number; by?: string; target?: string; reason: string }
+
+/** 一種運動的規則。每場比賽建立一個新的。 */
+export interface Sport {
+  readonly balls: SportBall[]
+  /** 往前一步（BALL_DT）。players 依 n 由小到大。 */
+  step(players: ReadonlyArray<PlayerView>): Outcome[]
+  /** 運動動作（kick／hit／shoot／grab）。dir 是出手方向（弧度，與 heading 同定義）。接受回傳 null，拒絕回傳原因代碼。 */
+  action(who: PlayerView, action: string, dir: number): string | null
+}
+
+/** 玩家的 team 對應的 side（team = side + 1）；觀戰為 -1。 */
+export const sideOf = (team: number): number => team - 1

@@ -56,6 +56,11 @@ export interface GameplayApi {
    * 用於讓多人一起做的動作對齊同一條時間軸（例如合力敲鐘的加入者對齊開啟者）。
    */
   retimeAction(playerId: string, actionId: string, startedAt: number): void
+  /**
+   * 演武場的比賽：current() 是人在演武場而且比賽進行中時的運動 key（'football'…），否則 null（運動動作的 shown 用它）；
+   * aimDir() 是此刻的出手方向（弧度，與 heading 同定義）：有搖桿或方向鍵輸入時取輸入的世界方向，沒有就是角色面向。
+   */
+  sport: { current(): string | null; aimDir(): number }
 }
 
 /**

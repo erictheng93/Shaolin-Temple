@@ -3,15 +3,18 @@ import { describe, expect, it } from 'vitest'
 import {
   ACTION_CODES,
   decodeAction,
+  decodeBalls,
   decodeCars,
   encodeAction,
+  encodeBalls,
   encodeBatch,
   encodeCars,
   unwrapStartedAt,
   type BatchMessage,
+  type BallWireState,
   type CarWireState,
 } from './binaryFrame'
-import { FrameContext, KIND_COUNT, PROTOCOL_VERSION, decode, encode, type ClientMessage, type DecodeContext } from './protocol'
+import { FrameContext, KIND_COUNT, PROTOCOL_VERSION, TEAM_COUNT, decode, encode, type ClientMessage, type DecodeContext } from './protocol'
 
 const fromHex = (hex: string): ArrayBuffer => {
   const out = new Uint8Array(hex.length / 2)
@@ -163,6 +166,56 @@ describe('cars 二進位幀（與 Rust 共用的測試向量）', () => {
     for (const v of cars.invalid) {
       expect(decodeCars(fromHex(v.hex)), v.name).toBeNull()
       expect(decode(fromHex(v.hex)), v.name).toBeNull()
+    }
+  })
+})
+
+it('隊伍數與固定資料 teamCount 相同', () => {
+  expect(TEAM_COUNT).toBe(fixtures.teamCount)
+})
+
+it('固定資料涵蓋運動訊息：match、team 上下行都有，score 只有下行', () => {
+  for (const t of ['match', 'score', 'team']) expect(fixtures.server.some((m) => m.t === t), `server ${t}`).toBe(true)
+  for (const t of ['match', 'team']) expect(fixtures.client.some((m) => m.t === t), `client ${t}`).toBe(true)
+  expect(fixtures.client.some((m) => m.t === 'score')).toBe(false)
+  const matches = fixtures.server.filter((m) => m.t === 'match')
+  expect(matches.some((m) => 'endsAt' in m)).toBe(true)
+  expect(matches.some((m) => 'winner' in m)).toBe(true)
+  const scores = fixtures.server.filter((m) => m.t === 'score')
+  expect(scores.some((m) => 'by' in m)).toBe(true)
+  expect(scores.some((m) => !('by' in m))).toBe(true)
+})
+
+describe('balls 二進位幀（與 Rust 共用的測試向量）', () => {
+  const { balls } = fixtures.binary
+
+  it('編碼結果等於 hex，decodeBalls 的結果等於 decoded', () => {
+    expect(balls.valid.length).toBeGreaterThanOrEqual(4)
+    for (const v of balls.valid) {
+      expect(toHex(encodeBalls(v.input.at, v.input.balls as BallWireState[])!), v.name).toBe(v.hex)
+      expect(decodeBalls(fromHex(v.hex)), v.name).toEqual(v.decoded)
+    }
+  })
+
+  it('decode() 以 DecodeContext 還原成 { t: balls, at, balls }（at 由低 32 位元與伺服器時間還原）；沒有 ctx 回 null', () => {
+    for (const v of balls.valid) {
+      const ctx: DecodeContext = { playerIdOf: () => undefined, serverNow: () => v.input.at + 80.5 }
+      expect(decode(fromHex(v.hex), ctx), v.name).toEqual({
+        t: 'balls',
+        at: unwrapStartedAt(v.decoded.timeLow, v.input.at + 80.5),
+        balls: v.decoded.balls,
+      })
+      expect(unwrapStartedAt(v.decoded.timeLow, v.input.at + 80.5), v.name).toBe(v.input.at)
+      expect(decode(fromHex(v.hex)), v.name).toBeNull()
+    }
+  })
+
+  it('長度、球數或數值超出範圍都整則拒絕', () => {
+    expect(balls.invalid.length).toBeGreaterThanOrEqual(6)
+    const ctx: DecodeContext = { playerIdOf: () => undefined, serverNow: () => 0 }
+    for (const v of balls.invalid) {
+      expect(decodeBalls(fromHex(v.hex)), v.name).toBeNull()
+      expect(decode(fromHex(v.hex), ctx), v.name).toBeNull()
     }
   })
 })

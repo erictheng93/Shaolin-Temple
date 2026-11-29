@@ -1,0 +1,27 @@
+// 各佈置的球場碰撞形狀（只擋球，不擋人）。數值要與 render/arenaLayouts.ts 的外觀一致；
+// Rust 伺服器抄一份（server/src/sports/），由固定資料 server/tests/football-script.json 的 court 鎖住。
+// 只 import 型別，Node 可以直接載入。
+import type { Court } from './ball.ts'
+
+const ARENA_BOUNDS = { minX: -18, maxX: 18, minZ: -12, maxZ: 12 }
+
+/** 足球：球門開口在 x = ±12.5，寬 3、高 2、深 1。 */
+export const FOOTBALL = { goalX: 12.5, goalHalfWidth: 1.5, goalHeight: 2, goalDepth: 1, halfLength: 12.5, halfWidth: 7.5 } as const
+
+const goalParts = (s: number) => ({
+  posts: [-1.5, 1.5].map((z) => ({ x: s * 12.5, z, r: 0.05, h: 2 })),
+  bar: { ax: s * 12.5, az: -1.5, bx: s * 12.5, bz: 1.5, y: 2, r: 0.05 },
+  nets: [
+    { axis: 'x' as const, at: s * 13.5, from: -1.5, to: 1.5, y0: 0, y1: 2, restitution: 0.1 },
+    ...[-1.5, 1.5].map((z) => ({ axis: 'z' as const, at: z, from: Math.min(s * 12.5, s * 13.5), to: Math.max(s * 12.5, s * 13.5), y0: 0, y1: 2, restitution: 0.1 })),
+  ],
+})
+
+export const FOOTBALL_COURT: Court = {
+  bounds: ARENA_BOUNDS,
+  ceiling: 8,
+  posts: [...goalParts(1).posts, ...goalParts(-1).posts],
+  bars: [goalParts(1).bar, goalParts(-1).bar],
+  nets: [...goalParts(1).nets, ...goalParts(-1).nets],
+  planes: [12.5, -12.5],
+}

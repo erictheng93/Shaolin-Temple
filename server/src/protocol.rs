@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::world;
 
@@ -60,7 +60,7 @@ pub enum ClientMessage {
         req_id: String,
         id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
-        data: Option<Map<String, Value>>,
+        data: Option<Value>,
     },
     Zone {
         zone: String,
@@ -99,7 +99,15 @@ pub enum ClientMessage {
     Arena {
         layout: u8,
     },
+    Match {
+        on: bool,
+    },
+    Team {
+        team: u8,
+    },
 }
+
+pub const TEAM_COUNT: u8 = 3;
 
 /// 演武場佈置數量（空場、足球、羽球、籃球、排球）。與前端 `ARENA_LAYOUT_COUNT` 相同，由固定資料 `tests/protocol-v6.json` 的 `arenaLayoutCount` 鎖住。
 pub const ARENA_LAYOUT_COUNT: u8 = 5;
@@ -155,6 +163,8 @@ pub struct PlayerSnapshot {
     pub action: Option<PlayerAction>,
     /// 衣裝編號（0～[`OUTFIT_COUNT`] − 1）。
     pub outfit: u8,
+    #[serde(default)]
+    pub team: u8,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
@@ -218,6 +228,19 @@ pub struct CarState {
     pub vx: f64,
     pub vz: f64,
     pub w: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct BallState {
+    pub id: u8,
+    pub holder: u8,
+    pub frozen: bool,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub vx: f64,
+    pub vy: f64,
+    pub vz: f64,
 }
 
 impl From<crate::vehicles::world::CarState> for CarState {
@@ -354,6 +377,34 @@ pub enum ServerMessage {
     Arena {
         layout: u8,
     },
+    Match {
+        on: bool,
+        layout: u8,
+        score: [u8; 2],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ends_at: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        winner: Option<u8>,
+    },
+    Score {
+        score: [u8; 2],
+        #[serde(deserialize_with = "deserialize_side")]
+        side: u8,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+        reason: String,
+    },
+    Team {
+        id: String,
+        team: u8,
+    },
+    #[serde(skip)]
+    Balls {
+        server_now: u64,
+        balls: Vec<BallState>,
+    },
 }
 
 impl From<CarSnapshot> for ServerMessage {
@@ -384,6 +435,27 @@ impl From<&CarSnapshot> for ServerMessage {
     }
 }
 
+fn deserialize_side<'de, D: serde::Deserializer<'de>>(de: D) -> Result<u8, D::Error> {
+    let side = u8::deserialize(de)?;
+    if side < 2 {
+        Ok(side)
+    } else {
+        Err(serde::de::Error::custom("side must be 0 or 1"))
+    }
+}
+
+/// 合法的空資料預設朝向 0；只有運動動作可指定 dir。
+pub fn action_direction(action: &str, data: Option<&Value>) -> Option<f64> {
+    match data {
+        None | Some(Value::Null) => Some(0.0),
+        Some(Value::Object(map)) if map.is_empty() => Some(0.0),
+        Some(Value::Object(map)) if map.len() == 1 && world::is_sport_action(action) => {
+            map.get("dir")?.as_f64().filter(|dir| dir.is_finite())
+        }
+        _ => None,
+    }
+}
+
 impl ClientMessage {
     /// 字串欄位是否在長度上限內（識別字不可為空）。
     pub fn within_limits(&self) -> bool {
@@ -411,7 +483,8 @@ impl ClientMessage {
             Self::Chat { text } => text.len() <= MAX_CHAT_RAW_BYTES,
             Self::Ride { car } => car.is_none_or(|c| (c as usize) < MAX_CARS),
             Self::Arena { layout } => *layout < ARENA_LAYOUT_COUNT,
-            Self::Claim | Self::Drive { .. } | Self::Fair { .. } => true,
+            Self::Team { team } => *team < TEAM_COUNT,
+            Self::Claim | Self::Drive { .. } | Self::Fair { .. } | Self::Match { .. } => true,
             Self::Move { .. } | Self::Stop { .. } | Self::Ping { .. } | Self::Outfit { .. } => true,
         }
     }
@@ -436,7 +509,7 @@ impl Frame {
     }
 }
 impl ServerMessage {
-    /// `moves`／`sync`／`action`／`cars` 編成二進位幀，其餘編成 JSON 文字。無法編碼時回 `None`（不應發生）。
+    /// `moves`／`sync`／`action`／`cars`／`balls` 編成二進位幀，其餘編成 JSON 文字。無法編碼時回 `None`（不應發生）。
     pub fn to_frame(&self) -> Option<Frame> {
         match self {
             Self::Moves { m } => encode_batch(BatchKind::Moves, m).map(Frame::Binary),
@@ -447,6 +520,9 @@ impl ServerMessage {
                 started_at,
             } => encode_action(*n, *code, *started_at).map(Frame::Binary),
             Self::Cars { ack, cars } => encode_cars(*ack, cars).map(Frame::Binary),
+            Self::Balls { server_now, balls } => {
+                encode_balls(*server_now, balls).map(Frame::Binary)
+            }
             other => serde_json::to_string(other).ok().map(Frame::Text),
         }
     }
@@ -700,7 +776,7 @@ pub fn quantize_vel(v: f64) -> i16 {
     if !cm.is_finite() {
         return 0;
     }
-    cm.clamp(-3000.0, 3000.0) as i16
+    cm.clamp(-f64::from(MAX_VEL_CM_S), f64::from(MAX_VEL_CM_S)) as i16
 }
 
 pub fn quantize_angvel(w: f64) -> i8 {
@@ -773,7 +849,7 @@ pub fn decode_cars(bytes: &[u8]) -> Option<(u16, Vec<CarState>)> {
         let q_h = i16::from_le_bytes([chunk[5], chunk[6]]);
         let q_vx = i16::from_le_bytes([chunk[7], chunk[8]]);
         let q_vz = i16::from_le_bytes([chunk[9], chunk[10]]);
-        if q_vx.unsigned_abs() > 3000 || q_vz.unsigned_abs() > 3000 {
+        if q_vx.unsigned_abs() > MAX_VEL_CM_S as u16 || q_vz.unsigned_abs() > MAX_VEL_CM_S as u16 {
             return None;
         }
         let q_w = chunk[11] as i8;
@@ -790,6 +866,81 @@ pub fn decode_cars(bytes: &[u8]) -> Option<(u16, Vec<CarState>)> {
         });
     }
     Some((ack, cars))
+}
+
+pub const FRAME_BALLS: u8 = 0x05;
+pub const MAX_BALLS: usize = 4;
+pub const NO_HOLDER: u8 = 0xff;
+const BALLS_HEADER_BYTES: usize = 6;
+const BALL_ENTRY_BYTES: usize = 16;
+const MAX_VEL_CM_S: i16 = 3000;
+
+pub fn encode_balls(server_now: u64, balls: &[BallState]) -> Option<Vec<u8>> {
+    if balls.len() > MAX_BALLS {
+        return None;
+    }
+    let mut out = Vec::with_capacity(BALLS_HEADER_BYTES + balls.len() * BALL_ENTRY_BYTES);
+    out.extend_from_slice(&[FRAME_BALLS, balls.len() as u8]);
+    out.extend_from_slice(&(server_now as u32).to_le_bytes());
+    for ball in balls {
+        let flags = u8::from(ball.holder != NO_HOLDER) | (u8::from(ball.frozen) << 1);
+        out.extend_from_slice(&[ball.id, flags, ball.holder, 0]);
+        for cm in [
+            quantize_coord(ball.x),
+            quantize_coord(ball.y).max(0),
+            quantize_coord(ball.z),
+            quantize_vel(ball.vx),
+            quantize_vel(ball.vy),
+            quantize_vel(ball.vz),
+        ] {
+            out.extend_from_slice(&cm.to_le_bytes());
+        }
+    }
+    Some(out)
+}
+
+pub fn decode_balls(bytes: &[u8]) -> Option<(u32, Vec<BallState>)> {
+    let (header, body) = bytes.split_at_checked(BALLS_HEADER_BYTES)?;
+    let count = usize::from(header[1]);
+    if header[0] != FRAME_BALLS || count > MAX_BALLS || body.len() != count * BALL_ENTRY_BYTES {
+        return None;
+    }
+    let time_low = u32::from_le_bytes(header[2..].try_into().ok()?);
+    let mut balls = Vec::with_capacity(count);
+    for chunk in body.chunks_exact(BALL_ENTRY_BYTES) {
+        let signed = |i: usize| i16::from_le_bytes([chunk[i], chunk[i + 1]]);
+        let (x, y, z) = (
+            signed(4),
+            u16::from_le_bytes([chunk[6], chunk[7]]),
+            signed(8),
+        );
+        let (vx, vy, vz) = (signed(10), signed(12), signed(14));
+        if [x.unsigned_abs(), y, z.unsigned_abs()]
+            .into_iter()
+            .any(|cm| cm > MAX_COORD_CM as u16)
+            || [vx, vy, vz]
+                .into_iter()
+                .any(|v| v.unsigned_abs() > MAX_VEL_CM_S as u16)
+        {
+            return None;
+        }
+        balls.push(BallState {
+            id: chunk[0],
+            frozen: chunk[1] & 2 != 0,
+            holder: if chunk[1] & 1 != 0 {
+                chunk[2]
+            } else {
+                NO_HOLDER
+            },
+            x: f64::from(x) / 100.0,
+            y: f64::from(y) / 100.0,
+            z: f64::from(z) / 100.0,
+            vx: f64::from(vx) / 100.0,
+            vy: f64::from(vy) / 100.0,
+            vz: f64::from(vz) / 100.0,
+        });
+    }
+    Some((time_low, balls))
 }
 
 /// 看不見的格式字元：零寬（U+200B..U+200F，含 LRM／RLM）、雙向嵌入與覆寫（U+202A..U+202E）、

@@ -1,0 +1,12 @@
+{
+  "football": {
+    "radius": 0.11,
+    "gravity": 9.81,
+    "dragLinear": 0.05,
+    "dragQuadratic": 0.003,
+    "restitutionGround": 0.55,
+    "rollFriction": 1.2,
+    "restitutionWall": 0.6,
+    "restLinger": 0.05
+  }
+}
