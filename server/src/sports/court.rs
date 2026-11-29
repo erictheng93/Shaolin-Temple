@@ -1,4 +1,4 @@
-//! 足球場地與共用球參數，對照 world/courts.ts。
+//! 演武場場地與共用球參數，對照 world/courts.ts。
 use crate::ball::BallParams;
 use serde::Deserialize;
 use std::sync::LazyLock;
@@ -6,14 +6,18 @@ pub const GOAL_X: f64 = 12.5;
 pub const GOAL_HALF_WIDTH: f64 = 1.5;
 pub const GOAL_HEIGHT: f64 = 2.0;
 
+#[derive(Deserialize)]
+struct Balls {
+    football: BallParams,
+    shuttle: BallParams,
+}
+static PARAMS: LazyLock<Balls> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../shared/balls.json")).expect("shared/balls.json")
+});
+pub(crate) fn shuttle_params() -> &'static BallParams {
+    &PARAMS.shuttle
+}
 pub(crate) fn football_params() -> &'static BallParams {
-    #[derive(Deserialize)]
-    struct Balls {
-        football: BallParams,
-    }
-    static PARAMS: LazyLock<Balls> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("../../../shared/balls.json")).expect("shared/balls.json")
-    });
     &PARAMS.football
 }
 
@@ -70,12 +74,7 @@ pub(crate) struct Court {
 pub(crate) fn football_court() -> &'static Court {
     static COURT: LazyLock<Court> = LazyLock::new(|| {
         let mut court = Court {
-            bounds: Bounds {
-                min_x: -18.0,
-                max_x: 18.0,
-                min_z: -12.0,
-                max_z: 12.0,
-            },
+            bounds: ARENA_BOUNDS,
             ceiling: 8.0,
             posts: vec![],
             bars: vec![],
@@ -116,6 +115,47 @@ pub(crate) fn football_court() -> &'static Court {
             }
         }
         court
+    });
+    &COURT
+}
+
+const ARENA_BOUNDS: Bounds = Bounds {
+    min_x: -18.0,
+    max_x: 18.0,
+    min_z: -12.0,
+    max_z: 12.0,
+};
+
+pub(super) const HALF_LENGTH: f64 = 6.7;
+pub(super) const HALF_WIDTH: f64 = 3.05;
+pub(super) const SERVE_X: f64 = 3.5;
+pub(super) const SERVE_Y: f64 = 1.0;
+pub(super) const RACK_X: f64 = 3.5;
+pub(super) const RACK_Z: f64 = 4.6;
+pub(super) const RACKETS: usize = 8;
+pub(crate) fn badminton_court() -> &'static Court {
+    static COURT: LazyLock<Court> = LazyLock::new(|| Court {
+        bounds: ARENA_BOUNDS,
+        ceiling: 12.,
+        posts: [-HALF_WIDTH, HALF_WIDTH]
+            .map(|z| Post {
+                x: 0.,
+                z,
+                r: 0.04,
+                h: 1.55,
+            })
+            .into(),
+        bars: vec![],
+        nets: vec![Net {
+            axis: Axis::X,
+            at: 0.,
+            from: -HALF_WIDTH,
+            to: HALF_WIDTH,
+            y0: 0.77,
+            y1: 1.54,
+            restitution: 0.1,
+        }],
+        planes: vec![],
     });
     &COURT
 }
