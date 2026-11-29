@@ -19,7 +19,7 @@ const zhHant = {
   'entry.enter': '入寺',
   'entry.preparing': '準備場景…',
   'entry.hintPointer': '點擊地面行走・拖曳轉動視角・雙指或滾輪縮放',
-  'entry.hintKeys': '鍵盤可用 WASD／方向鍵',
+  'entry.hintKeys': '鍵盤可用 WASD／方向鍵，空白鍵跳躍',
   'entry.namePlaceholder': '留空則隨機取一個法號',
   'entry.shuffleName': '換一個法號',
   'entry.enterAsGuest': '以訪客身份入寺',
@@ -55,6 +55,7 @@ const zhHant = {
   'action.chantEnd': '起身',
   'action.incense': '上香',
   'action.bell': '敲鐘',
+  'action.jump': '跳躍',
   'stat.worship': '禮敬',
 
   'reason.prostrateInHall': '跪拜要在殿內的蒲團上進行',

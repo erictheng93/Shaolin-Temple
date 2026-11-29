@@ -16,7 +16,7 @@ const ja: Record<MessageKey, string> = {
   'entry.enter': '山門をくぐる',
   'entry.preparing': '準備しています…',
   'entry.hintPointer': '地面をクリックして移動・ドラッグで視点を回転・ピンチまたはホイールで拡大縮小',
-  'entry.hintKeys': 'キーボードは WASD／矢印キーが使えます',
+  'entry.hintKeys': 'キーボードは WASD／矢印キー、スペースでジャンプ',
   'entry.namePlaceholder': '空欄ならランダムな法名になります',
   'entry.shuffleName': '別の法名にする',
   'entry.enterAsGuest': 'ゲストとして入る',
@@ -52,6 +52,7 @@ const ja: Record<MessageKey, string> = {
   'action.chantEnd': '立ち上がる',
   'action.incense': 'お線香',
   'action.bell': '鐘つき',
+  'action.jump': 'ジャンプ',
   'stat.worship': 'お参り',
 
   'reason.prostrateInHall': '礼拝は本堂の座布団の上で行います',

@@ -80,3 +80,37 @@ describe('apply() 每幀重設', () => {
     expect(rig.face).toBe(FACE_CALM)
   })
 })
+
+describe('jump 片段', () => {
+  it('邊走邊跳：keepWhileMoving 的片段走路時不取消，一般片段會', async () => {
+    const { jumpClip, JUMP_MS } = await import('../gameplay/modules/jump')
+    const sys = new AnimationSystem()
+    sys.registerClip('jump', jumpClip, true)
+    const state = createAnimState()
+    const rig = makeRig()
+    state.moving = true
+    sys.play(state, 'jump', 0, JUMP_MS)
+    sys.apply(rig, state, JUMP_MS / 2, 0, 0)
+    expect(state.clip).toBe('jump')
+    expect(rig.lift).toBeCloseTo(0.45)
+    sys.play(state, 'bow', 0, 2200)
+    sys.apply(rig, state, 100, 0, 0)
+    expect(state.clip).toBeNull()
+  })
+
+  it('起跳前與落地後不離地，結束後回到地面', async () => {
+    const { jumpClip, JUMP_MS } = await import('../gameplay/modules/jump')
+    const sys = new AnimationSystem()
+    sys.registerClip('jump', jumpClip, true)
+    const state = createAnimState()
+    const rig = makeRig()
+    sys.play(state, 'jump', 0, JUMP_MS)
+    for (const p of [0.05, 0.95]) {
+      sys.apply(rig, state, p * JUMP_MS, 0, 0)
+      expect(rig.lift).toBe(0)
+    }
+    sys.apply(rig, state, JUMP_MS, 0, 0)
+    expect(state.clip).toBeNull()
+    expect(rig.lift).toBe(0)
+  })
+})

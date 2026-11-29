@@ -114,7 +114,7 @@ export const ACTION_FRAME_BYTES = 7
  * 及固定資料 binary.action.codes 相同（兩邊測試都檢查）；mock 伺服器也以它當動作允許清單。
  * 只能在尾端新增（舊客戶端收到不認得的編號會整則忽略，與它不認得動作 id 時相同）；改順序或刪除要升協定版本。
  */
-export const ACTION_CODES = ['bow', 'prostrate', 'chant', 'chant_end', 'incense', 'bell'] as const
+export const ACTION_CODES = ['bow', 'prostrate', 'chant', 'chant_end', 'incense', 'bell', 'jump'] as const
 const WRAP = 2 ** 32
 const HALF_WRAP = 2 ** 31
 

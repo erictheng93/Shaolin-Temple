@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NetworkClient, PENALTY_RECONNECT_MS } from './NetworkClient'
-import { encodeAction, encodeBatch } from './binaryFrame'
+import { ACTION_CODES, encodeAction, encodeBatch } from './binaryFrame'
 import { PROTOCOL_VERSION, type ServerMessage } from './protocol'
 
 class FakeSocket {
@@ -155,7 +155,7 @@ describe('NetworkClient action 幀', () => {
     const got: ServerMessage[] = []
     online(got)
     const unknown = encodeAction({ n: 4, id: 'bow', startedAt: T })!
-    unknown[2] = 6
+    unknown[2] = ACTION_CODES.length
     last().receiveBinary(unknown)
     last().receiveBinary(encodeAction({ n: 4, id: 'bow', startedAt: T })!.slice(0, 6))
     last().receive({ t: 'action', playerId: 'b', id: 'bow', startedAt: T })

@@ -62,9 +62,17 @@ export class AnimationSystem {
     }],
   ])
 
-  registerClip(name: string, fn: ClipFn): () => void {
+  /** 走路時不會被取消的片段（例如跳躍：邊走邊跳）。 */
+  private keepWhileMoving = new Set<string>()
+
+  /** keepWhileMoving：走路時照常播放（疊在走路的彈跳上），否則一開始走就取消。 */
+  registerClip(name: string, fn: ClipFn, keepWhileMoving = false): () => void {
     this.clips.set(name, fn)
-    return () => this.clips.delete(name)
+    if (keepWhileMoving) this.keepWhileMoving.add(name)
+    return () => {
+      this.clips.delete(name)
+      this.keepWhileMoving.delete(name)
+    }
   }
 
   hasClip(name: string): boolean {
@@ -102,7 +110,7 @@ export class AnimationSystem {
 
     if (state.clip) {
       const p = (now - state.clipStart) / state.clipDuration
-      if (p >= 1 || state.moving) {
+      if (p >= 1 || (state.moving && !this.keepWhileMoving.has(state.clip))) {
         state.clip = null
       } else if (p >= 0) {
         this.clips.get(state.clip)?.(rig, p, now)

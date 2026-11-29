@@ -113,7 +113,7 @@ onBeforeUnmount(() => timer && clearTimeout(timer))
 .ride-btn {
   position: absolute;
   right: max(12px, env(safe-area-inset-right));
-  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 140px);
+  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 140px + var(--jump-slot, 0px));
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -182,7 +182,7 @@ onBeforeUnmount(() => timer && clearTimeout(timer))
 .session-box {
   position: absolute;
   right: max(12px, env(safe-area-inset-right));
-  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 192px);
+  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 192px + var(--jump-slot, 0px));
   max-width: min(260px, calc(100% - 24px));
   display: flex;
   flex-direction: column;
@@ -221,8 +221,8 @@ onBeforeUnmount(() => timer && clearTimeout(timer))
 }
 /* 橫向矮畫面：右側欄從底部往上排（說話 → 上車 → 廟會），廟會區不碰右上的工具鈕（見 ChatPanel.vue） */
 @media (orientation: landscape) and (max-height: 500px) {
-  .ride-btn { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 52px); }
-  .session-box { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 104px); }
+  .ride-btn { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 52px + var(--jump-slot, 0px)); }
+  .session-box { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 104px + var(--jump-slot, 0px)); }
 }
 
 /* ---- 領車視窗 ---- */

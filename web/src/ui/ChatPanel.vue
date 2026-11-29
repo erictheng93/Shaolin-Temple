@@ -246,7 +246,7 @@ onBeforeUnmount(() => {
 .talk {
   position: absolute;
   right: max(12px, env(safe-area-inset-right));
-  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 88px);
+  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 88px + var(--jump-slot, 0px));
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -278,7 +278,7 @@ onBeforeUnmount(() => {
  */
 @media (orientation: landscape) and (max-height: 500px) {
   .talk {
-    bottom: max(12px, env(safe-area-inset-bottom));
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--jump-slot, 0px));
   }
 
   .log {

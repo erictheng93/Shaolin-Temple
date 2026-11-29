@@ -51,7 +51,7 @@ invalid = [
 ]
 
 # ---- action（0x03，協定版本 3）----
-CODES = ['bow', 'prostrate', 'chant', 'chant_end', 'incense', 'bell']
+CODES = ['bow', 'prostrate', 'chant', 'chant_end', 'incense', 'bell', 'jump']
 WRAP = 2 ** 32
 def enc_action(n, action, started_at):
     return bytes([3, n, CODES.index(action)]) + struct.pack('<I', int(math.floor(started_at)) % WRAP)
@@ -70,6 +70,7 @@ action_cases = [
     ('起身（chant_end），n = 127（7 位元上限），startedAt 剛好是 2^32 的倍數', 127, 'chant_end', K),
     ('上香（incense），startedAt mod 2^32 = 2^32 − 1', 7, 'incense', K - 1),
     ('敲鐘（bell）', 12, 'bell', T + 999),
+    ('跳躍（jump）', 3, 'jump', T + 2024),
 ]
 action_valid = []
 for name, n, action, started_at in action_cases:

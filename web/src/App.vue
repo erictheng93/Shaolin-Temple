@@ -161,7 +161,7 @@ function toggleMute() {
 </script>
 
 <template>
-  <main class="stage">
+  <main class="stage" :class="{ touch }">
     <canvas ref="canvas" class="scene" :aria-label="t('app.sceneLabel')" tabindex="0" />
     <!-- 場景切換黑幕；淡出時間需與 GameCore 的 FADE_MS 一致 -->
     <div class="fade" :class="{ on: ui?.fading }" aria-hidden="true" />
@@ -174,7 +174,18 @@ function toggleMute() {
         @open-settings="settingsOpen = true"
       />
       <Joystick :set-stick="(x, y) => core?.setMoveStick(x, y)" :suspended="ui.fading" />
-      <ActionBar :actions="ui.actions" @perform="(id) => core?.performAction(id)" />
+      <!-- 觸控裝置的跳躍改用右下角常駐的按鈕，動作列就不再重複 -->
+      <ActionBar :actions="touch ? ui.actions.filter((a) => a.id !== 'jump') : ui.actions" @perform="(id) => core?.performAction(id)" />
+      <!-- 按下就跳（pointerdown，不等放開）；開車時不顯示 -->
+      <button
+        v-if="touch && !ui.ride?.riding"
+        type="button"
+        class="jump"
+        :aria-label="t('action.jump')"
+        @pointerdown.prevent="core?.performAction('jump')"
+      >
+        <span aria-hidden="true">躍</span>
+      </button>
       <RidePanel
         v-if="ui.ride"
         :ride="ui.ride"
@@ -226,6 +237,39 @@ function toggleMute() {
 </template>
 
 <style scoped>
+/* 觸控裝置：右側欄最下面一格給跳躍鈕（右手拇指），說話、上車、廟會整排上移 --jump-slot（見 ChatPanel.vue、RidePanel.vue） */
+.stage.touch {
+  --jump-slot: 68px;
+}
+
+.jump {
+  position: absolute;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 88px);
+  z-index: 10;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--ink);
+  font-size: 1.4rem;
+  touch-action: none;
+  transition: transform 0.12s;
+}
+
+.jump:active {
+  transform: scale(0.92);
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .jump {
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+}
+
 .stage {
   position: relative;
   width: 100%;

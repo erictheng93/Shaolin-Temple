@@ -410,6 +410,9 @@ export class GameCore {
       onKey: (code) => {
         if (code === 'KeyE') {
           this.toggleRide()
+        } else if (code === 'Space' && this.vehicles.riding === null) {
+          // 開車時不跳，也不提示「先下車」
+          this.performAction('jump')
         }
       },
     })
