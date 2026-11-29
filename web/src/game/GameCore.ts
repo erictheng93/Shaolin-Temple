@@ -150,6 +150,17 @@ const SMOOTH_CORRECTION_M = 1
 const FADE_MS = 400
 const FADE_HOLD_MS = 150
 
+interface ZoneSceneRef {
+  root: THREE.Object3D
+  walkSurface: THREE.Object3D
+}
+interface ZoneView {
+  /** 第一次進入時建立場景並加進 renderer.scene；之後回傳同一個。 */
+  ensure(): ZoneSceneRef
+  env: typeof HALL_ENV | typeof OUTDOOR_ENV
+  indoor: boolean
+}
+
 const moveConfigFor = (zone: ZoneId): MoveConfig => ({ speed: MOVE_SPEED, bounds: ZONES[zone].bounds, obstacles: ZONES[zone].obstacles })
 
 /**
@@ -164,6 +175,27 @@ export class GameCore {
   /** 殿內場景：第一次進殿時才建立，避免拖慢首次進場。 */
   private hall: HallScene | null = null
   private zone: ZoneId = 'courtyard'
+  /** 各場景的顯示設定：新增場景只要在這裡加一筆。 */
+  private readonly zoneViews: Record<ZoneId, ZoneView> = {
+    courtyard: {
+      ensure: () => this.temple,
+      env: OUTDOOR_ENV,
+      indoor: false,
+    },
+    hall: {
+      ensure: () => {
+        if (!this.hall) {
+          this.hall = buildHallScene(this.renderer.renderer, this.tracker, this.assetPreset(), () => this.wake())
+          this.renderer.scene.add(this.hall.root)
+        }
+        return this.hall
+      },
+      env: HALL_ENV,
+      indoor: true,
+    },
+  }
+  /** 已經 ensure 過的場景（切換時只切換這些的可見性）。 */
+  private readonly builtViews: Partial<Record<ZoneId, ZoneSceneRef>> = {}
   private inPortal = false
   /** 小幅糾正還沒滑完的位移。 */
   private slideX = 0
@@ -971,7 +1003,7 @@ export class GameCore {
     // 鎖定中只有可提前結束的動作（誦經）能被點擊打斷：起身並走向點擊處
     if (performance.now() < this.players.local.lockedUntil && !this.interruptLocal()) return
     this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.renderer.camera)
-    const surface = this.zone === 'hall' && this.hall ? this.hall.walkSurface : this.temple.walkSurface
+    const surface = this.zoneViews[this.zone].ensure().walkSurface
     const hit = this.raycaster.intersectObject(surface, false)[0]
     if (!hit) return
     // 點到主殿建築時走向殿門，而不是被推到建築最近的邊緣。
@@ -1012,7 +1044,7 @@ export class GameCore {
       if (this.disposed) return
       this.applyZone(portal.to, portal.spawn)
       this.net.sendZone(portal.to, portal.spawn.x, portal.spawn.z, portal.spawn.heading)
-      this.toast(portal.to === 'hall' ? 'zone.entered' : 'zone.returned', { zone: t(ZONES[portal.to].name) })
+      this.toast(portal.to === 'courtyard' ? 'zone.returned' : 'zone.entered', { zone: t(ZONES[portal.to].name) })
       setTimeout(() => {
         if (this.disposed) return
         this.fading = false
@@ -1028,10 +1060,10 @@ export class GameCore {
       this.net.sendRide(null)
     }
     this.vehicles.setLocalZone(zone)
-    if (zone === 'hall' && !this.hall) {
-      this.hall = buildHallScene(this.renderer.renderer, this.tracker, this.assetPreset(), () => this.wake())
-      this.renderer.scene.add(this.hall.root)
-    }
+    const view = this.zoneViews[zone]
+    this.builtViews[zone] = view.ensure()
+    // 庭院一開始就存在：第一次切換就是進別的場景（例如斷線恢復在殿內）時也要把它藏起來
+    this.builtViews.courtyard ??= this.temple
     if (zone !== this.zone) {
       const r = this.renderer
       this.savedCamera[this.zone] = { yaw: r.yaw, pitch: r.pitch, distance: r.distance }
@@ -1041,9 +1073,8 @@ export class GameCore {
       ...moveConfigFor(zone),
       slowZones: () => this.vehicles.slowZones(),
     }
-    this.temple.root.visible = zone === 'courtyard'
-    if (this.hall) this.hall.root.visible = zone === 'hall'
-    this.renderer.setEnvironment(zone === 'hall' ? HALL_ENV : OUTDOOR_ENV)
+    for (const [id, built] of Object.entries(this.builtViews)) built.root.visible = id === zone
+    this.renderer.setEnvironment(view.env)
     const def = ZONES[zone]
     this.renderer.setCameraLimits(def.camera, def.cameraBounds)
     // 出殿回到庭院時還原進殿前的視角；殿內則放在角色背後看向神龕。
@@ -1065,7 +1096,7 @@ export class GameCore {
     this.striker.visible = zone === 'courtyard'
     this.inPortal = portalAt(zone, pos.x, pos.z) !== null
     this.marker.visible = false
-    this.audio.setIndoor(zone === 'hall')
+    this.audio.setIndoor(view.indoor)
     this.snapCamera = true
     this.wake()
     this.pushUi(true)
