@@ -61,7 +61,7 @@ export interface Surface {
 type V3 = [number, number, number]
 
 /** 方塊，UV 以公尺為單位除以 tile：不同大小的方塊共用材質時紋理密度一致。 */
-function texBox(w: number, h: number, d: number, tile: number): THREE.BufferGeometry {
+export function texBox(w: number, h: number, d: number, tile: number): THREE.BufferGeometry {
   const g = new THREE.BoxGeometry(w, h, d)
   const uv = g.attributes.uv!
   // BoxGeometry 的面順序：+x、-x、+y、-y、+z、-z，每面 4 個頂點
@@ -145,7 +145,7 @@ function hipRoof(w: number, d: number, h: number, rw: number, rd: number, lift: 
 }
 
 /** 樹冠：球面加上低頻起伏，避免看起來像幾何球。 */
-function canopyGeometry(): THREE.BufferGeometry {
+export function canopyGeometry(): THREE.BufferGeometry {
   const g = mergeVertices(new THREE.IcosahedronGeometry(1, 3))
   const p = g.attributes.position!
   const uv = g.attributes.uv!

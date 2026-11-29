@@ -586,6 +586,48 @@ async fn only_portal_positions_may_change_zone() {
     p.walk_to_door().await;
     p.position(0.0, -4.05, PI, false).await;
     p.zone("hall").await;
+#[tokio::test(start_paused = true)]
+async fn courtyard_gate_leads_to_arena_and_back() {
+    let room = spawn_room(RoomConfig::new(50));
+    let mut p = connect(&room).await;
+    // 庭院中央不能直接進演武場
+    p.zone("arena").await;
+    sleep(TICK).await;
+    let got = p.drain();
+    assert!(
+        matches!(&got[..], [ServerMessage::Error { code, .. }] if code == "invalid_zone"),
+        "{got:?}"
+    );
+    // 走到山門前（每段都在移動額度內）
+    for z in [14.0, 17.6] {
+        sleep(Duration::from_secs(2)).await;
+        p.position(0.0, z, 0.0, false).await;
+    }
+    sleep(TICK).await;
+    p.drain();
+    p.zone("arena").await;
+    sleep(TICK).await;
+    let got = p.drain();
+    assert!(
+        matches!(&got[0], ServerMessage::Zone { zone, x, z, heading, .. }
+            if (zone.as_str(), *x, *z, *heading) == ("arena", 0.0, -10.0, 0.0)),
+        "{got:?}"
+    );
+    // 走到北側門洞前回庭院，落點在山門前面向主殿
+    for z in [-11.6] {
+        sleep(Duration::from_secs(2)).await;
+        p.position(0.0, z, PI, false).await;
+    }
+    p.zone("courtyard").await;
+    sleep(TICK).await;
+    let got = p.drain();
+    assert!(
+        matches!(&got[0], ServerMessage::Zone { zone, x, z, heading, .. }
+            if (zone.as_str(), *x, *z, *heading) == ("courtyard", 0.0, 15.8, PI)),
+        "{got:?}"
+    );
+}
+
     sleep(TICK).await;
     assert_eq!(count(&p.drain(), "error"), 1);
     // 容許誤差內成功，且位置是伺服器的落點

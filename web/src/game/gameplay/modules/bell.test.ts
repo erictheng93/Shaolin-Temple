@@ -201,6 +201,16 @@ describe('敲鐘', () => {
     expect(played).toHaveLength(1)
   })
 
+  it('聽者在演武場：同殿內的固定音量但不加低通（戶外），鐘不擺', () => {
+    const { events, played, swings, positions } = setup()
+    positions.set('local', { x: 0, z: 0, zone: 'arena' })
+    events.emit('actionPerformed', bellEvent('p-a', performance.now()))
+    vi.advanceTimersByTime(BELL_MS)
+    expect(swings).toHaveLength(0)
+    expect(played.map((p) => [p.name, p.gain])).toEqual([['bell', BELL_HALL_GAIN * bellCrewGain(1)]])
+    expect(played[0]!.lowpass).toBeUndefined()
+  })
+
   it('聽者在殿內：2 秒內的第二聲仍套合併倍率', () => {
     const { events, played, positions } = setup()
     positions.set('local', { x: 0, z: 5, zone: 'hall' })

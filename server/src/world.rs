@@ -211,22 +211,39 @@ pub static COURTYARD: Zone = Zone {
         z: 11.0,
         heading: PI,
     },
-    portals: &[Portal {
-        rect: Rect {
-            min_x: -1.6,
-            max_x: 1.6,
-            min_z: -6.2,
+    portals: &[
+        Portal {
+            rect: Rect {
+                min_x: -1.6,
+                max_x: 1.6,
+                min_z: -6.2,
 
-            // 往門前延伸 0.35 公尺（原本 -5.0），與前端 zones.ts 的 COURTYARD_DOOR 一致
-            max_z: -4.65,
+                // 往門前延伸 0.35 公尺（原本 -5.0），與前端 zones.ts 的 COURTYARD_DOOR 一致
+                max_z: -4.65,
+            },
+            to: "hall",
+            spawn: Pose {
+                x: 0.0,
+                z: 7.4,
+                heading: PI,
+            },
         },
-        to: "hall",
-        spawn: Pose {
-            x: 0.0,
-            z: 7.4,
-            heading: PI,
+        // 山門前的可走範圍南緣，與前端 zones.ts 的 COURTYARD_GATE 一致
+        Portal {
+            rect: Rect {
+                min_x: -2.2,
+                max_x: 2.2,
+                min_z: 17.2,
+                max_z: 18.0,
+            },
+            to: "arena",
+            spawn: Pose {
+                x: 0.0,
+                z: -10.0,
+                heading: 0.0,
+            },
         },
-    }],
+    ],
     obstacles: &COURTYARD_OBSTACLES,
     solids: &COURTYARD_SOLIDS,
     trees: &COURTYARD_TREES,
@@ -276,7 +293,40 @@ pub static HALL: Zone = Zone {
     trees: &[],
 };
 
-pub static ZONES: [&Zone; 2] = [&COURTYARD, &HALL];
+/// 演武場（山門外的廟埕）：沒有障礙物，數值與前端 zones.ts 的 `arena` 一致。
+pub static ARENA: Zone = Zone {
+    id: "arena",
+    bounds: Rect {
+        min_x: -18.0,
+        max_x: 18.0,
+        min_z: -12.0,
+        max_z: 12.0,
+    },
+    spawn: Pose {
+        x: 0.0,
+        z: -10.0,
+        heading: 0.0,
+    },
+    portals: &[Portal {
+        rect: Rect {
+            min_x: -2.2,
+            max_x: 2.2,
+            min_z: -12.0,
+            max_z: -11.3,
+        },
+        to: "courtyard",
+        spawn: Pose {
+            x: 0.0,
+            z: 15.8,
+            heading: PI,
+        },
+    }],
+    obstacles: &[],
+    solids: &[],
+    trees: &[],
+};
+
+pub static ZONES: [&Zone; 3] = [&COURTYARD, &HALL, &ARENA];
 
 pub fn zone(id: &str) -> Option<&'static Zone> {
     ZONES.iter().copied().find(|z| z.id == id)

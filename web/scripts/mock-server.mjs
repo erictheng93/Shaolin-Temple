@@ -52,7 +52,7 @@ let lastBellAt = 0
 const BELL_JOIN_MS = 700
 // 庭院目前這一聲的開啟時刻（實際廣播的時刻）。與 lastBellAt 不同：lastBellAt 是機器人「鐘聲未歇」用，機器人整組在排程當下就更新
 let bellOpenAt = 0
-const ZONES = ['courtyard', 'hall']
+const ZONES = ['courtyard', 'hall', 'arena']
 // 機器人隨機走動的範圍（未避開障礙物，僅供測試）
 const ROAM = {
   courtyard: { x: [-12, 12], z: [-3, 11] },

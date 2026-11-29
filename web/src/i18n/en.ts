@@ -67,6 +67,7 @@ const en: Record<MessageKey, string> = {
   'move.blocked': 'The way was blocked.',
   'zone.courtyard': 'Courtyard',
   'zone.hall': 'Shaolin Temple',
+  'zone.arena': 'Training Ground',
   'zone.entered': 'Entering {zone}',
   'zone.returned': 'Back to the {zone}',
 

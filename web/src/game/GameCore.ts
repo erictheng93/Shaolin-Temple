@@ -22,6 +22,7 @@ import { BellStriker } from './render/BellStriker'
 import { ResourceTracker } from './render/ResourceTracker'
 import { buildHallScene, type HallScene } from './render/HallScene'
 import { IncenseSystem } from './render/IncenseSystem'
+import { buildArenaScene, type ArenaScene } from './render/ArenaScene'
 import { HALL_ENV, OUTDOOR_ENV, SceneRenderer } from './render/SceneRenderer'
 import { buildTempleScene, type TempleScene } from './render/TempleScene'
 import { CarFleet } from './render/CarFleet'
@@ -174,6 +175,8 @@ export class GameCore {
   private temple: TempleScene
   /** 殿內場景：第一次進殿時才建立，避免拖慢首次進場。 */
   private hall: HallScene | null = null
+  /** 演武場：第一次走進去時才建立。 */
+  private arena: ArenaScene | null = null
   private zone: ZoneId = 'courtyard'
   /** 各場景的顯示設定：新增場景只要在這裡加一筆。 */
   private readonly zoneViews: Record<ZoneId, ZoneView> = {
@@ -192,6 +195,17 @@ export class GameCore {
       },
       env: HALL_ENV,
       indoor: true,
+    },
+    arena: {
+      ensure: () => {
+        if (!this.arena) {
+          this.arena = buildArenaScene(this.renderer.renderer, this.tracker, this.assetPreset(), () => this.wake())
+          this.renderer.scene.add(this.arena.root)
+        }
+        return this.arena
+      },
+      env: OUTDOOR_ENV,
+      indoor: false,
     },
   }
   /** 已經 ensure 過的場景（切換時只切換這些的可見性）。 */
@@ -731,6 +745,7 @@ export class GameCore {
     void this.audio.dispose()
     this.players.dispose()
     this.hall?.dispose()
+    this.arena?.dispose()
     this.tracker.dispose()
     this.renderer.dispose()
     this.events.clear()

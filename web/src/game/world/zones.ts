@@ -6,8 +6,8 @@ import { CENSER, HALL, OBSTACLES, PLAYER_RADIUS, SPAWN, WORLD_BOUNDS, type Rect 
  * 場景建模與移動碰撞都讀這份資料，伺服器驗證場景切換時也以此為準。
  */
 
-export type ZoneId = 'courtyard' | 'hall'
-export const ZONE_IDS: readonly ZoneId[] = ['courtyard', 'hall']
+export type ZoneId = 'courtyard' | 'hall' | 'arena'
+export const ZONE_IDS: readonly ZoneId[] = ['courtyard', 'hall', 'arena']
 
 export interface Pose {
   x: number
@@ -160,6 +160,14 @@ const HALL_TAP_AREA: Rect = { minX: HALL.minX, maxX: HALL.maxX, minZ: -1000, max
 /** 殿內：門口內側。 */
 const HALL_DOOR: Rect = { minX: -1.4, maxX: 1.4, minZ: 8.15, maxZ: 9 }
 
+/** 庭院 → 演武場：山門前的可走範圍南緣（山門在 z = 21.5，可走範圍只到 18）。數值與 server/src/world.rs 一致。 */
+const COURTYARD_GATE: Rect = { minX: -2.2, maxX: 2.2, minZ: 17.2, maxZ: 18 }
+/** 點山門一帶（含圍牆外）走向出入口。 */
+const COURTYARD_GATE_TAP: Rect = { minX: -2.6, maxX: 2.6, minZ: 17.2, maxZ: 1000 }
+/** 演武場 → 庭院：北側山門門洞前。 */
+const ARENA_GATE: Rect = { minX: -2.2, maxX: 2.2, minZ: -12, maxZ: -11.3 }
+const ARENA_GATE_TAP: Rect = { minX: -2.6, maxX: 2.6, minZ: -1000, maxZ: -11.3 }
+
 export const ZONES: Record<ZoneId, ZoneDef> = {
   courtyard: {
     id: 'courtyard',
@@ -167,7 +175,10 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     bounds: WORLD_BOUNDS,
     obstacles: OBSTACLES,
     spawn: SPAWN,
-    portals: [{ rect: COURTYARD_DOOR, to: 'hall', spawn: { x: 0, z: 7.4, heading: Math.PI }, tapArea: HALL_TAP_AREA }],
+    portals: [
+      { rect: COURTYARD_DOOR, to: 'hall', spawn: { x: 0, z: 7.4, heading: Math.PI }, tapArea: HALL_TAP_AREA },
+      { rect: COURTYARD_GATE, to: 'arena', spawn: { x: 0, z: -10, heading: 0 }, tapArea: COURTYARD_GATE_TAP },
+    ],
     cameraBounds: null,
     // yaw 0：鏡頭在 +z（庭院）一側看向主殿；出殿時若鏡頭放在角色背後，會卡在角色與主殿之間被建築擋住
     camera: { distance: 10, min: 5, max: 20, yaw: 0 },
@@ -187,6 +198,17 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     portals: [{ rect: HALL_DOOR, to: 'courtyard', spawn: { x: 0, z: -3.6, heading: 0 } }],
     cameraBounds: { minX: -7.6, maxX: 7.6, minZ: -8.6, maxZ: 8.7, maxY: 6.4 },
     camera: { distance: 7, min: 3.5, max: 9 },
+    restoreCamera: false,
+  },
+  arena: {
+    id: 'arena',
+    name: 'zone.arena',
+    bounds: { minX: -18, maxX: 18, minZ: -12, maxZ: 12 },
+    obstacles: [],
+    spawn: { x: 0, z: -10, heading: 0 },
+    portals: [{ rect: ARENA_GATE, to: 'courtyard', spawn: { x: 0, z: 15.8, heading: Math.PI }, tapArea: ARENA_GATE_TAP }],
+    cameraBounds: null,
+    camera: { distance: 12, min: 5, max: 24 },
     restoreCamera: false,
   },
 }

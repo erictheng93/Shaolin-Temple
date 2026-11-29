@@ -70,6 +70,7 @@ const zhHant = {
   'move.blocked': '被擋住了，沒有走到',
   'zone.courtyard': '庭院',
   'zone.hall': '少林寺',
+  'zone.arena': '演武場',
   'zone.entered': '進入 {zone}',
   'zone.returned': '回到{zone}',
 

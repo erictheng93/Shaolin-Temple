@@ -67,6 +67,7 @@ const ja: Record<MessageKey, string> = {
   'move.blocked': '道がふさがっていて、たどり着けませんでした',
   'zone.courtyard': '境内',
   'zone.hall': '少林寺',
+  'zone.arena': '演武場',
   'zone.entered': '{zone}に入りました',
   'zone.returned': '{zone}に戻りました',
 

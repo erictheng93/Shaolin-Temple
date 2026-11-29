@@ -67,6 +67,7 @@ const vi: Record<MessageKey, string> = {
   'move.blocked': 'Bị chắn đường, chưa tới nơi.',
   'zone.courtyard': 'Sân chùa',
   'zone.hall': 'Thiếu Lâm Tự',
+  'zone.arena': 'Võ trường',
   'zone.entered': 'Vào {zone}',
   'zone.returned': 'Trở ra {zone}',
 
