@@ -165,6 +165,8 @@ pub struct PlayerSnapshot {
     pub outfit: u8,
     #[serde(default)]
     pub team: u8,
+    #[serde(default)]
+    pub hold: u8,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
@@ -395,6 +397,10 @@ pub enum ServerMessage {
         #[serde(skip_serializing_if = "Option::is_none")]
         target: Option<String>,
         reason: String,
+    },
+    Hold {
+        id: String,
+        item: u8,
     },
     Team {
         id: String,

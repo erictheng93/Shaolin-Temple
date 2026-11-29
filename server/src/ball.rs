@@ -229,16 +229,17 @@ pub(crate) fn step_ball(b: &mut Ball, dt: f64, p: &BallParams, c: &Court) -> Ste
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sports::court::{football_court, football_params};
+    use crate::sports::court::{badminton_court, football_court, football_params, shuttle_params};
 
     #[derive(Deserialize)]
     struct Script {
-        params: BallParams,
-        court: Court,
+        params: std::collections::HashMap<String, BallParams>,
+        court: std::collections::HashMap<String, Court>,
         cases: Vec<Case>,
     }
     #[derive(Deserialize)]
     struct Case {
+        kind: Option<String>,
         name: String,
         ball: Ball,
         steps: usize,
@@ -260,11 +261,16 @@ mod tests {
     fn replay_ball_script() {
         let script: Script =
             serde_json::from_str(include_str!("../tests/ball-script.json")).unwrap();
-        let params = football_params();
-        let court = football_court();
-        assert_eq!(*params, script.params);
-        assert_eq!(*court, script.court);
+        assert_eq!(script.params["football"], *football_params());
+        assert_eq!(script.params["shuttle"], *shuttle_params());
+        assert_eq!(script.court["football"], *football_court());
+        assert_eq!(script.court["badminton"], *badminton_court());
         for case in script.cases {
+            let (params, court) = match case.kind.as_deref().unwrap_or("football") {
+                "football" => (football_params(), football_court()),
+                "shuttle" => (shuttle_params(), badminton_court()),
+                kind => panic!("未知的球種 {kind}"),
+            };
             let name = case.name;
             let mut b = case.ball;
             let mut expected_events = case.expected.events.into_iter();

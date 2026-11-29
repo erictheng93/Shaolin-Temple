@@ -204,6 +204,8 @@ pub(crate) struct Player {
     /// 衣裝編號（0..OUTFIT_COUNT），斷線保留期間與恢復連線時都保留。
     outfit: u8,
     team: u8,
+    hold: u8,
+    jumped_at: Option<Instant>,
     sport_bucket: crate::rate_limit::Bucket,
     // 上一筆接受的位置與推得的速度；碰撞修正不覆蓋這筆樣本。
     sport_position: Option<(f64, f64)>,
@@ -661,6 +663,7 @@ impl Room {
             action: p.action.clone(),
             outfit: p.outfit,
             team: p.team,
+            hold: p.hold,
         }
     }
     fn welcome(&self, p: &Player) -> ServerMessage {
@@ -729,6 +732,8 @@ impl Room {
             auth,
             outfit,
             team: 0,
+            hold: 0,
+            jumped_at: None,
             velocity: (0., 0.),
             sport_position: None,
             sport_bucket: crate::rate_limit::Bucket::sport(now),
@@ -794,7 +799,8 @@ impl Room {
         if self.players.get(&id).is_some_and(|p| p.riding.is_some()) {
             self.dismount(&id, now);
         }
-        self.clear_team(&id, now);
+        self.game.remove_player(&id);
+        self.clear_sport_equipment_and_team(&id, now);
         self.next_conn += 1;
         let conn = self.next_conn;
         let token = self.new_token();
@@ -924,7 +930,7 @@ impl Room {
                 p.dirty = true;
             }
         }
-        self.clear_team(id, now);
+        self.clear_sport_equipment_and_team(id, now);
     }
 
     fn position(&mut self, who: &Who, x: f64, z: f64, heading: f64, moving: bool, at: Instant) {
@@ -1132,6 +1138,9 @@ impl Room {
         }
         p.acks.push_back((req_id, ack.clone()));
         if let (None, Some(id), Some(code)) = (reason, known, world::action_code(&action)) {
+            if id == "jump" {
+                p.jumped_at = Some(now);
+            }
             let started_at = now_ms();
             // 合力敲鐘：前端以 startedAt 分組，不知道定點是否授予，所以庭院裡每個被接受的 bell 都參與分組；
             // 加入者的定點結束時刻對齊這一聲的開啟者。殿內的 bell 不影響庭院這一聲。
@@ -1298,7 +1307,10 @@ impl Room {
             z: spawn.z,
             heading: spawn.heading,
         };
-        self.clear_team(&who.id, now);
+        if zone.id == world::ARENA.id {
+            self.game.remove_player(&who.id);
+        }
+        self.clear_sport_equipment_and_team(&who.id, now);
         // 先讓所有人知道換場景，再把新場景裡的其他玩家位置整批校正給切換者。
         self.broadcast(message, now, |_| true);
         if zone.id == world::COURTYARD.id {

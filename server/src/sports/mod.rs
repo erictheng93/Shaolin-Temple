@@ -1,9 +1,14 @@
-//! 演武場比賽。足球以固定步長推進，時限則依伺服器時鐘。
+//! 演武場比賽。球體以固定步長推進，時限則依伺服器時鐘。
+mod badminton;
 pub(crate) mod court;
 mod football;
 
-use crate::{ball::ball_at_rest, protocol::ServerMessage};
-use court::football_params;
+use crate::{
+    ball::{Ball, BallParams, ball_at_rest},
+    protocol::{BallState, ServerMessage},
+};
+use badminton::Badminton;
+use court::{football_params, shuttle_params};
 use football::Football;
 
 #[derive(Debug)]
@@ -16,11 +21,75 @@ pub struct PlayerView<'a> {
     pub vx: f64,
     pub vz: f64,
     pub team: u8,
+    #[cfg_attr(test, serde(default))]
+    pub jumped: bool,
+}
+
+#[derive(Debug)]
+pub(super) struct Goal {
+    pub side: u8,
+    pub by: Option<String>,
+    pub reason: &'static str,
+}
+
+#[derive(Debug)]
+enum Outcome {
+    Score(Goal),
+    Hold { id: String, item: u8 },
+}
+
+#[derive(Debug)]
+enum Sport {
+    Football(Football),
+    Badminton(Badminton),
+}
+
+impl Sport {
+    fn target(&self) -> u8 {
+        match self {
+            Self::Football(_) => 5,
+            Self::Badminton(_) => 21,
+        }
+    }
+
+    fn ball(&self) -> (&Ball, bool, &BallParams) {
+        match self {
+            Self::Football(f) => (&f.ball, f.frozen(), football_params()),
+            Self::Badminton(b) => (&b.ball, b.frozen(), shuttle_params()),
+        }
+    }
+
+    fn action(&mut self, who: &PlayerView, action: &str, dir: f64) -> Result<(), &'static str> {
+        match self {
+            Self::Football(f) => f.action(who, action, dir),
+            Self::Badminton(b) => b.action(who, action, dir),
+        }
+    }
+    fn step(&mut self, players: &[PlayerView]) -> Vec<Outcome> {
+        match self {
+            Self::Football(f) => f.step(players).map(Outcome::Score).into_iter().collect(),
+            Self::Badminton(b) => b.step(players),
+        }
+    }
+    pub fn snapshot(&self) -> BallState {
+        let (b, frozen, _) = self.ball();
+        BallState {
+            id: 0,
+            holder: 0xff,
+            frozen,
+            x: b.x,
+            y: b.y,
+            z: b.z,
+            vx: b.vx,
+            vy: b.vy,
+            vz: b.vz,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct Match {
-    football: Option<Football>,
+    sport: Option<Sport>,
     layout: u8,
     score: [u8; 2],
     ends_at: u64,
@@ -32,7 +101,7 @@ pub struct Match {
 
 impl Match {
     pub fn on(&self) -> bool {
-        self.football.is_some()
+        self.sport.is_some()
     }
 
     fn state(&self, winner: Option<u8>) -> ServerMessage {
@@ -50,14 +119,19 @@ impl Match {
     }
 
     pub fn start(&mut self, layout: u8, now: u64) -> Option<ServerMessage> {
-        if self.on() || layout != 1 {
+        if self.on() {
             return None;
         }
+        let (sport, duration) = match layout {
+            1 => (Sport::Football(Football::default()), 300_000),
+            2 => (Sport::Badminton(Badminton::default()), 600_000),
+            _ => return None,
+        };
         *self = Self {
-            football: Some(Football::default()),
+            sport: Some(sport),
             layout,
             score: [0, 0],
-            ends_at: now.saturating_add(300_000),
+            ends_at: now.saturating_add(duration),
             last_online: now,
             sim_time: now.saturating_mul(60),
             steps: 0,
@@ -66,15 +140,21 @@ impl Match {
     }
 
     pub fn stop(&mut self, winner: Option<u8>) -> Option<ServerMessage> {
-        self.football.take()?;
+        self.sport.take()?;
         Some(self.state(winner))
     }
 
     pub fn action(&mut self, who: &PlayerView, action: &str, dir: f64) -> Result<(), &'static str> {
-        self.football
+        self.sport
             .as_mut()
             .ok_or("no_match")?
             .action(who, action, dir)
+    }
+
+    pub fn remove_player(&mut self, id: &str) {
+        if let Some(Sport::Badminton(sport)) = &mut self.sport {
+            sport.remove_player(id);
+        }
     }
 
     pub fn tick(
@@ -84,7 +164,7 @@ impl Match {
         arena_online: usize,
     ) -> (Vec<ServerMessage>, bool) {
         let mut msgs = Vec::new();
-        let Some(football) = self.football.as_mut() else {
+        let Some(sport) = self.sport.as_mut() else {
             return (msgs, false);
         };
         if arena_online > 0 {
@@ -103,7 +183,14 @@ impl Match {
         for _ in 0..due {
             self.sim_time += 1000;
             self.steps += 1;
-            if let Some(goal) = football.step(players) {
+            for outcome in sport.step(players) {
+                let goal = match outcome {
+                    Outcome::Score(goal) => goal,
+                    Outcome::Hold { id, item } => {
+                        msgs.push(ServerMessage::Hold { id, item });
+                        continue;
+                    }
+                };
                 let side = goal.side as usize;
                 self.score[side] = self.score[side].saturating_add(1);
                 msgs.push(ServerMessage::Score {
@@ -113,12 +200,13 @@ impl Match {
                     reason: goal.reason.into(),
                     target: None,
                 });
-                if self.score[side] >= 5 {
+                if self.score[side] >= sport.target() {
                     msgs.extend(self.stop(Some(goal.side)));
                     return (msgs, false);
                 }
             }
-            let quiet = football.frozen() || ball_at_rest(&football.ball, football_params());
+            let (ball, frozen, params) = sport.ball();
+            let quiet = frozen || ball_at_rest(ball, params);
             send_balls |= self.steps == 1 || self.steps.is_multiple_of(if quiet { 30 } else { 2 });
         }
         if now >= self.ends_at {
@@ -136,7 +224,7 @@ impl Match {
     pub fn frame(&self, now: u64) -> ServerMessage {
         ServerMessage::Balls {
             server_now: now,
-            balls: self.football.iter().map(Football::snapshot).collect(),
+            balls: self.sport.iter().map(Sport::snapshot).collect(),
         }
     }
 }
@@ -167,6 +255,7 @@ mod tests {
             vx: 0.,
             vz: 0.,
             team: 1,
+            jumped: false,
         }
     }
 
@@ -176,10 +265,10 @@ mod tests {
         for i in 1..=9 {
             m.tick(T0 + i * 1000, &[], 1);
         }
-        assert!(m.football.as_ref().unwrap().frozen());
+        assert!(m.sport.as_ref().unwrap().snapshot().frozen);
         assert_eq!(m.steps, 54);
         m.tick(T0 + 10_000, &[], 1);
-        assert!(!m.football.as_ref().unwrap().frozen());
+        assert!(!m.sport.as_ref().unwrap().snapshot().frozen);
         m.tick(T0 + 10_016, &[], 1);
         assert_eq!(m.steps, 60);
     }
@@ -223,6 +312,53 @@ mod tests {
                 ..
             }]
         ));
+    }
+
+    #[test]
+    fn badminton_runs_to_twenty_one_and_reports_racket_on_next_step() {
+        let mut m = Match::default();
+        assert!(matches!(m.start(2, T0), Some(ServerMessage::Match {
+            layout: 2, ends_at: Some(t), .. }) if t == T0 + 600_000));
+        let mut player = PlayerView {
+            x: 3.5,
+            z: 4.6,
+            ..dragon()
+        };
+        m.action(&player, "grab", 0.).unwrap();
+        let (messages, send) = m.tick(T0 + 17, std::slice::from_ref(&player), 1);
+        assert!(send);
+        assert!(matches!(messages.as_slice(), [ServerMessage::Hold { id, item: 1 }] if id == "d"));
+        player.z = 0.;
+        let mut points = 0;
+        for step in 2u64..6000 {
+            if m.sport.as_ref().unwrap().snapshot().frozen {
+                m.action(&player, "hit", -FRAC_PI_2).unwrap();
+            }
+            let (messages, _) = m.tick(
+                T0 + (step * 1000).div_ceil(60),
+                std::slice::from_ref(&player),
+                1,
+            );
+            for message in messages {
+                match message {
+                    ServerMessage::Score { score, side: 0, .. } => {
+                        points += 1;
+                        assert_eq!(score, [points, 0]);
+                    }
+                    ServerMessage::Match {
+                        on: false,
+                        winner: Some(0),
+                        score: [21, 0],
+                        ..
+                    } => {
+                        assert_eq!(points, 21);
+                        return;
+                    }
+                    _ => panic!("非預期的羽球訊息"),
+                }
+            }
+        }
+        panic!("羽球比賽未結束");
     }
 
     #[test]
@@ -271,3 +407,6 @@ mod tests {
         panic!("比賽未結束");
     }
 }
+
+#[cfg(test)]
+mod replay_tests;

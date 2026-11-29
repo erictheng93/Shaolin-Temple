@@ -28,6 +28,9 @@ impl Player {
             id: &self.id,
             n: self.n,
             team: self.team,
+            jumped: self
+                .jumped_at
+                .is_some_and(|at| now.duration_since(at) <= Duration::from_millis(650)),
             x: self.x + vx * age.min(0.15),
             z: self.z + vz * age.min(0.15),
             vx,
@@ -37,7 +40,7 @@ impl Player {
 }
 
 impl Room {
-    pub(super) fn clear_team(&mut self, id: &str, now: Instant) {
+    pub(super) fn clear_sport_equipment_and_team(&mut self, id: &str, now: Instant) {
         let Some(p) = self.players.get_mut(id) else {
             return;
         };
@@ -52,6 +55,7 @@ impl Room {
                 |_| true,
             );
         }
+        self.set_hold(id, 0, now);
     }
 
     pub(super) fn set_team(&mut self, who: &Who, team: u8, now: Instant) {
@@ -81,8 +85,42 @@ impl Room {
             self.game.stop(None)
         };
         if let Some(message) = message {
-            self.metrics.match_changed(on);
-            self.broadcast(message, now, |_| true);
+            self.announce_match(message, now);
+        }
+    }
+
+    fn set_hold(&mut self, id: &str, item: u8, now: Instant) {
+        let Some(p) = self.players.get_mut(id) else {
+            return;
+        };
+        if p.hold == item || (item != 0 && (p.zone.id != world::ARENA.id || p.link.is_none())) {
+            return;
+        }
+        p.hold = item;
+        self.broadcast(
+            ServerMessage::Hold {
+                id: id.into(),
+                item,
+            },
+            now,
+            |_| true,
+        );
+    }
+
+    fn announce_match(&mut self, message: ServerMessage, now: Instant) {
+        let on = self.game.on();
+        self.metrics.match_changed(on);
+        self.broadcast(message, now, |_| true);
+        if !on {
+            let holders: Vec<_> = self
+                .players
+                .values()
+                .filter(|p| p.hold != 0)
+                .map(|p| p.id.clone())
+                .collect();
+            for id in holders {
+                self.set_hold(&id, 0, now);
+            }
         }
     }
 
@@ -105,11 +143,12 @@ impl Room {
         }
         views.sort_unstable_by_key(|p| p.n);
         let (messages, send) = self.game.tick(ms, &views, online);
-        if !self.game.on() {
-            self.metrics.match_changed(false);
-        }
         for message in messages {
-            self.broadcast(message, now, |_| true);
+            match message {
+                ServerMessage::Match { .. } => self.announce_match(message, now),
+                ServerMessage::Hold { id, item } => self.set_hold(&id, item, now),
+                _ => self.broadcast(message, now, |_| true),
+            }
         }
         if send {
             let frame = self.game.frame(ms);
