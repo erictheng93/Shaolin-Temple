@@ -338,7 +338,7 @@ pub fn zone(id: &str) -> Option<&'static Zone> {
 ///
 /// 索引就是 action 二進位幀的動作編號（協定的一部分）：只能在尾端新增（舊客戶端收到不認得的編號會整則忽略），
 /// 改順序或刪除要升協定版本。
-pub const ACTIONS: [&str; 7] = [
+pub const ACTIONS: [&str; 11] = [
     "bow",
     "prostrate",
     "chant",
@@ -346,6 +346,10 @@ pub const ACTIONS: [&str; 7] = [
     "incense",
     "bell",
     "jump",
+    "kick",
+    "hit",
+    "shoot",
+    "grab",
 ];
 const _: () = assert!(ACTIONS.len() <= 256);
 
@@ -357,6 +361,10 @@ pub fn action_code(id: &str) -> Option<u8> {
 /// 回傳清單中的同名動作；不在清單內為 `None`。
 pub fn action(id: &str) -> Option<&'static str> {
     ACTIONS.iter().copied().find(|a| *a == id)
+}
+
+pub fn is_sport_action(id: &str) -> bool {
+    matches!(id, "kick" | "hit" | "shoot" | "grab")
 }
 
 /// 動作的持續時間（毫秒）。
@@ -375,6 +383,10 @@ pub fn action_duration_ms(id: &str) -> Option<u64> {
         "chant_end" => Some(800),
         "incense" => Some(6000),
         "bell" => Some(3400),
+        "kick" => Some(400),
+        "hit" => Some(450),
+        "shoot" => Some(500),
+        "grab" => Some(300),
         _ => None,
     }
 }

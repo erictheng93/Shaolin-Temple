@@ -30,6 +30,7 @@
 
 import {
   FRAME_ACTION,
+  FRAME_BALLS,
   FRAME_CARS,
   FRAME_MOVES,
   FRAME_SYNC,
@@ -37,14 +38,16 @@ import {
   MAX_MOVES_PER_MESSAGE,
   MAX_SHORT_ID,
   decodeAction,
+  decodeBalls,
   decodeBatch,
   decodeCars,
   unwrapStartedAt,
+  type BallWireState,
   type CarWireState,
   type MoveTuple,
 } from './binaryFrame'
 
-export { MAX_MOVES_PER_MESSAGE, MAX_SHORT_ID, MAX_CARS, type MoveTuple, type CarWireState }
+export { MAX_MOVES_PER_MESSAGE, MAX_SHORT_ID, MAX_CARS, type MoveTuple, type CarWireState, type BallWireState }
 
 export const PROTOCOL_VERSION = 6
 /** 單則訊息上限（bytes）。超過即丟棄，伺服器端也應設相同上限。 */
@@ -77,7 +80,16 @@ export interface PlayerSnapshot {
    * 不認得的編號（比這個分頁新的衣裝）顯示時經 normalizeOutfit 落回預設衣裝。
    */
   outfit?: number
+  /** 演武場的隊伍：0 觀戰、1 龍隊、2 虎隊。省略視為 0；下行 0～255 的整數都收，不認得的當觀戰。 */
+  team?: number
 }
+
+/** 隊伍數（含觀戰）：上行 team 只送 0..TEAM_COUNT-1，伺服器同樣嚴格驗證。 */
+export const TEAM_COUNT = 3
+export const isTeam = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < TEAM_COUNT
+/** 下行的小整數欄位（team、layout、比分）：0～255 的整數都收，之後擴充時舊分頁不會整則解不出來。 */
+const isByte = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 255
+const isScore = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && isByte(v[0]) && isByte(v[1])
 
 /**
  * 衣裝數量：編號 0..OUTFIT_COUNT-1，新增衣裝只能加在尾端。外觀由客戶端決定，伺服器只驗證範圍、保存、轉送；
@@ -148,6 +160,10 @@ export type ClientMessage =
   | { t: 'fair'; open: boolean }
   /** 切換演武場佈置：伺服器只接受在演武場的玩家、值與目前不同時才廣播 arena 給同房所有人（含本人）。 */
   | { t: 'arena'; layout: number }
+  /** 開始／結束比賽：伺服器只接受在演武場的玩家、佈置有規則、而且與目前狀態不同的請求，之後廣播 match。 */
+  | { t: 'match'; on: boolean }
+  /** 選隊（0 觀戰、1 龍隊、2 虎隊）：伺服器只接受在演武場的玩家、值與目前不同時才廣播 team 給同房所有人（含本人）。 */
+  | { t: 'team'; team: number }
 
 export type ServerMessage =
   | {
@@ -173,7 +189,7 @@ export type ServerMessage =
   | { t: 'sync'; m: MoveTuple[] }
   /**
    * 其他玩家開始一個動作（二進位幀，解碼時以 DecodeContext 還原 playerId 與絕對 startedAt）。
-   * startedAt 是伺服器的 Unix 毫秒。v3 起的幀不帶 data（伺服器只接受空的 data）。
+   * startedAt 是伺服器的 Unix 毫秒。幀不帶 data（上行只有運動動作 kick／hit／shoot／grab 可帶 data.dir，其他動作伺服器只接受空的 data）。
    */
   | { t: 'action'; playerId: string; id: string; startedAt: number; data?: Record<string, unknown> }
   | { t: 'ack'; reqId: string; ok: boolean; reason?: string }
@@ -199,6 +215,17 @@ export type ServerMessage =
   | { t: 'fair'; open: boolean }
   /** 演武場佈置被切換（同房所有人；佈置不是 0 時 welcome 之後也補送一則）。 */
   | { t: 'arena'; layout: number }
+  /**
+   * 比賽開始或結束（同房所有人；進行中時 welcome 之後也補送一則）。endsAt 是時間到的伺服器 Unix 毫秒（有時間限制且 on 時才帶）；
+   * winner（0 龍、1 虎、2 平手）只在分出結果而結束時帶。
+   */
+  | { t: 'match'; on: boolean; layout: number; score: [number, number]; endsAt?: number; winner?: number }
+  /** 得分（同房所有人）。side 0 龍、1 虎；by 是得分的玩家、target 是被打中的玩家（都可省略）；reason 是字串代碼。 */
+  | { t: 'score'; score: [number, number]; side: number; by?: string; target?: string; reason: string }
+  /** 某玩家（含自己）換隊（同房所有人、不分場景）。離開演武場或斷線時伺服器清成 0 並廣播。 */
+  | { t: 'team'; id: string; team: number }
+  /** 球的狀態（二進位幀，只送給在演武場的人）。at 是伺服器 Unix 毫秒（由 DecodeContext 還原）。 */
+  | { t: 'balls'; at: number; balls: BallWireState[] }
 
 /** 演武場佈置數量（空場、足球、羽球、籃球、排球）：編號 0..ARENA_LAYOUT_COUNT-1，與 Rust 的 ARENA_LAYOUT_COUNT 由固定資料鎖住。 */
 export const ARENA_LAYOUT_COUNT = 5
@@ -270,6 +297,7 @@ function isPlayer(v: unknown): v is PlayerSnapshot {
   if (!isStr(v.id) || !isShortId(v.n) || !isStr(v.name) || !isNum(v.x) || !isNum(v.z) || !isNum(v.heading)) return false
   if (v.zone !== undefined && !isStr(v.zone)) return false
   if (v.outfit !== undefined && !isOutfitWire(v.outfit)) return false
+  if (v.team !== undefined && !isByte(v.team)) return false
   if (v.action === undefined) return true
   return isObj(v.action) && isStr(v.action.id) && isNum(v.action.startedAt)
 }
@@ -341,7 +369,7 @@ function decodeActionMessage(raw: ArrayBuffer, ctx: DecodeContext | undefined): 
 
 /**
  * 解析伺服器訊息。格式不符、過大或未知類型時回傳 null，呼叫端直接忽略，不讓壞資料進入遊戲狀態。
- * ArrayBuffer（WebSocket binaryType = 'arraybuffer'）是二進位幀（moves／sync／action／cars）；字串是 JSON。
+ * ArrayBuffer（WebSocket binaryType = 'arraybuffer'）是二進位幀（moves／sync／action／cars／balls）；字串是 JSON。
  * moves／sync／action／cars 只接受二進位幀，以 JSON 送來的視為無效（舊版格式）。action 幀需要 ctx 才能還原。
  */
 export function decode(raw: unknown, ctx?: DecodeContext): ServerMessage | null {
@@ -357,6 +385,11 @@ export function decode(raw: unknown, ctx?: DecodeContext): ServerMessage | null 
       case FRAME_CARS: {
         const decoded = decodeCars(raw)
         return decoded ? { t: 'cars', ack: decoded.ack, cars: decoded.cars } : null
+      }
+      case FRAME_BALLS: {
+        // 還原時間需要 ctx（同 action 幀）
+        const decoded = decodeBalls(raw)
+        return decoded && ctx ? { t: 'balls', at: unwrapStartedAt(decoded.timeLow, ctx.serverNow()), balls: decoded.balls } : null
       }
       default:
         return null
@@ -418,6 +451,25 @@ export function decode(raw: unknown, ctx?: DecodeContext): ServerMessage | null 
       return typeof m.open === 'boolean' ? (m as ServerMessage) : null
     case 'arena':
       return isArenaLayoutWire(m.layout) ? (m as ServerMessage) : null
+    case 'match':
+      return typeof m.on === 'boolean' &&
+        isByte(m.layout) &&
+        isScore(m.score) &&
+        (m.endsAt === undefined || isNum(m.endsAt)) &&
+        (m.winner === undefined || isByte(m.winner))
+        ? (m as ServerMessage)
+        : null
+    case 'score':
+      return isScore(m.score) &&
+        isByte(m.side) &&
+        m.side <= 1 &&
+        (m.by === undefined || isStr(m.by)) &&
+        (m.target === undefined || isStr(m.target)) &&
+        isStr(m.reason)
+        ? (m as ServerMessage)
+        : null
+    case 'team':
+      return isStr(m.id) && isByte(m.team) ? (m as ServerMessage) : null
     case 'knock':
       return isStr(m.id) &&
         isNum(m.x) &&

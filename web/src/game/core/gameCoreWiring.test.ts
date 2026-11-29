@@ -41,3 +41,27 @@ describe('GameCore 的接線（原始碼檢查）', () => {
     )
   })
 })
+
+describe('GameCore 的接線：演武場比賽（原始碼檢查）', () => {
+  const caseBody = (name: string) => {
+    const i = code.indexOf(`case '${name}':`)
+    return i < 0 ? '' : code.slice(i, code.indexOf('break', i))
+  }
+  it('match／score／team／balls 都分派給 Sports', () => {
+    expect(caseBody('match')).toMatch(/this\.sports\.onMatch\(m\)/)
+    expect(caseBody('score')).toMatch(/this\.sports\.onScore\(m\)/)
+    expect(caseBody('team')).toMatch(/this\.sports\.onTeam\(m\)/)
+    expect(caseBody('balls')).toMatch(/this\.sports\.onBalls\(m\)/)
+  })
+  it('welcome 重設比賽並由快照重建隊伍；join 帶隊伍、leave 移除', () => {
+    expect(caseBody('welcome')).toMatch(/this\.sports\.reset\(\)/)
+    expect(code.slice(code.indexOf("case 'welcome':"), code.indexOf("case 'join':")).match(/this\.sports\.snapshotTeam\(/g)).toHaveLength(2)
+    expect(code.slice(code.indexOf("case 'join':"), code.indexOf("case 'leave':"))).toMatch(/this\.sports\.snapshotTeam\(m\.player\.id/)
+    expect(code.slice(code.indexOf("case 'leave':"), code.indexOf("case 'move':"))).toMatch(/this\.sports\.remove\(m\.id\)/)
+  })
+  it('動作列與按動作都尊重 shown；送出時帶 data', () => {
+    expect(code).toMatch(/def\.shown\?\.\(\) === false/)
+    expect(code).toMatch(/a\.shown\?\.\(\) !== false/)
+    expect(code).toMatch(/this\.net\.sendAction\(id, data\)/)
+  })
+})

@@ -1,0 +1,172 @@
+import { describe, expect, it } from 'vitest'
+import { decodeBalls } from '../../net/binaryFrame'
+import { BALL_DT } from '../ball'
+import { EMPTY_STOP_MS, Match, SPORTS, SPORT_ACTIONS, type MatchMsg, type ScoreMsg } from './match'
+import type { PlayerView } from './types'
+
+const STEP_MS = BALL_DT * 1000
+const T0 = 1_794_787_200_000
+const LEFT = -Math.PI / 2
+const dragon: PlayerView = { id: 'd', n: 0, x: 0.8, z: 0, vx: 0, vz: 0, team: 1 }
+const started = (): Match => {
+  const m = new Match()
+  m.start(1, T0)
+  return m
+}
+/** 時鐘推進器：每次呼叫剛好前進一步（多給 0.05 毫秒避免大數浮點誤差少算一步）。 */
+const stepper = (m: Match, players: PlayerView[] = [], online = 1) => {
+  let k = 0
+  return (): { msgs: Array<MatchMsg | ScoreMsg>; sendBalls: boolean } => m.tick(T0 + ++k * STEP_MS + 0.05, players, online)
+}
+const ballFrame = (m: Match) => decodeBalls(m.frame(T0)!)!.balls[0]!
+
+describe('Match 開始與結束', () => {
+  it('沒有規則的佈置（0、2、3、4）不能開始', () => {
+    for (const layout of [0, 2, 3, 4]) {
+      const m = new Match()
+      expect(m.start(layout, T0), `layout ${layout}`).toBeNull()
+      expect(m.on).toBe(false)
+      expect(m.frame(T0)).toBeNull()
+    }
+    expect(SPORTS[1]).not.toBeNull()
+  })
+  it('start 的訊息帶 endsAt（開始時間 + 5 分鐘）、比分 0:0', () => {
+    expect(new Match().start(1, T0)).toEqual({ t: 'match', on: true, layout: 1, score: [0, 0], endsAt: T0 + 300_000 })
+  })
+  it('比賽中重複 start 回 null，不重置', () => {
+    const m = started()
+    expect(m.start(1, T0 + 1000)).toBeNull()
+    expect(m.endsAt).toBe(T0 + 300_000)
+  })
+  it('stop() 的訊息沒有 endsAt；沒在比賽回 null；停止後可以再開始（比分歸零）', () => {
+    const m = started()
+    expect(m.stop()).toEqual({ t: 'match', on: false, layout: 1, score: [0, 0] })
+    expect(m.stop()).toBeNull()
+    expect(m.message()).not.toHaveProperty('endsAt')
+    expect(m.start(1, T0 + 5)).toMatchObject({ on: true, endsAt: T0 + 5 + 300_000 })
+  })
+  it('運動動作清單', () => {
+    expect([...SPORT_ACTIONS]).toEqual(['kick', 'hit', 'shoot', 'grab'])
+  })
+})
+
+describe('Match.tick', () => {
+  it('依時間補步，一次最多 6 步（超過的時間丟掉）', () => {
+    const m = started()
+    // 凍結要 60 步：每次 1 秒只補 6 步，前 9 次仍凍結、第 10 次解凍
+    for (let i = 1; i <= 9; i++) m.tick(T0 + i * 1000, [], 1)
+    expect(ballFrame(m).frozen).toBe(true)
+    m.tick(T0 + 10_000, [], 1)
+    expect(ballFrame(m).frozen).toBe(false)
+  })
+  it('不到一步的間隔不推進', () => {
+    const m = started()
+    for (let i = 1; i <= 100; i++) m.tick(T0 + i * 1, [], 1) // 共 100 ms，約 6 步
+    expect(ballFrame(m).frozen).toBe(true)
+  })
+  it('沒在比賽時 tick 什麼都不做', () => {
+    expect(new Match().tick(T0, [], 1)).toEqual({ msgs: [], sendBalls: false })
+  })
+  it('沒比賽時 action 回 no_match；比賽中交給規則', () => {
+    const m = new Match()
+    expect(m.action(dragon, 'kick', LEFT)).toBe('no_match')
+    m.start(1, T0)
+    expect(m.action(dragon, 'hit', LEFT)).toBe('wrong_sport')
+    expect(m.action(dragon, 'kick', LEFT)).toBe('out_of_reach') // 還凍結著
+    m.stop()
+    expect(m.action(dragon, 'kick', LEFT)).toBe('no_match')
+  })
+  it('球靜止或凍結時每 30 步送一次；球在動時每 2 步一次', () => {
+    const m = started()
+    const next = stepper(m, [dragon])
+    let sent = 0
+    for (let i = 0; i < 60; i++) if (next().sendBalls) sent++
+    expect(sent).toBe(3) // 凍結中：開賽第一步立刻送一則，之後每 30 步一則
+    expect(m.action(dragon, 'kick', LEFT)).toBeNull()
+    sent = 0
+    for (let i = 0; i < 20; i++) if (next().sendBalls) sent++
+    expect(sent).toBe(10) // 球在飛
+  })
+  it('frame() 可被 decodeBalls 解回來（球的位置、凍結旗標、持有者）', () => {
+    const m = started()
+    expect(ballFrame(m)).toEqual({ id: 0, frozen: true, holder: 255, x: 0, y: 0.11, z: 0, vx: 0, vy: 0, vz: 0 })
+    const next = stepper(m, [dragon])
+    for (let i = 0; i < 60; i++) next()
+    m.action(dragon, 'kick', LEFT)
+    next()
+    const b = ballFrame(m)
+    expect(b.frozen).toBe(false)
+    expect(b.vx).toBeLessThan(-11)
+    expect(b.vy).toBeGreaterThan(2)
+    expect(b.x).toBeLessThan(0)
+  })
+})
+
+/** 龍隊站在球旁一直踢向 −x 球門，直到比賽結束（或超過 sim 時間）。回傳所有訊息。 */
+const playUntilEnd = (m: Match, limitSteps = 60 * 200): Array<MatchMsg | ScoreMsg> => {
+  const next = stepper(m, [dragon])
+  const all: Array<MatchMsg | ScoreMsg> = []
+  for (let i = 0; i < limitSteps && m.on; i++) {
+    m.action(dragon, 'kick', LEFT)
+    all.push(...next().msgs)
+  }
+  return all
+}
+
+describe('Match 得分與勝負', () => {
+  it('進球訊息帶累加的比分、進球者與原因', () => {
+    const m = started()
+    const msgs = playUntilEnd(m)
+    const scores = msgs.filter((x): x is ScoreMsg => x.t === 'score')
+    expect(scores.length).toBe(5)
+    scores.forEach((s, i) => expect(s).toEqual({ t: 'score', score: [i + 1, 0], side: 0, by: 'd', reason: 'goal' }))
+  })
+  it('先到 5 分結束並帶 winner，結束訊息沒有 endsAt、之後不再有幀', () => {
+    const m = started()
+    const msgs = playUntilEnd(m)
+    expect(msgs[msgs.length - 1]).toEqual({ t: 'match', on: false, layout: 1, score: [5, 0], winner: 0 })
+    expect(m.on).toBe(false)
+    expect(m.frame(T0)).toBeNull()
+  })
+  it('時間到（5 分鐘）：比分高的贏', () => {
+    const m = started()
+    const next = stepper(m, [dragon])
+    for (let i = 0; i < 60; i++) next()
+    m.action(dragon, 'kick', LEFT)
+    for (let i = 0; i < 100; i++) next()
+    expect(m.score).toEqual([1, 0])
+    const r = m.tick(T0 + 300_000, [dragon], 1)
+    expect(r.msgs).toEqual([{ t: 'match', on: false, layout: 1, score: [1, 0], winner: 0 }])
+    expect(m.on).toBe(false)
+  })
+  it('時間到：虎隊領先 winner 1、相同 winner 2', () => {
+    const tied = started()
+    expect(tied.tick(T0 + 300_000, [], 1).msgs).toEqual([{ t: 'match', on: false, layout: 1, score: [0, 0], winner: 2 }])
+    const m = started()
+    m.score = [0, 2]
+    expect(m.tick(T0 + 300_000, [], 1).msgs).toEqual([{ t: 'match', on: false, layout: 1, score: [0, 2], winner: 1 }])
+  })
+  it('時間還沒到不結束', () => {
+    const m = started()
+    expect(m.tick(T0 + 299_999, [], 1).msgs).toEqual([])
+    expect(m.on).toBe(true)
+  })
+})
+
+describe('Match 演武場沒人', () => {
+  it('120 秒沒人就結束（沒有 winner、沒有 endsAt）；之前不結束', () => {
+    const m = started()
+    expect(m.tick(T0 + EMPTY_STOP_MS - 1, [], 0).msgs).toEqual([])
+    expect(m.on).toBe(true)
+    const r = m.tick(T0 + EMPTY_STOP_MS, [], 0)
+    expect(r).toEqual({ msgs: [{ t: 'match', on: false, layout: 1, score: [0, 0] }], sendBalls: false })
+    expect(m.on).toBe(false)
+  })
+  it('有人就不結束，而且重新計時', () => {
+    const m = started()
+    m.tick(T0 + 100_000, [], 2)
+    expect(m.tick(T0 + 200_000, [], 0).msgs).toEqual([]) // 離上次有人 100 秒
+    expect(m.on).toBe(true)
+    expect(m.tick(T0 + 220_000, [], 0).msgs).toHaveLength(1)
+  })
+})

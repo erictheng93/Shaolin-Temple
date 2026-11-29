@@ -17,9 +17,10 @@ use std::{
 };
 
 /// 伺服器訊息種類，順序對應 `kind_index`。
-const KINDS: [&str; 20] = [
+const KINDS: [&str; 24] = [
     "welcome", "join", "leave", "move", "moves", "sync", "action", "ack", "zone", "pong", "error",
-    "chat", "outfit", "name", "car", "carGone", "knock", "cars", "fair", "arena",
+    "chat", "outfit", "name", "car", "carGone", "knock", "cars", "fair", "arena", "match", "score",
+    "team", "balls",
 ];
 fn kind_index(message: &ServerMessage) -> usize {
     match message {
@@ -43,6 +44,10 @@ fn kind_index(message: &ServerMessage) -> usize {
         ServerMessage::Cars { .. } => 17,
         ServerMessage::Fair { .. } => 18,
         ServerMessage::Arena { .. } => 19,
+        ServerMessage::Match { .. } => 20,
+        ServerMessage::Score { .. } => 21,
+        ServerMessage::Team { .. } => 22,
+        ServerMessage::Balls { .. } => 23,
     }
 }
 
@@ -81,6 +86,8 @@ pub struct Metrics {
     rate_limited: AtomicU64,
     out_messages: [AtomicU64; KINDS.len()],
     out_bytes: [AtomicU64; KINDS.len()],
+    matches: AtomicU64,
+    dropped_balls: AtomicU64,
     dropped_moves: AtomicU64,
     dropped_sync: AtomicU64,
     slow_receiver_closed: AtomicU64,
@@ -136,6 +143,16 @@ impl Metrics {
         };
         counter.fetch_add(1, Relaxed);
     }
+    pub(crate) fn ball_frame_dropped(&self) {
+        self.dropped_balls.fetch_add(1, Relaxed);
+    }
+    pub(crate) fn match_changed(&self, on: bool) {
+        if on {
+            self.matches.fetch_add(1, Relaxed);
+        } else {
+            self.matches.fetch_sub(1, Relaxed);
+        }
+    }
     pub fn slow_receiver_closed(&self) {
         self.slow_receiver_closed.fetch_add(1, Relaxed);
     }
@@ -175,7 +192,7 @@ impl Metrics {
         let get = |v: &AtomicU64| v.load(Relaxed);
         let mut o = String::with_capacity(4096);
         let rooms: u64 = self.rooms_by_occupancy.iter().map(get).sum();
-        let simple: [(&str, &str, &str, u64); 8] = [
+        let simple: [(&str, &str, &str, u64); 9] = [
             (
                 "temple_connections",
                 "gauge",
@@ -187,6 +204,12 @@ impl Metrics {
                 "counter",
                 "Accepted WebSocket connections.",
                 get(&self.connections_total),
+            ),
+            (
+                "temple_matches",
+                "gauge",
+                "Active arena matches.",
+                get(&self.matches),
             ),
             ("temple_rooms", "gauge", "Active rooms.", rooms),
             (
@@ -269,6 +292,11 @@ impl Metrics {
             o,
             "temple_dropped_total{{t=\"sync\"}} {}",
             get(&self.dropped_sync)
+        );
+        let _ = writeln!(
+            o,
+            "temple_dropped_total{{t=\"balls\"}} {}",
+            get(&self.dropped_balls)
         );
         header_lines(
             &mut o,

@@ -114,7 +114,7 @@ export const ACTION_FRAME_BYTES = 7
  * 及固定資料 binary.action.codes 相同（兩邊測試都檢查）；mock 伺服器也以它當動作允許清單。
  * 只能在尾端新增（舊客戶端收到不認得的編號會整則忽略，與它不認得動作 id 時相同）；改順序或刪除要升協定版本。
  */
-export const ACTION_CODES = ['bow', 'prostrate', 'chant', 'chant_end', 'incense', 'bell', 'jump'] as const
+export const ACTION_CODES = ['bow', 'prostrate', 'chant', 'chant_end', 'incense', 'bell', 'jump', 'kick', 'hit', 'shoot', 'grab'] as const
 const WRAP = 2 ** 32
 const HALF_WRAP = 2 ** 31
 
@@ -285,3 +285,104 @@ export function decodeCars(data: ArrayBuffer | ArrayBufferView): { ack: number; 
   return { ack, cars }
 }
 
+
+// ---- balls（v6 的向下相容擴充：舊分頁不認得幀型 0x05，整則忽略）----
+//
+// 幀 = 6 bytes 表頭 + k 顆球 × 16 bytes，0 ≤ k ≤ MAX_BALLS。整數為 little-endian。
+//
+// | 位移 | 型別 | 內容 |
+// | --- | --- | --- |
+// | 0 | u8 | 幀型 0x05 |
+// | 1 | u8 | 球數 k |
+// | 2 | u32 | 伺服器時間（Unix 毫秒）mod 2^32；由 unwrapStartedAt() 還原 |
+//
+// 每顆球：
+//
+// | 位移 | 型別 | 內容 |
+// | --- | --- | --- |
+// | 0 | u8 | 球號 |
+// | 1 | u8 | 旗標：bit 0 被持有、bit 1 凍結；其餘保留，送出為 0、收到時忽略 |
+// | 2 | u8 | 持有者的短編號 n；沒人持有為 0xff |
+// | 3 | u8 | 保留，送出為 0、收到時忽略 |
+// | 4 | i16 | x（公分） |
+// | 6 | u16 | y（公分） |
+// | 8 | i16 | z（公分） |
+// | 10 | i16 ×3 | vx、vy、vz（公分／秒，限 ±MAX_VEL_CM_S） |
+
+export const FRAME_BALLS = 0x05
+export const BALLS_HEADER_BYTES = 6
+export const BALL_ENTRY_BYTES = 16
+export const MAX_BALLS = 4
+export const NO_HOLDER = 0xff
+
+export interface BallWireState {
+  id: number
+  frozen: boolean
+  /** 持有者的短編號；沒人持有為 NO_HOLDER。 */
+  holder: number
+  x: number
+  y: number
+  z: number
+  vx: number
+  vy: number
+  vz: number
+}
+
+/** 編碼一則 balls 幀。球數超過上限、球號或持有者不是 0～255 的整數、時間不是有限的非負數時回傳 null。 */
+export function encodeBalls(serverNow: number, balls: readonly BallWireState[]): Uint8Array | null {
+  if (balls.length > MAX_BALLS || !Number.isFinite(serverNow) || serverNow < 0) return null
+  const out = new Uint8Array(BALLS_HEADER_BYTES + balls.length * BALL_ENTRY_BYTES)
+  const view = new DataView(out.buffer)
+  out[0] = FRAME_BALLS
+  out[1] = balls.length
+  view.setUint32(2, Math.floor(serverNow) % WRAP, true)
+  let o = BALLS_HEADER_BYTES
+  for (const b of balls) {
+    if (!Number.isInteger(b.id) || b.id < 0 || b.id > 255 || !Number.isInteger(b.holder) || b.holder < 0 || b.holder > 255) return null
+    out[o] = b.id
+    out[o + 1] = (b.holder !== NO_HOLDER ? 1 : 0) | (b.frozen ? 2 : 0)
+    out[o + 2] = b.holder
+    view.setInt16(o + 4, quantizeCoord(b.x), true)
+    view.setUint16(o + 6, Math.max(0, quantizeCoord(b.y)), true)
+    view.setInt16(o + 8, quantizeCoord(b.z), true)
+    view.setInt16(o + 10, quantizeVel(b.vx), true)
+    view.setInt16(o + 12, quantizeVel(b.vy), true)
+    view.setInt16(o + 14, quantizeVel(b.vz), true)
+    o += BALL_ENTRY_BYTES
+  }
+  return out
+}
+
+/** 解碼並驗證一則 balls 幀。長度與球數不符、球數超過上限、座標或速度超出範圍都回傳 null。 */
+export function decodeBalls(data: ArrayBuffer | ArrayBufferView): { timeLow: number; balls: BallWireState[] } | null {
+  const bytes =
+    data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+  if (bytes.length < BALLS_HEADER_BYTES || bytes[0] !== FRAME_BALLS) return null
+  const count = bytes[1]!
+  if (count > MAX_BALLS || bytes.length !== BALLS_HEADER_BYTES + count * BALL_ENTRY_BYTES) return null
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const balls: BallWireState[] = new Array(count)
+  for (let i = 0, o = BALLS_HEADER_BYTES; i < count; i++, o += BALL_ENTRY_BYTES) {
+    const flags = view.getUint8(o + 1)
+    const x = view.getInt16(o + 4, true)
+    const y = view.getUint16(o + 6, true)
+    const z = view.getInt16(o + 8, true)
+    const vx = view.getInt16(o + 10, true)
+    const vy = view.getInt16(o + 12, true)
+    const vz = view.getInt16(o + 14, true)
+    if (Math.abs(x) > MAX_COORD_CM || y > MAX_COORD_CM || Math.abs(z) > MAX_COORD_CM) return null
+    if (Math.abs(vx) > MAX_VEL_CM_S || Math.abs(vy) > MAX_VEL_CM_S || Math.abs(vz) > MAX_VEL_CM_S) return null
+    balls[i] = {
+      id: view.getUint8(o),
+      frozen: (flags & 2) !== 0,
+      holder: flags & 1 ? view.getUint8(o + 2) : NO_HOLDER,
+      x: x / 100,
+      y: y / 100,
+      z: z / 100,
+      vx: vx / 100,
+      vy: vy / 100,
+      vz: vz / 100,
+    }
+  }
+  return { timeLow: view.getUint32(2, true), balls }
+}
