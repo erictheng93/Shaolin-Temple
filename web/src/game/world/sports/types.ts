@@ -15,6 +15,8 @@ export interface PlayerView {
   vz: number
   /** 0 觀戰、1 龍隊、2 虎隊。 */
   team: number
+  /** 最近一次 jump 動作開始後 JUMP_MS（650 ms）內；主機依動作時間判斷。省略視為 false。 */
+  jumped?: boolean
 }
 
 /** 場上的一顆球：物理狀態加上廣播用的旗標。 */
@@ -28,7 +30,10 @@ export interface SportBall extends Ball {
 }
 
 /** 規則回報的結果，由主機（房間）套用與廣播。side：0 龍、1 虎。 */
-export type Outcome = { t: 'score'; side: number; by?: string; target?: string; reason: string }
+export type Outcome =
+  | { t: 'score'; side: number; by?: string; target?: string; reason: string }
+  /** 某位玩家手上的東西變了（0 沒有、1 羽球拍）。主機記到玩家身上並廣播 hold。 */
+  | { t: 'hold'; id: string; item: number }
 
 /** 一種運動的規則。每場比賽建立一個新的。 */
 export interface Sport {

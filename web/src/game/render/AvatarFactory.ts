@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { MALLET_HEAD_Z, WOODFISH_FORWARD, WOODFISH_STRIKE_Y, createChantPropsGeometry, patchChantPropsMaterial } from './chantProps'
 import { createIncenseStickGeometry } from './IncenseSystem'
+import { RACKET_GRIP_Y, createRacketGeometry } from './racket'
 import { Nameplate } from './Nameplate'
 import { ResourceTracker } from './ResourceTracker'
 import { setAttributeUpdateRange } from './bufferRange'
@@ -36,6 +37,16 @@ export const PROP_NONE = 0
 export const PROP_INCENSE = 1
 /** 誦經：身前地上一個木魚，合十的手握著木魚槌（槌頭指向木魚，依 propAngle 抬起）。 */
 export const PROP_CHANT = 2
+/** 羽球拍：拿在右手、拍面朝上斜向前。持續狀態來自 Avatar.setHold(HOLD_RACKET)，動作片段也可以直接指定；propAngle 是往前揮的角度。 */
+export const PROP_RACKET = 3
+/** setHold 的值：手上拿著羽球拍（與伺服器 hold 的 item 相同）。 */
+export const HOLD_RACKET = 1
+/** 握拍的位置（剛體座標）：合十的手偏右（模型面向 +z，右手在 -x）。 */
+const RACKET_GRIP = new THREE.Vector3(-0.07, 0.52, 0.22)
+/** 拍柄先轉向前方、往上抬 0.55 弧度，再往右偏 0.45 弧度；拍面因此大致朝上。 */
+const RACKET_TILT = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2 - 0.55, -0.45, 0, 'YXZ'))
+/** 握點不在拍柄末端：把幾何往回移 RACKET_GRIP_Y。 */
+const RACKET_GRIP_OFFSET = new THREE.Matrix4().makeTranslation(0, -RACKET_GRIP_Y, 0)
 /** 握槌的位置：合十的手（剛體座標，與手上的香相同的高度）。 */
 const MALLET_GRIP = new THREE.Vector3(0, 0.53, 0.21)
 /** 槌頭敲到木魚時的位置（角色根節點座標）：木魚頂端加槌頭半徑。 */
@@ -65,6 +76,8 @@ export interface Avatar extends AvatarRig {
   setOutfit(outfit: number): void
   /** 隊伍（0 觀戰、1 龍隊、2 虎隊；其他值當 0）：選了隊的衣服主色換成隊伍顏色（TEAM_ROBE）。下一次 sync() 生效。 */
   setTeam(team: number): void
+  /** 持續拿在手上的東西（0 沒有、HOLD_RACKET 羽球拍；其他值當 0）。動作片段沒有指定 prop 時才畫，片段指定的（上香、誦經）優先。 */
+  setHold(item: number): void
   /** 釋放此角色獨有的資源（名牌貼圖）並移出批次繪製。 */
   dispose(): void
 }
@@ -76,6 +89,8 @@ interface AvatarRecord {
   outfit: number
   /** 隊伍（0 觀戰、1、2），非 0 時衣服主色換成 TEAM_ROBE[team]。 */
   team: number
+  /** 持續拿著的東西（0 或 HOLD_RACKET）。 */
+  hold: number
   label: Nameplate
   getBubble: () => THREE.Sprite | null
   bubbleY: () => number
@@ -482,7 +497,7 @@ function makeBubbleTexture(text: string): THREE.CanvasTexture {
 
 /**
  * 角色工廠與批次繪製擁有者。
- * 所有角色以 InstancedMesh 批次繪製：身體（袍或短褂、鞋）、膚色部分（頭、手與斗笠）與臉各分近、遠兩批，加上影子，不論人數多少都是 7 個 draw call（名牌另計，最近 12 人加上自己最多 13 個，對話泡泡每個正在說話的人 1 個；有人手上拿著香時另加 1 個，有人誦經時木魚與槌另加 1 個）。
+ * 所有角色以 InstancedMesh 批次繪製：身體（袍或短褂、鞋）、膚色部分（頭、手與斗笠）與臉各分近、遠兩批，加上影子，不論人數多少都是 7 個 draw call（名牌另計，最近 12 人加上自己最多 13 個，對話泡泡每個正在說話的人 1 個；有人手上拿著香時另加 1 個，有人誦經時木魚與槌另加 1 個，有人拿著羽球拍時另加 1 個）。
  * 臉（五官圖集）近遠都畫，各自貼在該 tier 的頭部曲面上，不投影。
  * 近處用完整模型並投射即時陰影；遠處用低面數模型（monk-lod.glb）且不投影，只留腳下的假影子。
  * 模型是 Q 版小沙彌公仔（public/models/monk.glb，由 scripts/build-avatar.mjs 以程式產生），沒有骨架：
@@ -512,6 +527,10 @@ export class AvatarFactory {
   /** 誦經的木魚與槌：每人兩個實例（instPart 0 木魚、1 槌），有人誦經時才多 1 個 draw call。 */
   private chantProps: THREE.InstancedMesh
   private chantPart: THREE.InstancedBufferAttribute
+  /** 手上的羽球拍：有人拿著時才多 1 個 draw call（近遠 tier 共用）。 */
+  private rackets: THREE.InstancedMesh
+  private racketSwing = new THREE.Quaternion()
+  private racketPose = new THREE.Matrix4()
   private grip = new THREE.Vector3()
   private malletDir = new THREE.Vector3()
   private malletAxis = new THREE.Vector3()
@@ -626,6 +645,9 @@ export class AvatarFactory {
     this.chantProps.castShadow = false
     this.chantProps.visible = false
     parent.add(this.chantProps)
+    this.rackets = make(t.track(createRacketGeometry()), t.trackMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 })))
+    this.rackets.name = 'held-rackets'
+    this.rackets.visible = false
 
     // 動態載入 GLTFLoader（與 statues.ts 共用同一個延後載入的區塊）
     void import('three/examples/jsm/loaders/GLTFLoader.js').then(({ GLTFLoader }) => {
@@ -696,6 +718,7 @@ export class AvatarFactory {
       shadow,
       outfit: normalizeOutfit(opts.outfit),
       team: 0,
+      hold: 0,
       label,
       getBubble: () => bubble,
       bubbleY,
@@ -741,6 +764,9 @@ export class AvatarFactory {
       setTeam: (team: number) => {
         record.team = team === 1 || team === 2 ? team : 0
       },
+      setHold: (item: number) => {
+        record.hold = item === HOLD_RACKET ? HOLD_RACKET : 0
+      },
       dispose: () => {
         this.records.delete(record)
         root.removeFromParent()
@@ -758,6 +784,7 @@ export class AvatarFactory {
     let i = 0
     let props = 0
     let chant = 0
+    let rackets = 0
     for (const tier of this.tiers) tier.count = 0
     for (const r of this.records) {
       const { root, pivot } = r.rig
@@ -787,8 +814,11 @@ export class AvatarFactory {
       tier.face.setMatrixAt(tier.count, this.rigidPose)
       tier.faceIndex.setX(tier.count, r.rig.face)
       tier.count++
-      if (r.rig.prop === PROP_INCENSE) this.props.setMatrixAt(props++, this.propPose.multiplyMatrices(this.rigidPose, HELD_INCENSE))
-      if (r.rig.prop === PROP_CHANT) chant = this.placeChantProps(chant, root.matrixWorld, r.rig.propAngle)
+      // 片段指定的道具優先；沒有時才畫持續拿著的球拍（AnimationSystem 每幀把 rig.prop 重設為 0）
+      const prop = r.rig.prop !== PROP_NONE ? r.rig.prop : r.hold === HOLD_RACKET ? PROP_RACKET : PROP_NONE
+      if (prop === PROP_INCENSE) this.props.setMatrixAt(props++, this.propPose.multiplyMatrices(this.rigidPose, HELD_INCENSE))
+      if (prop === PROP_CHANT) chant = this.placeChantProps(chant, root.matrixWorld, r.rig.propAngle)
+      if (prop === PROP_RACKET) this.rackets.setMatrixAt(rackets++, this.placeRacket(r.rig.propAngle))
       this.shadows.setMatrixAt(i, r.shadow.matrixWorld)
       i++
       r.label.setY(FIGURE_HEIGHT + 0.3 + labelLift(r.outfit) + liftY)
@@ -826,12 +856,22 @@ export class AvatarFactory {
     if (props > 0) {
       setAttributeUpdateRange(this.props.instanceMatrix, 0, props * 16)
     }
+    this.rackets.count = rackets
+    this.rackets.visible = rackets > 0
+    if (rackets > 0) setAttributeUpdateRange(this.rackets.instanceMatrix, 0, rackets * 16)
     this.chantProps.count = chant
     this.chantProps.visible = chant > 0
     if (chant > 0) {
       setAttributeUpdateRange(this.chantProps.instanceMatrix, 0, chant * 16)
       setAttributeUpdateRange(this.chantPart, 0, chant)
     }
+  }
+
+  /** 球拍跟著頭與手的剛體姿勢（this.rigidPose）走；angle 繞角色的左右軸往前揮（正值拍頭往前往下）。 */
+  private placeRacket(angle: number): THREE.Matrix4 {
+    this.racketSwing.setFromAxisAngle(AXIS_X, angle).multiply(RACKET_TILT)
+    this.racketPose.compose(RACKET_GRIP, this.racketSwing, AvatarFactory.UNIT_SCALE).multiply(RACKET_GRIP_OFFSET)
+    return this.propPose.multiplyMatrices(this.rigidPose, this.racketPose)
   }
 
   /**
@@ -855,7 +895,7 @@ export class AvatarFactory {
   }
 
   dispose(): void {
-    for (const m of [...this.tiers.flatMap((tier) => [tier.body, tier.skin, tier.face]), this.shadows, this.props, this.chantProps]) {
+    for (const m of [...this.tiers.flatMap((tier) => [tier.body, tier.skin, tier.face]), this.shadows, this.props, this.chantProps, this.rackets]) {
       m.removeFromParent()
       m.dispose()
     }

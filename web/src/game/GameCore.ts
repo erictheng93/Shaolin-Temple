@@ -26,6 +26,7 @@ import { buildArenaScene, type ArenaScene } from './render/ArenaScene'
 import { ArenaState } from './core/arenaState'
 import { actionFailedMessage } from './core/actionFailed'
 import { BallMesh } from './render/BallMesh'
+import { SportsProps } from './render/sportsProps'
 import { Sports } from './sports/Sports'
 import { ARENA_LAYOUTS, normalizeArenaLayout } from './world/arena'
 import { SPORT_ACTIONS } from './world/sports/match'
@@ -255,6 +256,8 @@ export class GameCore {
   private striker: BellStriker
   /** 演武場比賽的球（Sports 決定畫什麼）。 */
   private ballMesh: BallMesh
+  /** 比賽的場邊器材（羽球的球拍架與一籃羽毛球；Sports 決定畫什麼）。 */
+  private sportsProps: SportsProps
   /** 演武場的比賽、隊伍與球的外插（離線模式另外自己當伺服器）。 */
   private sports: Sports
   readonly fleet: CarFleet
@@ -396,6 +399,7 @@ export class GameCore {
     this.incense = new IncenseSystem(this.renderer.scene, this.tracker, CENSERS)
     this.striker = new BellStriker(this.renderer.scene, this.tracker)
     this.ballMesh = new BallMesh(this.renderer.scene, this.tracker)
+    this.sportsProps = new SportsProps(this.renderer.scene, this.tracker)
 
     const markerGeo = this.tracker.track(new THREE.RingGeometry(0.28, 0.4, 24))
     markerGeo.rotateX(-Math.PI / 2)
@@ -428,14 +432,20 @@ export class GameCore {
       },
       onKey: (code) => {
         if (code === 'KeyE') {
-          this.toggleRide()
+          // 演武場有器材的比賽（羽球）是拿／放球拍，其他時候是庭院上下車
+          const id = this.zone === 'arena' ? this.sports.secondaryAction() : null
+          if (id) this.performAction(id)
+          else this.toggleRide()
         } else if (code === 'Space' && this.vehicles.riding === null) {
           // 開車時不跳，也不提示「先下車」
           this.performAction('jump')
         } else if (code === 'KeyF') {
-          // 目前運動的主要動作（足球是踢）；不在演武場或沒有比賽時不做事
+          // 目前運動的主要動作（足球是踢、羽球是擊）；不在演武場或沒有比賽時不做事。
+          // 羽球沒拿拍時「擊」不顯示（shown），按了不會執行，所以在這裡先提示
           const id = this.sports.primaryAction()
-          if (id) this.performAction(id)
+          const hint = id ? this.sports.primaryHint() : null
+          if (hint) this.toast(hint)
+          else if (id) this.performAction(id)
         }
       },
     })
@@ -455,7 +465,11 @@ export class GameCore {
         if (this.players.setTeam(id, team)) this.wake()
       },
       nameOf: (id) => (id === (this.selfId ?? 'local') ? this.selfName : (this.players.remotes.get(id)?.name ?? null)),
+      setHold: (id, item) => {
+        if (this.players.setHold(id, item)) this.wake()
+      },
       balls: this.ballMesh,
+      props: this.sportsProps,
       changed: () => {
         this.wake()
         this.pushUi(true)
@@ -716,6 +730,7 @@ export class GameCore {
       this.path = []
     }
     this.anim.play(local.anim, def.animation, now, def.durationMs)
+    if (id === 'jump') this.sports.jumpedAt = now
     if (def.sound) this.audio.play(def.sound)
     this.events.emit('actionPerformed', {
       playerId: this.selfId ?? 'local',
@@ -850,6 +865,7 @@ export class GameCore {
     this.incense.dispose()
     this.striker.dispose()
     this.ballMesh.dispose()
+    this.sportsProps.dispose()
     this.vehicles.dispose()
     this.fleet.dispose()
     this.net.dispose()
@@ -1356,9 +1372,11 @@ export class GameCore {
             const zone: ZoneId = isZoneId(p.zone) ? p.zone : 'courtyard'
             this.applyZone(zone, { x: p.x, z: p.z, heading: p.heading })
             this.sports.snapshotTeam(p.id, p.team ?? 0)
+            this.sports.snapshotHold(p.id, p.hold ?? 0)
           } else {
             const r = this.players.upsert(p)
             this.sports.snapshotTeam(p.id, p.team ?? 0)
+            this.sports.snapshotHold(p.id, p.hold ?? 0)
             if (p.action) {
               const def = this.actions.get(p.action.id)
               if (def) {
@@ -1383,6 +1401,7 @@ export class GameCore {
         if (m.player.id !== this.selfId) {
           this.players.upsert(m.player)
           this.sports.snapshotTeam(m.player.id, m.player.team ?? 0)
+          this.sports.snapshotHold(m.player.id, m.player.hold ?? 0)
           this.events.emit('playerJoined', { id: m.player.id, name: m.player.name })
         }
         break
@@ -1464,6 +1483,9 @@ export class GameCore {
         break
       case 'team':
         this.sports.onTeam(m)
+        break
+      case 'hold':
+        this.sports.onHold(m)
         break
       case 'balls':
         this.sports.onBalls(m)
@@ -1593,6 +1615,8 @@ export class GameCore {
       sport: {
         current: () => (this.zone === 'arena' ? this.sports.sportKey : null),
         aimDir: () => this.aimDir(),
+        holding: () => this.sports.myHold,
+        nearRack: () => this.sports.nearRack(this.players.local.mover.x, this.players.local.mover.z),
       },
       setStat: (key, label, value) => {
         if (value === null) this.stats.delete(key)

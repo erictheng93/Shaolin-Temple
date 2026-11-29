@@ -11,6 +11,10 @@ vi.mock('../render/AvatarFactory', () => {
     setTeam(t: number) {
       this.team = t
     },
+    hold: 0,
+    setHold(h: number) {
+      this.hold = h
+    },
     root: { visible: true, position: { set() {} }, rotation: { y: 0 } },
     pivot: {},
     head: {},
@@ -309,5 +313,35 @@ describe('Players 隊伍', () => {
     p.upsert({ ...snap('b', 1), team: 2 }, 20)
     expect(teamOf(r.avatar)).toBe(2)
     expect(p.upsert({ ...snap('c', 2), team: 9 }, 0).team).toBe(0)
+  })
+})
+
+describe('Players 手上的器材', () => {
+  const holdOf = (a: unknown) => (a as { hold: number }).hold
+  it('setHold 更新本機（null）與遠端玩家；不是 1 的值當 0，沒變或找不到時回傳 false', () => {
+    const p = makePlayers()
+    const r = p.upsert(snap('b', 1), 0)
+    expect(r.hold).toBe(0)
+    expect(p.setHold('b', 1)).toBe(true)
+    expect(holdOf(r.avatar)).toBe(1)
+    expect(p.setHold('b', 1)).toBe(false)
+    expect(p.setHold(null, 1)).toBe(true)
+    expect(p.local.hold).toBe(1)
+    expect(p.setHold(null, 5)).toBe(true) // 不認得的值當沒拿
+    expect(holdOf(p.local.avatar)).toBe(0)
+    expect(p.setHold(null, 0)).toBe(false)
+    expect(p.setHold('zzz', 1)).toBe(false)
+  })
+
+  it('upsert 從快照讀 hold：新玩家套用，既有玩家有帶才更新', () => {
+    const p = makePlayers()
+    const r = p.upsert({ ...snap('b', 1), hold: 1 }, 0)
+    expect(r.hold).toBe(1)
+    expect(holdOf(r.avatar)).toBe(1)
+    p.upsert(snap('b', 1), 10)
+    expect(r.hold).toBe(1)
+    p.upsert({ ...snap('b', 1), hold: 0 }, 20)
+    expect(holdOf(r.avatar)).toBe(0)
+    expect(p.upsert({ ...snap('c', 2), hold: 3 }, 0).hold).toBe(0)
   })
 })

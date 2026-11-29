@@ -13,6 +13,10 @@
 //   60 Hz 推進：tick 回傳的 match／score 全房廣播，球的二進位幀（0x05）只送給人在演武場的在線玩家。
 //         規則看到的玩家＝人在演武場、在線或機器人、沒開車，依 n 排序；速度由最近兩筆位置推得（上限 4 m/s，停下或 300 ms 沒新位置為 0），
 //         位置外插 min(距上一筆的時間, 150 ms)。
+//   hold：每位玩家手上拿的東西（0 沒有、1 羽球拍；snapshot 帶上）。由規則回報（tick 回傳的 {t:'hold', id, item}，主機記到玩家身上並對全房廣播，不分場景）；
+//         離開演武場、斷線（當下）、比賽從 on 變 off（按鈕、切換佈置、時間到、分出勝負、沒人，一律經 announceMatch）時 hold ≠ 0 就清成 0 並廣播，
+//         順序先 match（off）再各個 hold 0。PlayerView.jumped：jump 動作被接受後 650 ms 內為 true。
+//   羽球（佈置 2）：hit／grab 與足球同走運動動作那條路與限速桶。
 //   運動動作（SPORT_ACTIONS：kick／hit／shoot／grab）：data 只能缺少、空物件或只有有限數字的 dir（其他動作帶非空 data 一律 unsupported_data）；
 //         另有限速（每秒 4 則、突發 4 則，被規則拒絕的也算）超過回 rate_limited；人不在演武場回 no_match；
 //         其餘交給 Match.action，接受才 ack ok 並廣播動作，拒絕回 ack { ok:false, reason } 且不廣播。
@@ -24,7 +28,7 @@
 //   hello.session 是 mock.google／mock.line 時 welcome.auth 回對應值，其他一律 guest（模擬權杖失效）。
 //
 // 用法：node scripts/mock-server.mjs [機器人數量=6] [埠=8080]（需 Node 22.18 以上，直接載入 .ts 的型別移除）
-//   MOCK_ARENA_BOTS=<n>（預設 0）：另外在演武場放 n 個機器人，輪流分到龍隊與虎隊；平常閒晃，比賽中追球、面向對方球門時每 1～2 秒踢一腳。
+//   MOCK_ARENA_BOTS=<n>（預設 0）：另外在演武場放 n 個機器人，輪流分到龍隊與虎隊；平常閒晃，比賽中追球、面向對方球門時每 1～2 秒踢一腳；羽球時先到球拍架拿拍、回自己半場、球打得到時擊球、輪到自己隊發球時由最近的隊員發。
 // 前端：在 web/.env.local 設定 VITE_WS_URL=ws://localhost:8080/ws
 import { createServer } from 'node:http'
 import { WebSocketServer } from 'ws'
@@ -38,7 +42,7 @@ import { BELL_STATIONS, SOLIDS, TREE_SOLIDS, WORLD_BOUNDS } from '../src/game/wo
 import { randomTempleName } from '../src/game/core/names.ts'
 import { ACTION_CODES, MAX_CARS, MAX_MOVES_PER_MESSAGE, MAX_SHORT_ID, decodeBalls, encodeAction, encodeBatch, encodeCars } from '../src/game/net/binaryFrame.ts'
 import { Match, SPORT_ACTIONS } from '../src/game/world/sports/match.ts'
-import { FOOTBALL } from '../src/game/world/courts.ts'
+import { BADMINTON, FOOTBALL } from '../src/game/world/courts.ts'
 
 const PROTOCOL_VERSION = 6 // 與 src/game/net/protocol.ts 一致
 const PROVIDERS = ['google', 'line']
@@ -632,7 +636,7 @@ const sendTuples = (ws, t, list) => {
     if (frame && ws.readyState === 1) ws.send(frame)
   }
 }
-const snapshot = (p) => ({ id: p.id, n: p.n, name: p.name, x: p.x, z: p.z, heading: p.heading, zone: p.zone, outfit: p.outfit, team: p.team ?? 0 })
+const snapshot = (p) => ({ id: p.id, n: p.n, name: p.name, x: p.x, z: p.z, heading: p.heading, zone: p.zone, outfit: p.outfit, team: p.team ?? 0, hold: p.hold ?? 0 })
 
 // ---- 演武場比賽 ----
 const match = new Match()
@@ -668,13 +672,15 @@ const resetVel = (p) => {
   p.vx = p.vz = 0
   p.velAt = 0
 }
+/** jump 動作的長度（毫秒，同前端 modules/jump.ts）：這段時間內擊球上限放寬。 */
+const JUMP_MS = 650
 /** 規則看到的這位玩家（PlayerView）。 */
 const viewOf = (p, t) => {
   const age = p.velAt ? Math.max(0, (t - p.velAt) / 1000) : Infinity
   const vx = age <= VEL_STALE_S ? (p.vx ?? 0) : 0
   const vz = age <= VEL_STALE_S ? (p.vz ?? 0) : 0
   const lead = Math.min(age, VIEW_LEAD_S)
-  return { id: p.id, n: p.n, x: p.x + vx * lead, z: p.z + vz * lead, vx, vz, team: p.team ?? 0 }
+  return { id: p.id, n: p.n, x: p.x + vx * lead, z: p.z + vz * lead, vx, vz, team: p.team ?? 0, jumped: t - (p.jumpAt ?? -Infinity) <= JUMP_MS }
 }
 const inMatchView = (p) => p.zone === 'arena' && (p.ws || p.bot) && players.get(p.id) === p && (p.riding === null || p.riding === undefined)
 const matchViews = (t) => [...players.values()].filter(inMatchView).sort((a, b) => a.n - b.n).map((p) => viewOf(p, t))
@@ -683,6 +689,19 @@ const clearTeam = (p) => {
   if (!p.team) return
   p.team = 0
   broadcast({ t: 'team', id: p.id, team: 0 })
+}
+/** 手上的東西改變就廣播（相同值不重複）。 */
+const setHold = (p, item) => {
+  if ((p.hold ?? 0) === item) return
+  p.hold = item
+  broadcast({ t: 'hold', id: p.id, item })
+}
+/** 離開演武場、斷線、比賽結束時清掉 hold。 */
+const clearHold = (p) => setHold(p, 0)
+/** 廣播 match 訊息；比賽變成 off 時（所有結束的路徑都經過這裡）接著清掉所有人的 hold。 */
+const announceMatch = (msg) => {
+  broadcast(msg)
+  if (!msg.on) for (const p of players.values()) clearHold(p)
 }
 /** 運動動作的限速：突發 4 則、每秒補 4 則（與 takeToken 分開，參數不同）。 */
 const takeSportToken = (p) => {
@@ -714,7 +733,14 @@ setInterval(() => {
   const t = Date.now()
   const arenaOnline = [...players.values()].filter((p) => p.ws && p.zone === 'arena').length
   const { msgs, sendBalls } = match.tick(t, matchViews(t), arenaOnline)
-  for (const msg of msgs) broadcast(msg)
+  for (const msg of msgs) {
+    if (msg.t === 'match') announceMatch(msg)
+    else if (msg.t === 'hold') {
+      // 規則回報的 hold 晚一步才到：玩家已離開演武場或離線就不套用（離開時已清掉）
+      const p = players.get(msg.id)
+      if (p && (p.zone === 'arena' || msg.item === 0)) setHold(p, msg.item)
+    } else broadcast(msg)
+  }
   if (!sendBalls) return
   const frame = match.frame(t)
   if (!frame) return
@@ -789,7 +815,47 @@ const arenaBotStep = (p, dt) => {
   let tx = b.tx
   let tz = b.tz
   let speed = 2.2
-  if (ball) {
+  if (ball && match.layout === 2) {
+    // 羽球
+    speed = ARENA_BOT_SPEED
+    const s = p.team === 1 ? 1 : -1 // 自己半場的 x 方向
+    const home = { x: s * 3.5, z: ((p.n % 3) - 1) * 1.5 }
+    tx = home.x
+    tz = home.z
+    if (p.hold !== 1) {
+      const rack = BADMINTON.racks.reduce((r, c) => (Math.hypot(c.x - p.x, c.z - p.z) < Math.hypot(r.x - p.x, r.z - p.z) ? c : r))
+      tx = rack.x
+      tz = rack.z
+      if (Math.hypot(rack.x - p.x, rack.z - p.z) < 1.2 && now() >= b.kickAt) {
+        b.kickAt = now() + 500
+        sportAction(p, 'grab', 0)
+      }
+    } else {
+      // 隊友之中離球最近、而且手上有拍的才負責（同隊連擊會犯規）
+      const mine = [...players.values()].filter((o) => inMatchView(o) && o.team === p.team && o.hold === 1)
+      const dist = (o) => Math.hypot(o.x - ball.x, o.z - ball.z)
+      const chaser = mine.every((o) => o === p || dist(p) < dist(o) || (dist(p) === dist(o) && p.n < o.n))
+      // 自己這隊剛打出去的球（飛離自己半場）不能再打，否則同隊連擊犯規
+      const onMySide = ball.x * s > 0 && (ball.frozen || ball.vx * s >= 0)
+      if (chaser && onMySide) {
+        tx = Math.max(0.5, Math.min(6.5, Math.abs(ball.x + ball.vx * 0.2))) * s
+        tz = Math.max(-3, Math.min(3, ball.z + ball.vz * 0.2))
+        if (ball.frozen) {
+          tx = ball.x
+          tz = ball.z
+        }
+        const bl = Math.hypot(ball.x - p.x, ball.z - p.z)
+        // 多半等球落到腰高以下再挑（長拍數），偶爾在高處殺球（hitY 每次擊球後重抽）
+        b.hitY ??= Math.random() < 0.25 ? 2.6 : 0.95
+        if (bl < 1.4 && ball.y > 0.15 && (ball.frozen || ball.y < b.hitY) && now() >= b.kickAt) {
+          b.kickAt = now() + 400 + Math.random() * 400
+          b.hitY = Math.random() < 0.25 ? 2.6 : 0.95
+          p.heading = Math.atan2(ball.x - p.x, ball.z - p.z)
+          sportAction(p, 'hit', Math.atan2(-s * 6, -ball.z * 0.5 + (Math.random() - 0.5) * 3))
+        }
+      }
+    }
+  } else if (ball) {
     const goalX = p.team === 1 ? -FOOTBALL.goalX : FOOTBALL.goalX
     const gx = goalX - ball.x
     const gz = -ball.z
@@ -1135,7 +1201,10 @@ wss.on('connection', (ws) => {
         }
         // 正式伺服器應驗證玩家確實站在出入口，並以伺服器端的落點為準。
         if (!ZONES.includes(m.zone)) return
-        if (m.zone !== 'arena') clearTeam(me)
+        if (m.zone !== 'arena') {
+          clearTeam(me)
+          clearHold(me)
+        }
         resetVel(me)
         // 位置歷史是舊場景的座標，換場景就清掉，碰撞才不會撞到舊場景的殘影
         Object.assign(me, { zone: m.zone, x: m.x, z: m.z, heading: m.heading, trail: [] })
@@ -1166,6 +1235,7 @@ wss.on('connection', (ws) => {
         const ack = { t: 'ack', reqId: m.reqId, ok: ACTIONS.includes(m.id), reason: ACTIONS.includes(m.id) ? undefined : 'unknown_action' }
         seenReq.set(m.reqId, ack)
         send(ws, ack)
+        if (ack.ok && m.id === 'jump') me.jumpAt = now()
         if (ack.ok && m.id === 'bell') lastBellAt = now()
         if (ack.ok && m.id === 'bell' && me.zone === 'courtyard') rootBell(me)
         else if (ack.ok && ROOT_MS[m.id]) me.rootedUntil = now() + ROOT_MS[m.id]
@@ -1189,7 +1259,7 @@ wss.on('connection', (ws) => {
         if (me.zone !== 'arena' || m.layout === arenaLayout || !takeToken(me, 'fair')) break
         {
           const stopped = match.stop()
-          if (stopped) broadcast(stopped)
+          if (stopped) announceMatch(stopped)
         }
         arenaLayout = m.layout
         broadcast({ t: 'arena', layout: arenaLayout })
@@ -1197,7 +1267,7 @@ wss.on('connection', (ws) => {
       case 'match': {
         if (me.zone !== 'arena' || typeof m.on !== 'boolean' || m.on === match.on || !takeToken(me, 'fair')) break
         const msg = m.on ? match.start(arenaLayout, Date.now()) : match.stop()
-        if (msg) broadcast(msg)
+        if (msg) announceMatch(msg)
         break
       }
       case 'team':
@@ -1278,6 +1348,7 @@ wss.on('connection', (ws) => {
     p.ws = null
     // 隊伍不等保留期：不讓不在線的人佔著隊伍（ws 先清掉，廣播不會送回這條已關的連線）
     clearTeam(p)
+    clearHold(p)
     if (p.moving) queueMove(p, false)
     p.graceTimer = setTimeout(() => {
       players.delete(p.id)

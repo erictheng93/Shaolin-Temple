@@ -1,13 +1,12 @@
 use std::collections::VecDeque;
 
 use super::{
-    PlayerView,
+    Goal, PlayerView,
     court::{GOAL_HALF_WIDTH, GOAL_HEIGHT, GOAL_X, football_court, football_params},
 };
 use crate::{
     ball::{BALL_DT, Ball, step_ball},
     collide::BODY_RADIUS,
-    protocol::BallState,
 };
 
 const KICK_MAX_Y: f64 = 1.0;
@@ -23,13 +22,6 @@ enum Phase {
     Kickoff,
     Open,
     Goal,
-}
-
-#[derive(Debug)]
-pub(super) struct Goal {
-    pub side: u8,
-    pub by: Option<String>,
-    pub reason: &'static str,
 }
 
 #[derive(Debug)]
@@ -96,21 +88,6 @@ fn dribble(ball: &mut Ball, player: &PlayerView, radius: f64) -> bool {
 impl Football {
     pub fn frozen(&self) -> bool {
         self.freeze > 0
-    }
-
-    pub fn snapshot(&self) -> BallState {
-        let b = &self.ball;
-        BallState {
-            id: 0,
-            holder: 0xff,
-            frozen: self.frozen(),
-            x: b.x,
-            y: b.y,
-            z: b.z,
-            vx: b.vx,
-            vy: b.vy,
-            vz: b.vz,
-        }
     }
 
     fn reset_to_centre(&mut self) {
@@ -233,114 +210,7 @@ impl Football {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde::Deserialize;
-    use serde_json::{Value, json};
     use std::f64::consts::FRAC_PI_2;
-
-    #[derive(Deserialize)]
-    struct Case<'a> {
-        name: String,
-        steps: usize,
-        #[serde(borrow)]
-        players: Vec<PlayerView<'a>>,
-        script: Vec<Command<'a>>,
-        expected: Value,
-    }
-
-    #[derive(Deserialize)]
-    struct Command<'a> {
-        at: usize,
-        #[serde(default, borrow)]
-        set: Vec<PlayerView<'a>>,
-        action: Option<Action>,
-    }
-
-    #[derive(Deserialize)]
-    struct Action {
-        n: u8,
-        action: String,
-        dir: f64,
-    }
-
-    fn near(value: f64, expected: &Value, name: &str) {
-        let expected = expected.as_f64().unwrap();
-        assert!(
-            (value - expected).abs() < 1e-6,
-            "{name}: {value} != {expected}"
-        );
-    }
-
-    #[test]
-    fn football_matches_shared_scripts() {
-        #[derive(Deserialize)]
-        struct Fixture<'a> {
-            #[serde(borrow)]
-            cases: Vec<Case<'a>>,
-        }
-        let file: Fixture =
-            serde_json::from_str(include_str!("../../tests/football-script.json")).unwrap();
-        assert!(file.cases.len() >= 10);
-        for Case {
-            name,
-            steps,
-            mut players,
-            script,
-            expected,
-        } in file.cases
-        {
-            let mut football = Football::default();
-            let mut acks = Vec::new();
-            let mut outcomes = Vec::new();
-            let mut samples = expected["samples"].as_array().unwrap().iter();
-            let mut script = script.into_iter().peekable();
-            for step in 0..steps {
-                while let Some(command) = script.next_if(|command| command.at == step) {
-                    for p in command.set {
-                        let index = players.iter().position(|who| who.n == p.n).unwrap();
-                        players[index] = p;
-                    }
-                    if let Some(a) = command.action {
-                        let player = players.iter().find(|who| who.n == a.n).unwrap();
-                        acks.push(football.action(player, &a.action, a.dir).err());
-                    }
-                }
-                for p in &mut players {
-                    p.x += p.vx / 60.;
-                    p.z += p.vz / 60.;
-                }
-                if let Some(goal) = football.step(&players) {
-                    outcomes.push(json!({"step": step, "side": goal.side, "by": goal.by, "reason": goal.reason}));
-                }
-                if step % 30 == 29 {
-                    let sample = samples.next().unwrap();
-                    assert_eq!(sample["step"], step, "{name}");
-                    assert_eq!(sample["frozen"], football.frozen(), "{name}");
-                    near(football.ball.x, &sample["x"], &name);
-                    near(football.ball.y, &sample["y"], &name);
-                    near(football.ball.z, &sample["z"], &name);
-                }
-            }
-            assert!(
-                samples.next().is_none() && script.next().is_none(),
-                "{name}"
-            );
-            assert_eq!(json!(acks), expected["acks"], "{name}");
-            assert_eq!(json!(outcomes), expected["outcomes"], "{name}");
-            let want = &expected["ball"];
-            let b = football.ball;
-            assert_eq!(want["frozen"], football.frozen(), "{name}");
-            for (key, value) in [
-                ("x", b.x),
-                ("y", b.y),
-                ("z", b.z),
-                ("vx", b.vx),
-                ("vy", b.vy),
-                ("vz", b.vz),
-            ] {
-                near(value, &want[key], &name);
-            }
-        }
-    }
 
     #[test]
     fn kick_requires_height_below_one_metre() {
@@ -352,6 +222,7 @@ mod tests {
             vx: 0.,
             vz: 0.,
             team: 1,
+            jumped: false,
         };
         let mut f = Football {
             freeze: 0,

@@ -140,3 +140,13 @@ export function synthesizeDrum(ctx: BaseAudioContext, random: () => number = Mat
     2.5 * mallet()[0] * Math.exp(-t / 0.012),
   )
 }
+
+/** 羽毛球擊拍：短而高的「啪」，拍線的高頻雜訊為主，加一聲很短的拍框鳴響。 */
+export function synthesizeRacket(ctx: BaseAudioContext, random: () => number = Math.random): AudioBuffer {
+  const strings = noise(random, 0.5)
+  return render(ctx, 0.12, (t) =>
+    1.4 * strings()[1] * Math.exp(-t / 0.004) +
+    0.35 * Math.sin(TAU * 1850 * t) * Math.exp(-t / 0.012) +
+    0.2 * Math.sin(TAU * 2900 * t) * Math.exp(-t / 0.006),
+  )
+}

@@ -82,6 +82,8 @@ export interface PlayerSnapshot {
   outfit?: number
   /** 演武場的隊伍：0 觀戰、1 龍隊、2 虎隊。省略視為 0；下行 0～255 的整數都收，不認得的當觀戰。 */
   team?: number
+  /** 手上拿的東西：0 沒有、1 羽球拍（只能加在尾端）。省略視為 0；下行 0～255 的整數都收，不認得的當沒拿。 */
+  hold?: number
 }
 
 /** 隊伍數（含觀戰）：上行 team 只送 0..TEAM_COUNT-1，伺服器同樣嚴格驗證。 */
@@ -224,6 +226,8 @@ export type ServerMessage =
   | { t: 'score'; score: [number, number]; side: number; by?: string; target?: string; reason: string }
   /** 某玩家（含自己）換隊（同房所有人、不分場景）。離開演武場或斷線時伺服器清成 0 並廣播。 */
   | { t: 'team'; id: string; team: number }
+  /** 某玩家手上的東西變了（同房所有人、不分場景）。離開演武場、斷線、比賽結束時伺服器清成 0 並廣播。 */
+  | { t: 'hold'; id: string; item: number }
   /** 球的狀態（二進位幀，只送給在演武場的人）。at 是伺服器 Unix 毫秒（由 DecodeContext 還原）。 */
   | { t: 'balls'; at: number; balls: BallWireState[] }
 
@@ -298,6 +302,7 @@ function isPlayer(v: unknown): v is PlayerSnapshot {
   if (v.zone !== undefined && !isStr(v.zone)) return false
   if (v.outfit !== undefined && !isOutfitWire(v.outfit)) return false
   if (v.team !== undefined && !isByte(v.team)) return false
+  if (v.hold !== undefined && !isByte(v.hold)) return false
   if (v.action === undefined) return true
   return isObj(v.action) && isStr(v.action.id) && isNum(v.action.startedAt)
 }
@@ -470,6 +475,8 @@ export function decode(raw: unknown, ctx?: DecodeContext): ServerMessage | null 
         : null
     case 'team':
       return isStr(m.id) && isByte(m.team) ? (m as ServerMessage) : null
+    case 'hold':
+      return isStr(m.id) && isByte(m.item) ? (m as ServerMessage) : null
     case 'knock':
       return isStr(m.id) &&
         isNum(m.x) &&

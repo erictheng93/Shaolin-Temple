@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest'
+import { t } from '../../../i18n'
+import { badmintonModule, GRAB_MS, SWING_MS } from './badminton'
+import { pose, setup } from './testHarness'
+
+describe('badminton 模組', () => {
+  it('註冊擊與拿（擊拍聲、動畫）；uninstall 清除全部註冊', () => {
+    const { anim, actions, sfx, uninstall } = setup(badmintonModule)
+    const hit = actions.get('hit')!
+    const grab = actions.get('grab')!
+    expect(t(hit.label)).toBe(t('action.hit'))
+    expect(hit).toMatchObject({ glyph: '擊', cooldownMs: 500, animation: 'swing', durationMs: SWING_MS })
+    expect(grab).toMatchObject({ glyph: '拿', cooldownMs: 500, animation: 'grab', durationMs: GRAB_MS })
+    expect(t(grab.label)).toBe(t('action.grab'))
+    expect(hit.locksMovement).toBeFalsy()
+    expect(grab.locksMovement).toBeFalsy()
+    expect(anim.hasClip('swing') && anim.hasClip('grab')).toBe(true)
+    expect([...sfx]).toEqual(['racket'])
+    uninstall()
+    expect(actions.list()).toEqual([])
+    expect(anim.hasClip('swing') || anim.hasClip('grab')).toBe(false)
+    expect(sfx.size).toBe(0)
+  })
+
+  it('擊：羽球比賽中而且手上有球拍才出現；拿：羽球比賽中而且靠近球拍架才出現', () => {
+    const { actions, sport } = setup(badmintonModule)
+    const hit = actions.get('hit')!
+    const grab = actions.get('grab')!
+    sport.holding = 1
+    sport.nearRack = true
+    expect(hit.shown!()).toBe(false)
+    expect(grab.shown!()).toBe(false)
+    sport.current = 'football'
+    expect(hit.shown!() || grab.shown!()).toBe(false)
+    sport.current = 'badminton'
+    expect(hit.shown!() && grab.shown!()).toBe(true)
+    sport.holding = 0
+    sport.nearRack = false
+    expect(hit.shown!() || grab.shown!()).toBe(false)
+    sport.aimDir = 2.3456
+    expect(hit.data!()).toEqual({ dir: 2.35 })
+  })
+
+  it('本機在確認時播擊拍聲；遠端玩家在同場景依距離衰減', () => {
+    const { actions, events, played, positions } = setup(badmintonModule)
+    actions.get('hit')!.onConfirmed!()
+    expect(played.map((p) => p.name)).toEqual(['racket'])
+    expect(actions.get('grab')!.onConfirmed).toBeUndefined()
+    positions.set('local', { x: 0, z: 0, zone: 'arena' })
+    const ev = { playerId: 'p2', actionId: 'hit', local: false, zone: 'arena', startedAt: 0, x: 14, z: 0 }
+    events.emit('actionPerformed', ev)
+    expect(played[1]).toMatchObject({ name: 'racket', gain: 0.35 })
+    events.emit('actionPerformed', { ...ev, zone: 'courtyard' })
+    events.emit('actionPerformed', { ...ev, local: true })
+    events.emit('actionPerformed', { ...ev, actionId: 'grab' })
+    expect(played).toHaveLength(2)
+  })
+
+  it('揮拍：先往後扭、引拍，再往前扭、前傾揮出，最後回正', () => {
+    const { anim } = setup(badmintonModule)
+    const wind = pose(anim, 'swing', SWING_MS, 0.35)
+    expect(wind.pivot.rotation.y).toBeGreaterThan(0.4)
+    expect(wind.propAngle).toBeLessThan(-0.6)
+    const strike = pose(anim, 'swing', SWING_MS, 0.6)
+    expect(strike.pivot.rotation.y).toBeLessThan(-0.35)
+    expect(strike.pivot.rotation.x).toBeGreaterThan(0.2)
+    expect(strike.propAngle).toBeGreaterThan(1)
+    expect(pose(anim, 'swing', SWING_MS, 0.5).lift).toBeGreaterThan(0)
+    const end = pose(anim, 'swing', SWING_MS, 0.999)
+    expect(end.pivot.rotation.y).toBeCloseTo(0, 2)
+    expect(end.propAngle).toBeCloseTo(0, 2)
+  })
+
+  it('拿球拍：微微前傾再收回', () => {
+    const { anim } = setup(badmintonModule)
+    expect(pose(anim, 'grab', GRAB_MS, 0.5).pivot.rotation.x).toBeCloseTo(0.25, 5)
+    expect(pose(anim, 'grab', GRAB_MS, 0.999).pivot.rotation.x).toBeCloseTo(0, 2)
+  })
+})

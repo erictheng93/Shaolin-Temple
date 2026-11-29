@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { ResourceTracker } from './ResourceTracker'
 
 /** 同時繪製的球上限。 */
@@ -9,11 +10,17 @@ const TELEPORT_DISTANCE = 2
 const SHADOW_Y = 0.06
 
 interface BallKind {
-  /** 半徑（公尺）。 */
+  /** 半徑（公尺，與碰撞相同）：球心離地的高度、影子大小與滾動都用它。 */
   radius: number
   roughness: number
-  /** 產生等距長方投影（2:1）的貼圖，對應 SphereGeometry 的 UV。 */
-  texture: () => HTMLCanvasElement
+  /** 圓球：產生等距長方投影（2:1）的貼圖，對應 SphereGeometry 的 UV；實例縮放成 radius，依位移滾動。 */
+  texture?: () => HTMLCanvasElement
+  /**
+   * 不是圓球（羽毛球）：自己的幾何（頂點色、雙面），+z 是球頭、原點在碰撞球心；實例縮放成 scale，
+   * 球頭朝向速度方向（位置差推出來），靜止時朝下。
+   */
+  geometry?: () => THREE.BufferGeometry
+  scale?: number
 }
 
 /** 正二十面體的 12 個頂點（單位向量）：足球（截角二十面體）12 個五邊形的中心。 */
@@ -77,10 +84,55 @@ function footballTexture(): HTMLCanvasElement {
   return canvas
 }
 
-/** 各種球的外觀；之後加排球、籃球、羽毛球就在這裡加一筆。 */
+/**
+ * 羽毛球（實際尺寸，原點在軟木球頭中心、球頭朝 +z）：軟木半球頭、頭後一圈白色裙座，
+ * 白色羽毛的開口圓錐裙朝後，裙上兩道細線。全長約 0.085、裙口直徑約 0.065。
+ */
+export function createShuttleGeometry(): THREE.BufferGeometry {
+  const corkR = 0.0125
+  const paint = (g: THREE.BufferGeometry, hex: string) => {
+    const ng = g.index ? g.toNonIndexed() : g
+    if (ng !== g) g.dispose()
+    ng.deleteAttribute('uv')
+    const c = new THREE.Color(hex)
+    const n = ng.attributes.position!.count
+    const colors = new Float32Array(n * 3)
+    for (let i = 0; i < n; i++) colors.set([c.r, c.g, c.b], i * 3)
+    ng.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+    return ng
+  }
+  // 圓柱與半球原本沿 y 軸：rotateX(π/2) 讓 +y 變成 +z
+  const cork = new THREE.SphereGeometry(corkR, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2)
+  const base = new THREE.CylinderGeometry(corkR, corkR, 0.01, 14, 1).rotateX(Math.PI / 2).translate(0, 0, -0.005)
+  const skirtLen = 0.068
+  const skirt = new THREE.CylinderGeometry(0.0115, 0.0325, skirtLen, 16, 1, true).rotateX(Math.PI / 2).translate(0, 0, -0.008 - skirtLen / 2)
+  const band = (z: number, r: number) => new THREE.CylinderGeometry(r + 0.0006, r + 0.0006, 0.0025, 16, 1, true).rotateX(Math.PI / 2).translate(0, 0, z)
+  // 兩道線在圓錐上的半徑（線性內插）
+  const rAt = (t: number) => 0.0115 + (0.0325 - 0.0115) * t
+  const parts = [
+    paint(cork, '#c9a77c'),
+    paint(base, '#f2efe6'),
+    paint(skirt, '#f7f5ef'),
+    paint(band(-0.008 - skirtLen * 0.35, rAt(0.35)), '#6f6a60'),
+    paint(band(-0.008 - skirtLen * 0.6, rAt(0.6)), '#6f6a60'),
+  ]
+  const g = mergeGeometries(parts, false)!
+  parts.forEach((p) => p.dispose())
+  return g
+}
+
+/** 各種球的外觀，鍵是運動的 key；之後加排球、籃球就在這裡加一筆。 */
 const BALL_KINDS: Record<string, BallKind> = {
   football: { radius: 0.11, roughness: 0.5, texture: footballTexture },
+  // 碰撞半徑只有 0.035；外觀放大 3.4 倍（2.2 倍時在正常鏡頭距離只剩幾個像素的灰點），演武場正常鏡頭距離下才看得出是羽毛球
+  badminton: { radius: 0.035, roughness: 0.75, geometry: createShuttleGeometry, scale: 3.4 },
 }
+/** 低於這個速度（公尺／秒）視為靜止，羽毛球頭朝下。 */
+const REST_SPEED = 0.4
+/** 球頭方向追上速度方向的速率（1／秒）：濾掉位置量化造成的抖動。 */
+const ORIENT_RATE = 18
+const DOWN = new THREE.Vector3(0, -1, 0)
+const FORWARD = new THREE.Vector3(0, 0, 1)
 
 /** 貼地的圓形影子：中心深、邊緣透明的放射漸層。 */
 function shadowTexture(): HTMLCanvasElement {
@@ -105,6 +157,9 @@ export class BallMesh {
   private shadows: THREE.InstancedMesh
   /** 每顆球累積的滾動姿勢與上一幀位置（prevValid 為 false 時下一幀只記位置、不轉）。 */
   private spin = Array.from({ length: MAX_BALLS }, () => new THREE.Quaternion())
+  /** 每顆羽毛球平滑過的球頭方向（單位向量）。 */
+  private heading = Array.from({ length: MAX_BALLS }, () => DOWN.clone())
+  private target = new THREE.Vector3()
   private prev = Array.from({ length: MAX_BALLS }, () => new THREE.Vector3())
   private prevValid = false
   private prevKind: string | null = null
@@ -147,7 +202,7 @@ export class BallMesh {
   }
 
   /** 這一幀每顆球的位置（公尺，y 是球心高度）。kind 是運動的 key（'football'…），null 或空陣列就全部隱藏。dt 用來算滾動。 */
-  update(kind: string | null, balls: ReadonlyArray<{ x: number; y: number; z: number }>, _dt: number): void {
+  update(kind: string | null, balls: ReadonlyArray<{ x: number; y: number; z: number }>, dt: number): void {
     const def = kind ? BALL_KINDS[kind] : undefined
     const n = def ? Math.min(balls.length, MAX_BALLS) : 0
     const mesh = def && n > 0 ? this.meshFor(kind!, def) : null
@@ -164,7 +219,9 @@ export class BallMesh {
       const b = balls[i]!
       const prev = this.prev[i]!
       const spin = this.spin[i]!
-      if (this.prevValid) {
+      if (def.geometry) {
+        this.orient(i, b, prev, dt)
+      } else if (this.prevValid) {
         const dx = b.x - prev.x
         const dz = b.z - prev.z
         const dist = Math.hypot(dx, dz)
@@ -175,10 +232,10 @@ export class BallMesh {
         }
       }
       prev.set(b.x, b.y, b.z)
-      mesh.setMatrixAt(i, this.m.compose(this.pos.set(b.x, b.y, b.z), spin, this.scale.setScalar(r)))
+      mesh.setMatrixAt(i, this.m.compose(this.pos.set(b.x, b.y, b.z), spin, this.scale.setScalar(def.scale ?? r)))
       // 影子：球越高越淡、越大
       const h = Math.max(0, b.y - r)
-      const size = r * 1.5 * (1 + h * 0.5)
+      const size = (def.geometry ? r * (def.scale ?? 1) : r) * 1.5 * (1 + h * 0.5)
       this.shadows.setMatrixAt(i, this.m.compose(this.pos.set(b.x, SHADOW_Y, b.z), BallMesh.NO_ROTATION, this.scale.set(size, 1, size)))
       this.shadows.setColorAt(i, this.shadowColor.setScalar(0.75 / (1 + h * 1.2)))
     }
@@ -199,10 +256,37 @@ export class BallMesh {
     this.meshes.clear()
   }
 
+  /**
+   * 羽毛球的姿勢：球頭朝向這一幀的位移方向（一階指數平滑），速度低於 REST_SPEED 時朝下；瞬移或沒有上一幀時直接跳到目標方向。
+   * 結果寫進 spin[i]（與足球的滾動共用同一個欄位）。
+   */
+  private orient(i: number, b: { x: number; y: number; z: number }, prev: THREE.Vector3, dt: number): void {
+    const dir = this.heading[i]!
+    const t = this.target.set(b.x - prev.x, b.y - prev.y, b.z - prev.z)
+    const dist = t.length()
+    const valid = this.prevValid && !Number.isNaN(prev.x) && dist <= TELEPORT_DISTANCE
+    if (valid && dt > 0 && dist > REST_SPEED * dt) t.divideScalar(dist)
+    else t.copy(DOWN)
+    if (valid && dt > 0) dir.lerp(t, 1 - Math.exp(-ORIENT_RATE * dt))
+    else dir.copy(t)
+    if (dir.lengthSq() < 1e-8) dir.copy(t) // 正好反向時 lerp 可能經過零向量
+    dir.normalize()
+    this.spin[i]!.setFromUnitVectors(FORWARD, dir)
+  }
+
   private meshFor(kind: string, def: BallKind): THREE.InstancedMesh {
     let mesh = this.meshes.get(kind)
     if (mesh) return mesh
-    const tex = this.tracker.track(new THREE.CanvasTexture(def.texture()))
+    if (def.geometry) {
+      const geo = this.tracker.track(def.geometry())
+      // 雙面：從裙口看得到圓錐內面
+      const mat = this.tracker.trackMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: def.roughness, side: THREE.DoubleSide }))
+      mesh = this.makeMesh(geo, mat)
+      mesh.name = `ball-${kind}`
+      this.meshes.set(kind, mesh)
+      return mesh
+    }
+    const tex = this.tracker.track(new THREE.CanvasTexture(def.texture!()))
     tex.colorSpace = THREE.SRGBColorSpace
     tex.anisotropy = 4
     // 單位球，依實例縮放成各自的半徑
