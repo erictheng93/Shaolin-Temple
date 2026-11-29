@@ -16,6 +16,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+mod arena;
 mod vehicles;
 use tokio::{
     sync::{
@@ -138,7 +139,7 @@ enum RoomCommand {
         who: Who,
         req_id: String,
         action: String,
-        data_ok: bool,
+        direction: Option<f64>,
     },
     Zone {
         who: Who,
@@ -164,6 +165,14 @@ enum RoomCommand {
     Arena {
         who: Who,
         layout: u8,
+    },
+    Team {
+        who: Who,
+        team: u8,
+    },
+    Match {
+        who: Who,
+        on: bool,
     },
     /// kind 為 None 時由房間抽車種（正式路徑）；測試可指定。
     Claim {
@@ -194,6 +203,11 @@ pub(crate) struct Player {
     auth: AuthKind,
     /// 衣裝編號（0..OUTFIT_COUNT），斷線保留期間與恢復連線時都保留。
     outfit: u8,
+    team: u8,
+    sport_bucket: crate::rate_limit::Bucket,
+    // 上一筆接受的位置與推得的速度；碰撞修正不覆蓋這筆樣本。
+    sport_position: Option<(f64, f64)>,
+    velocity: (f64, f64),
     token: String,
     zone: &'static Zone,
     x: f64,
@@ -248,6 +262,9 @@ struct RootedAction {
 }
 
 impl Player {
+    fn connected_as(&self, who: &Who) -> bool {
+        self.link.as_ref().is_some_and(|link| link.conn == who.conn)
+    }
     fn take_correction(&mut self, now: Instant) -> Option<MoveTuple> {
         if self
             .corrected_at
@@ -320,14 +337,14 @@ impl Membership {
             at,
         });
     }
-    pub async fn action(&self, req_id: String, action: String, data_ok: bool) {
+    pub async fn action(&self, req_id: String, action: String, direction: Option<f64>) {
         let _ = self
             .room
             .send(RoomCommand::Action {
                 who: self.who.clone(),
                 req_id,
                 action,
-                data_ok,
+                direction,
             })
             .await;
     }
@@ -365,6 +382,24 @@ impl Membership {
             .send(RoomCommand::Arena {
                 who: self.who.clone(),
                 layout,
+            })
+            .await;
+    }
+    pub async fn team(&self, team: u8) {
+        let _ = self
+            .room
+            .send(RoomCommand::Team {
+                who: self.who.clone(),
+                team,
+            })
+            .await;
+    }
+    pub async fn set_match(&self, on: bool) {
+        let _ = self
+            .room
+            .send(RoomCommand::Match {
+                who: self.who.clone(),
+                on,
             })
             .await;
     }
@@ -564,6 +599,7 @@ pub struct Room {
     pub(crate) fair_override: Option<bool>,
     /// 演武場目前的佈置（`arena` 訊息）；沒人時也保留，房間結束歸零。
     pub(crate) arena_layout: u8,
+    game: crate::sports::Match,
     /// 目前這一聲鐘的開啟時刻（庭院裡最近一個另開一聲的 bell 動作被接受的時刻）；
     /// 加入者的定點結束時刻對齊它（`world::bell_ring_start`）。鐘只有一口，每房一個值。
     pub(crate) bell_open: Option<Instant>,
@@ -585,6 +621,7 @@ impl Room {
             session_was_open: true,
             fair_override: None,
             arena_layout: 0,
+            game: Default::default(),
             bell_open: None,
         }
     }
@@ -623,6 +660,7 @@ impl Room {
             heading: p.heading,
             action: p.action.clone(),
             outfit: p.outfit,
+            team: p.team,
         }
     }
     fn welcome(&self, p: &Player) -> ServerMessage {
@@ -640,7 +678,7 @@ impl Room {
     fn live(&mut self, who: &Who) -> Option<&mut Player> {
         self.players
             .get_mut(&who.id)
-            .filter(|p| p.link.as_ref().is_some_and(|l| l.conn == who.conn))
+            .filter(|p| p.connected_as(who))
     }
 
     /// 在線、未騎乘、未被撞飛、非斷線保留期。
@@ -690,6 +728,10 @@ impl Room {
             name,
             auth,
             outfit,
+            team: 0,
+            velocity: (0., 0.),
+            sport_position: None,
+            sport_bucket: crate::rate_limit::Bucket::sport(now),
             token: self.new_token(),
             zone: &world::COURTYARD,
             x: sx,
@@ -752,10 +794,13 @@ impl Room {
         if self.players.get(&id).is_some_and(|p| p.riding.is_some()) {
             self.dismount(&id, now);
         }
+        self.clear_team(&id, now);
         self.next_conn += 1;
         let conn = self.next_conn;
         let token = self.new_token();
         let p = self.players.get_mut(&id)?;
+        p.sport_position = None;
+        p.velocity = (0., 0.);
         p.token = token;
         p.auth = auth;
         let renamed = p.name != name && p.take_rename(now);
@@ -832,6 +877,7 @@ impl Room {
                         layout: self.arena_layout,
                     })
                     .is_ok())
+            && (!self.game.on() || link.tx.try_send(self.game.message()).is_ok())
     }
 
     /// 通知同房（連線中、符合 `to`）的玩家。不可丟棄的訊息放不進佇列代表慢速接收者，
@@ -878,6 +924,7 @@ impl Room {
                 p.dirty = true;
             }
         }
+        self.clear_team(id, now);
     }
 
     fn position(&mut self, who: &Who, x: f64, z: f64, heading: f64, moving: bool, at: Instant) {
@@ -949,6 +996,7 @@ impl Room {
         if (final_x, final_z, heading, moving) != (p.x, p.z, p.heading, p.moving) {
             p.dirty = true;
         }
+        p.track_velocity(final_x, final_z, moving, at);
         (p.x, p.z, p.heading, p.moving) = (final_x, final_z, heading, moving);
         if let Some(action) = p.rooted_action.as_mut() {
             let dist = (final_x - action.x).hypot(final_z - action.z);
@@ -1032,73 +1080,93 @@ impl Room {
         );
     }
 
-    fn action(&mut self, who: &Who, req_id: String, action: String, data_ok: bool, now: Instant) {
+    fn action(
+        &mut self,
+        who: &Who,
+        req_id: String,
+        action: String,
+        direction: Option<f64>,
+        now: Instant,
+    ) {
         let bell_open = self.bell_open;
         let mut ring_start = None;
-        let Some(p) = self.live(who) else { return };
-        let mut started = None;
-        let ack = match p.acks.iter().find(|(r, _)| *r == req_id) {
-            Some((_, ack)) => ack.clone(),
-            None => {
-                let known = world::action(&action);
-                let reason = if p.knocked_until.is_some_and(|t| now < t) {
-                    Some("knocked")
-                } else {
-                    match (data_ok, known) {
-                        (false, _) => Some("unsupported_data"),
-                        (true, None) => Some("unknown_action"),
-                        (true, Some(_)) => None,
-                    }
-                };
-                let ack = ServerMessage::Ack {
-                    req_id: req_id.clone(),
-                    ok: reason.is_none(),
-                    reason: reason.map(Into::into),
-                };
-                if p.acks.len() >= ACK_CACHE {
-                    p.acks.pop_front();
-                }
-                p.acks.push_back((req_id, ack.clone()));
-                if let (None, Some(id), Some(code)) = (reason, known, world::action_code(&action)) {
-                    let started_at = now_ms();
-                    // 合力敲鐘：前端以 startedAt 分組，不知道定點是否授予，所以庭院裡每個被接受的 bell 都參與分組；
-                    // 加入者的定點結束時刻對齊這一聲的開啟者。殿內的 bell 不影響庭院這一聲。
-                    let base = if id == "bell" && p.zone.id == world::COURTYARD.id {
-                        let t0 = world::bell_ring_start(bell_open, now);
-                        ring_start = Some(t0);
-                        t0
-                    } else {
-                        now
-                    };
-                    // 快照（welcome／join）裡的 bell 存這一聲的開啟時刻：開啟者之後改做別的動作或離房時，
-                    // 進房的人仍能從加入者還原同一個 t0（即時廣播仍帶實際開始時間，前端自己對齊）。
-                    p.action = Some(PlayerAction {
-                        id: id.into(),
-                        started_at: started_at
-                            - now.saturating_duration_since(base).as_secs_f64() * 1000.0,
-                    });
-                    let cooled = p
-                        .rooted_granted_at
-                        .is_none_or(|at| now.saturating_duration_since(at) >= ROOTED_GRANT_GAP);
-                    if p.riding.is_none() && world::action_rooted_in(id, p.zone.id) && cooled {
-                        let ms = world::action_duration_ms(id).unwrap_or(0);
-                        p.rooted_granted_at = Some(now);
-                        p.rooted_action = Some(RootedAction {
-                            until: base + Duration::from_millis(ms),
-                            started: now,
-                            x: p.x,
-                            z: p.z,
-                            settled: false,
-                        });
-                    } else {
-                        p.rooted_action = None;
-                    }
-                    let everywhere = world::action_heard_everywhere(id, p.zone.id);
-                    started = Some((p.n, code, started_at, p.zone.id, everywhere));
-                }
-                ack
-            }
+        let Some(p) = self
+            .players
+            .get_mut(&who.id)
+            .filter(|p| p.connected_as(who))
+        else {
+            return;
         };
+        let mut started = None;
+        if let Some((_, ack)) = p.acks.iter().find(|(r, _)| *r == req_id) {
+            let ack = ack.clone();
+            self.send_to(&who.id, ack, now);
+            return;
+        }
+        let known = world::action(&action);
+        let sport = world::is_sport_action(&action);
+        let reason = match direction {
+            _ if !sport && p.knocked_until.is_some_and(|t| now < t) => Some("knocked"),
+            None => Some("unsupported_data"),
+            Some(_) if sport && !p.sport_bucket.take(now) => {
+                self.metrics.rate_limited();
+                Some("rate_limited")
+            }
+            Some(_) if sport && (p.zone.id != world::ARENA.id || p.riding.is_some()) => {
+                Some("no_match")
+            }
+            Some(dir) if sport => {
+                let player = p.sport_view(now);
+                self.game.action(&player, &action, dir).err()
+            }
+            _ if known.is_none() => Some("unknown_action"),
+            _ => None,
+        };
+        let ack = ServerMessage::Ack {
+            req_id: req_id.clone(),
+            ok: reason.is_none(),
+            reason: reason.map(Into::into),
+        };
+        if p.acks.len() >= ACK_CACHE {
+            p.acks.pop_front();
+        }
+        p.acks.push_back((req_id, ack.clone()));
+        if let (None, Some(id), Some(code)) = (reason, known, world::action_code(&action)) {
+            let started_at = now_ms();
+            // 合力敲鐘：前端以 startedAt 分組，不知道定點是否授予，所以庭院裡每個被接受的 bell 都參與分組；
+            // 加入者的定點結束時刻對齊這一聲的開啟者。殿內的 bell 不影響庭院這一聲。
+            let base = if id == "bell" && p.zone.id == world::COURTYARD.id {
+                let t0 = world::bell_ring_start(bell_open, now);
+                ring_start = Some(t0);
+                t0
+            } else {
+                now
+            };
+            // 快照（welcome／join）裡的 bell 存這一聲的開啟時刻：開啟者之後改做別的動作或離房時，
+            // 進房的人仍能從加入者還原同一個 t0（即時廣播仍帶實際開始時間，前端自己對齊）。
+            p.action = (!sport).then(|| PlayerAction {
+                id: id.into(),
+                started_at: started_at - now.saturating_duration_since(base).as_secs_f64() * 1000.0,
+            });
+            let cooled = p
+                .rooted_granted_at
+                .is_none_or(|at| now.saturating_duration_since(at) >= ROOTED_GRANT_GAP);
+            if p.riding.is_none() && world::action_rooted_in(id, p.zone.id) && cooled {
+                let ms = world::action_duration_ms(id).unwrap_or(0);
+                p.rooted_granted_at = Some(now);
+                p.rooted_action = Some(RootedAction {
+                    until: base + Duration::from_millis(ms),
+                    started: now,
+                    x: p.x,
+                    z: p.z,
+                    settled: false,
+                });
+            } else {
+                p.rooted_action = None;
+            }
+            let everywhere = world::action_heard_everywhere(id, p.zone.id);
+            started = Some((p.n, code, started_at, p.zone.id, everywhere));
+        }
         if ring_start.is_some() {
             self.bell_open = ring_start;
         }
@@ -1178,6 +1246,7 @@ impl Room {
         if p.zone.id != world::ARENA.id || layout == self.arena_layout {
             return;
         }
+        self.set_match(who, false, now);
         self.arena_layout = layout;
         self.broadcast(ServerMessage::Arena { layout }, now, |_| true);
     }
@@ -1216,6 +1285,8 @@ impl Room {
         p.dirty = false;
         p.last_at = now;
         p.last_pos_msg = now;
+        p.sport_position = None;
+        p.velocity = (0., 0.);
         p.trail = [(spawn.x, spawn.z); 4];
         p.trail_len = 1;
         p.rooted_action = None;
@@ -1227,6 +1298,7 @@ impl Room {
             z: spawn.z,
             heading: spawn.heading,
         };
+        self.clear_team(&who.id, now);
         // 先讓所有人知道換場景，再把新場景裡的其他玩家位置整批校正給切換者。
         self.broadcast(message, now, |_| true);
         if zone.id == world::COURTYARD.id {
@@ -1409,6 +1481,8 @@ async fn run_room(
     let mut physics_tick = interval(step_duration);
     // Skip：錯過的 tick 不連續補發，下一次對齊到原本的節拍；補幾步由 catch_up_steps 依落後量決定。
     physics_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut sports_tick = interval(Duration::from_secs_f64(crate::ball::BALL_DT));
+    sports_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let max_steps = p_params.physics.max_catch_up_steps;
 
     loop {
@@ -1439,12 +1513,14 @@ async fn run_room(
                         if room.live(&who).is_some() { room.detach(&who.id, now); }
                     }
                     RoomCommand::Position { who, x, z, heading, moving, at } => room.position(&who, x, z, heading, moving, at),
-                    RoomCommand::Action { who, req_id, action, data_ok } => room.action(&who, req_id, action, data_ok, now),
+                    RoomCommand::Action { who, req_id, action, direction } => room.action(&who, req_id, action, direction, now),
                     RoomCommand::Zone { who, zone } => room.switch_zone(&who, &zone, now),
                     RoomCommand::Rename { who, name } => room.rename(&who, name, now),
                     RoomCommand::Chat { who, text } => room.chat(&who, text, now),
                     RoomCommand::Outfit { who, outfit } => room.set_outfit(&who, outfit, now),
                     RoomCommand::Fair { who, open } => room.set_fair(&who, open, now),
+                    RoomCommand::Team { who, team } => room.set_team(&who, team, now),
+                    RoomCommand::Match { who, on } => room.set_match(&who, on, now),
                     RoomCommand::Arena { who, layout } => room.set_arena(&who, layout, now),
                     RoomCommand::Claim { who, kind } => {
                         let kind = kind.unwrap_or_else(|| room.roll_kind());
@@ -1454,6 +1530,7 @@ async fn run_room(
                     RoomCommand::Drive { who, seq, dir, mag } => room.drive(&who, seq, dir, mag, now),
                 }
             }
+            _ = sports_tick.tick(), if room.game.on() => room.tick_match(Instant::now()),
             deadline = physics_tick.tick() => {
                 let now = Instant::now();
                 // 依排定時間的落後量補步（含本步），最多 maxCatchUpSteps 步；更久的落後直接放棄。

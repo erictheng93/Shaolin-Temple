@@ -31,6 +31,7 @@ fn full_room_welcome_fits_message_limit() {
             started_at: ts,
         }),
         outfit: crate::protocol::OUTFIT_COUNT - 1,
+        team: 2,
     };
     let car = CarSnapshot {
         c: 15,
@@ -138,7 +139,7 @@ impl Client {
             who: self.who.clone(),
             req_id: req_id.into(),
             action: action.into(),
-            data_ok,
+            direction: data_ok.then_some(0.),
         };
         self.room.send(command).await.unwrap();
     }
@@ -274,6 +275,10 @@ fn kind(m: &ServerMessage) -> &'static str {
         ServerMessage::Cars { .. } => "cars",
         ServerMessage::Fair { .. } => "fair",
         ServerMessage::Arena { .. } => "arena",
+        ServerMessage::Match { .. } => "match",
+        ServerMessage::Score { .. } => "score",
+        ServerMessage::Balls { .. } => "balls",
+        ServerMessage::Team { .. } => "team",
     }
 }
 fn kinds(messages: &[ServerMessage]) -> Vec<&'static str> {
@@ -1659,7 +1664,7 @@ fn moving_away_from_a_station_action_or_changing_zones_clears_rooting() {
     let p = room.live(&b).unwrap();
     (p.x, p.z) = (0.0, 8.0);
     p.trail = [(0.0, 8.0); 4];
-    room.action(&b, "incense".into(), "incense".into(), true, now);
+    room.action(&b, "incense".into(), "incense".into(), Some(0.), now);
     assert!(Room::rooted(room.live(&b).unwrap(), now));
 
     room.position(&b, 0.03, 8.0, 0.0, false, now);
@@ -1683,7 +1688,7 @@ fn moving_away_from_a_station_action_or_changing_zones_clears_rooting() {
     (p.x, p.z) = (0.0, -4.65);
     // 距離上次授予超過冷卻時間，才會再授予
     let later = now + ROOTED_GRANT_GAP;
-    room.action(&b, "bell".into(), "bell".into(), true, later);
+    room.action(&b, "bell".into(), "bell".into(), Some(0.), later);
     assert!(Room::rooted(room.live(&b).unwrap(), later));
     room.switch_zone(&b, "hall", later);
     let p = room.live(&b).unwrap();
@@ -1707,7 +1712,7 @@ fn late_stop_after_a_station_action_re_anchors_once() {
     let now = Instant::now();
     let (mut room, b, _rx) = rooted_fixture(now);
     let ms = Duration::from_millis;
-    room.action(&b, "r1".into(), "incense".into(), true, now);
+    room.action(&b, "r1".into(), "incense".into(), Some(0.), now);
     assert!(Room::rooted(room.live(&b).unwrap(), now));
 
     // 最後的 stop 晚到、離原位 0.2 公尺：寬限內重新錨定，仍然免推
@@ -1723,12 +1728,12 @@ fn settle_grace_expires_and_does_not_apply_to_moving_positions() {
     let now = Instant::now();
     let ms = Duration::from_millis;
     let (mut room, b, _rx) = rooted_fixture(now);
-    room.action(&b, "r1".into(), "incense".into(), true, now);
+    room.action(&b, "r1".into(), "incense".into(), Some(0.), now);
     room.position(&b, 0.2, 8.0, 0.0, false, now + ms(600));
     assert!(!Room::rooted(room.live(&b).unwrap(), now + ms(600)));
 
     let (mut room, b, _rx) = rooted_fixture(now);
-    room.action(&b, "r1".into(), "incense".into(), true, now);
+    room.action(&b, "r1".into(), "incense".into(), Some(0.), now);
     room.position(&b, 0.2, 8.0, 0.0, true, now + ms(100));
     assert!(!Room::rooted(room.live(&b).unwrap(), now + ms(100)));
 }
@@ -1737,11 +1742,11 @@ fn settle_grace_expires_and_does_not_apply_to_moving_positions() {
 fn station_actions_only_grant_rooting_after_the_grant_gap() {
     let now = Instant::now();
     let (mut room, b, _rx) = rooted_fixture(now);
-    room.action(&b, "r1".into(), "incense".into(), true, now);
+    room.action(&b, "r1".into(), "incense".into(), Some(0.), now);
     assert!(Room::rooted(room.live(&b).unwrap(), now));
     // 1 秒後再送：動作照常接受，但不授予免推
     let t1 = now + Duration::from_secs(1);
-    room.action(&b, "r2".into(), "incense".into(), true, t1);
+    room.action(&b, "r2".into(), "incense".into(), Some(0.), t1);
     assert_eq!(
         room.live(&b).unwrap().action.as_ref().unwrap().id,
         "incense"
@@ -1750,7 +1755,7 @@ fn station_actions_only_grant_rooting_after_the_grant_gap() {
 
     // 距離上次授予滿 2 秒才再授予
     let t2 = now + ROOTED_GRANT_GAP;
-    room.action(&b, "r3".into(), "incense".into(), true, t2);
+    room.action(&b, "r3".into(), "incense".into(), Some(0.), t2);
     assert!(Room::rooted(room.live(&b).unwrap(), t2));
 }
 
@@ -1759,10 +1764,10 @@ fn rooting_is_only_granted_for_actions_of_the_current_zone() {
     let now = Instant::now();
     let (mut room, b, _rx) = rooted_fixture(now);
     // 庭院：誦經不授予、上香授予
-    room.action(&b, "r1".into(), "chant".into(), true, now);
+    room.action(&b, "r1".into(), "chant".into(), Some(0.), now);
     assert_eq!(room.live(&b).unwrap().action.as_ref().unwrap().id, "chant");
     assert!(!Room::rooted(room.live(&b).unwrap(), now));
-    room.action(&b, "r2".into(), "incense".into(), true, now);
+    room.action(&b, "r2".into(), "incense".into(), Some(0.), now);
     assert!(Room::rooted(room.live(&b).unwrap(), now));
 
     // 殿內：敲鐘不授予、上香授予
@@ -1771,10 +1776,10 @@ fn rooting_is_only_granted_for_actions_of_the_current_zone() {
     (p.x, p.z) = (0.0, -4.65);
     room.switch_zone(&b, "hall", t);
     assert_eq!(room.live(&b).unwrap().zone.id, "hall");
-    room.action(&b, "r3".into(), "bell".into(), true, t);
+    room.action(&b, "r3".into(), "bell".into(), Some(0.), t);
     assert_eq!(room.live(&b).unwrap().action.as_ref().unwrap().id, "bell");
     assert!(!Room::rooted(room.live(&b).unwrap(), t));
-    room.action(&b, "r4".into(), "incense".into(), true, t);
+    room.action(&b, "r4".into(), "incense".into(), Some(0.), t);
     assert!(Room::rooted(room.live(&b).unwrap(), t));
 }
 
@@ -1810,8 +1815,8 @@ fn bell_joiner_within_the_window_is_rooted_until_the_opener_ends() {
     let now = Instant::now();
     let ms = Duration::from_millis;
     let (mut room, w, _rx) = bell_crew(now, 2);
-    room.action(&w[0], "r1".into(), "bell".into(), true, now);
-    room.action(&w[1], "r1".into(), "bell".into(), true, now + ms(500));
+    room.action(&w[0], "r1".into(), "bell".into(), Some(0.), now);
+    room.action(&w[1], "r1".into(), "bell".into(), Some(0.), now + ms(500));
     assert_eq!(rooted_until(&mut room, &w[1]), now + ms(3400));
     assert_eq!(room.bell_open, Some(now));
     // 在開啟者結束之前推不動，之後就推得動（不是自己的開始 + 3400 ms）
@@ -1824,7 +1829,7 @@ fn bell_joiner_snapshot_carries_the_ring_start() {
     let now = Instant::now();
     let ms = Duration::from_millis;
     let (mut room, w, _rx) = bell_crew(now, 2);
-    room.action(&w[0], "r1".into(), "bell".into(), true, now);
+    room.action(&w[0], "r1".into(), "bell".into(), Some(0.), now);
     let opener = room
         .live(&w[0])
         .unwrap()
@@ -1832,9 +1837,9 @@ fn bell_joiner_snapshot_carries_the_ring_start() {
         .as_ref()
         .unwrap()
         .started_at;
-    room.action(&w[1], "r1".into(), "bell".into(), true, now + ms(500));
+    room.action(&w[1], "r1".into(), "bell".into(), Some(0.), now + ms(500));
     // 開啟者之後改做別的動作：快照裡加入者的 startedAt 仍是這一聲的開啟時刻，不是自己的 +500 ms
-    room.action(&w[0], "r2".into(), "bow".into(), true, now + ms(4000));
+    room.action(&w[0], "r2".into(), "bow".into(), Some(0.), now + ms(4000));
     let joiner = room
         .live(&w[1])
         .unwrap()
@@ -1854,8 +1859,8 @@ fn bell_outside_the_window_opens_its_own_ring() {
     let now = Instant::now();
     let ms = Duration::from_millis;
     let (mut room, w, _rx) = bell_crew(now, 2);
-    room.action(&w[0], "r1".into(), "bell".into(), true, now);
-    room.action(&w[1], "r1".into(), "bell".into(), true, now + ms(900));
+    room.action(&w[0], "r1".into(), "bell".into(), Some(0.), now);
+    room.action(&w[1], "r1".into(), "bell".into(), Some(0.), now + ms(900));
     assert_eq!(rooted_until(&mut room, &w[1]), now + ms(4300));
     assert_eq!(room.bell_open, Some(now + ms(900)));
     assert!(Room::rooted(room.live(&w[1]).unwrap(), now + ms(4299)));
@@ -1867,15 +1872,15 @@ fn later_joiners_align_to_the_opener_not_to_earlier_joiners() {
     let now = Instant::now();
     let ms = Duration::from_millis;
     let (mut room, w, _rx) = bell_crew(now, 4);
-    room.action(&w[0], "r1".into(), "bell".into(), true, now);
-    room.action(&w[1], "r1".into(), "bell".into(), true, now + ms(300));
-    room.action(&w[2], "r1".into(), "bell".into(), true, now + ms(600));
+    room.action(&w[0], "r1".into(), "bell".into(), Some(0.), now);
+    room.action(&w[1], "r1".into(), "bell".into(), Some(0.), now + ms(300));
+    room.action(&w[2], "r1".into(), "bell".into(), Some(0.), now + ms(600));
     assert_eq!(room.bell_open, Some(now));
     for who in &w[..3] {
         assert_eq!(rooted_until(&mut room, who), now + ms(3400));
     }
     // 與開啟者相差 1200 ms（雖然只比上一位加入者晚 600 ms）：另開一聲
-    room.action(&w[3], "r1".into(), "bell".into(), true, now + ms(1200));
+    room.action(&w[3], "r1".into(), "bell".into(), Some(0.), now + ms(1200));
     assert_eq!(rooted_until(&mut room, &w[3]), now + ms(4600));
     assert_eq!(room.bell_open, Some(now + ms(1200)));
 }
@@ -1890,16 +1895,16 @@ fn bell_sent_from_the_hall_does_not_touch_the_courtyard_ring() {
     room.switch_zone(&w[2], "hall", now);
     assert_eq!(room.live(&w[2]).unwrap().zone.id, "hall");
 
-    room.action(&w[0], "r1".into(), "bell".into(), true, now);
+    room.action(&w[0], "r1".into(), "bell".into(), Some(0.), now);
     // 殿內的 bell 照常接受，但不另開一聲
-    room.action(&w[2], "r1".into(), "bell".into(), true, now + ms(800));
+    room.action(&w[2], "r1".into(), "bell".into(), Some(0.), now + ms(800));
     assert_eq!(
         room.live(&w[2]).unwrap().action.as_ref().unwrap().id,
         "bell"
     );
     assert_eq!(room.bell_open, Some(now));
     // 若殿內那一聲算數，這一位會加入它（相差 200 ms）；實際上與開啟者相差 1000 ms，另開一聲
-    room.action(&w[1], "r1".into(), "bell".into(), true, now + ms(1000));
+    room.action(&w[1], "r1".into(), "bell".into(), Some(0.), now + ms(1000));
     assert_eq!(rooted_until(&mut room, &w[1]), now + ms(4400));
     assert_eq!(room.bell_open, Some(now + ms(1000)));
 }
@@ -1910,11 +1915,11 @@ fn ungranted_bell_still_opens_a_ring() {
     let ms = Duration::from_millis;
     let (mut room, w, _rx) = bell_crew(now, 2);
     // 第一位剛被授予過定點（冷卻中）：這次 bell 不授予，但前端照樣以它開一聲，加入者對齊它
-    room.action(&w[0], "r0".into(), "incense".into(), true, now);
-    room.action(&w[0], "r1".into(), "bell".into(), true, now + ms(1000));
+    room.action(&w[0], "r0".into(), "incense".into(), Some(0.), now);
+    room.action(&w[0], "r1".into(), "bell".into(), Some(0.), now + ms(1000));
     assert!(!Room::rooted(room.live(&w[0]).unwrap(), now + ms(1000)));
     assert_eq!(room.bell_open, Some(now + ms(1000)));
-    room.action(&w[1], "r1".into(), "bell".into(), true, now + ms(1500));
+    room.action(&w[1], "r1".into(), "bell".into(), Some(0.), now + ms(1500));
     assert_eq!(rooted_until(&mut room, &w[1]), now + ms(4400));
 }
 
@@ -2479,4 +2484,237 @@ async fn arena_layout_is_replayed_after_welcome() {
         "{got:?}"
     );
     assert_eq!(arena_of(&got), vec![1]);
+}
+
+#[test]
+fn football_routes_frames_scores_and_actions_and_restores_the_current_match() {
+    let (mut room, who, mut rx) = bell_crew(Instant::now(), 3);
+    room.config.session_clock = SessionClock::Fixed {
+        base_ms: 1_800_000_000_000.,
+    };
+    let start = room.created;
+    let player = &who[0];
+    let spectator = &who[1];
+    let outside = &who[2];
+    for r in &mut rx {
+        r.try_recv().unwrap();
+    }
+    for w in [player, spectator] {
+        room.live(w).unwrap().zone = &world::ARENA;
+    }
+    room.set_team(outside, 1, start);
+    room.set_match(player, true, start);
+    room.tick_match(start);
+    assert!(rx.iter_mut().all(|r| r.try_recv().is_err()));
+    room.set_arena(player, 1, start);
+    room.set_match(outside, true, start);
+    room.set_team(player, 1, start);
+    room.set_match(player, true, start);
+    for r in &mut rx {
+        assert!(matches!(
+            r.try_recv().unwrap(),
+            ServerMessage::Arena { layout: 1 }
+        ));
+        assert!(matches!(
+            r.try_recv().unwrap(),
+            ServerMessage::Team { team: 1, .. }
+        ));
+        assert!(matches!(
+            r.try_recv().unwrap(),
+            ServerMessage::Match {
+                on: true,
+                ends_at: Some(1_800_000_300_000),
+                ..
+            }
+        ));
+    }
+    let p = room.live(player).unwrap();
+    (p.x, p.z) = (0.8, 0.);
+    for k in 1..=60 {
+        room.tick_match(start + Duration::from_millis((k * 1000u64).div_ceil(60)));
+    }
+    for r in &mut rx[..2] {
+        assert_eq!(
+            std::iter::from_fn(|| r.try_recv().ok())
+                .filter(|m| matches!(m, ServerMessage::Balls { .. }))
+                .count(),
+            3
+        );
+    }
+    assert!(rx[2].try_recv().is_err());
+    let t = start + Duration::from_secs(1);
+    let kick = |room: &mut Room, who, req: &str, dir| {
+        room.action(who, req.into(), "kick".into(), Some(dir), t)
+    };
+    kick(&mut room, spectator, "watch", 0.);
+    assert!(
+        matches!(rx[1].try_recv().unwrap(), ServerMessage::Ack {ok:false,reason:Some(r),..} if r=="no_team")
+    );
+    kick(&mut room, player, "back", PI / 2.);
+    assert!(
+        matches!(rx[0].try_recv().unwrap(), ServerMessage::Ack {ok:false,reason:Some(r),..} if r=="out_of_reach")
+    );
+    assert!(rx[1].try_recv().is_err());
+    kick(&mut room, player, "goal", -PI / 2.);
+    kick(&mut room, player, "goal", -PI / 2.);
+    for _ in 0..2 {
+        assert!(matches!(
+            rx[0].try_recv().unwrap(),
+            ServerMessage::Ack { ok: true, .. }
+        ));
+    }
+    assert!(matches!(
+        rx[1].try_recv().unwrap(),
+        ServerMessage::Action { code: 7, .. }
+    ));
+    assert!(rx[1].try_recv().is_err());
+    assert!(room.live(player).unwrap().action.is_none());
+    for k in 61..=160 {
+        room.tick_match(start + Duration::from_millis((k * 1000u64).div_ceil(60)));
+    }
+    for (i, r) in rx.iter_mut().enumerate() {
+        let msgs: Vec<_> = std::iter::from_fn(|| r.try_recv().ok()).collect();
+        assert!(msgs.iter().any(|m| matches!(m,ServerMessage::Score {score:[1,0],side:0,by:Some(id),..} if id==&player.id)));
+        if i == 2 {
+            assert_eq!(kinds(&msgs), ["score"]);
+        }
+    }
+    let t = start + Duration::from_secs(3);
+    let token = room.live(player).unwrap().token.clone();
+    room.detach(&player.id, t);
+    assert!(matches!(
+        rx[2].try_recv().unwrap(),
+        ServerMessage::Team { team: 0, .. }
+    ));
+    let (tx, mut resumed) = mpsc::channel(16);
+    let back = room
+        .resume(&token, "P0".into(), AuthKind::Guest, None, tx, t)
+        .unwrap();
+    assert!(
+        matches!(resumed.try_recv().unwrap(),ServerMessage::Welcome {players,..} if players.iter().all(|p|p.team==0))
+    );
+    assert!(matches!(
+        resumed.try_recv().unwrap(),
+        ServerMessage::Arena { layout: 1 }
+    ));
+    assert!(matches!(
+        resumed.try_recv().unwrap(),
+        ServerMessage::Match {
+            on: true,
+            score: [1, 0],
+            ends_at: Some(1_800_000_300_000),
+            ..
+        }
+    ));
+    room.set_team(&back, 2, t);
+    room.set_arena(&back, 2, t);
+    let p = room.live(&back).unwrap();
+    (p.x, p.z) = (0., -11.8);
+    room.switch_zone(&back, "courtyard", t);
+    assert!(matches!(
+        rx[2].try_recv().unwrap(),
+        ServerMessage::Team { team: 2, .. }
+    ));
+    assert!(matches!(
+        rx[2].try_recv().unwrap(),
+        ServerMessage::Match {
+            on: false,
+            winner: None,
+            ..
+        }
+    ));
+    assert!(matches!(
+        rx[2].try_recv().unwrap(),
+        ServerMessage::Arena { layout: 2 }
+    ));
+    assert!(matches!(
+        rx[2].try_recv().unwrap(),
+        ServerMessage::Team { team: 0, .. }
+    ));
+}
+
+#[test]
+fn full_ball_queue_drops_only_the_frame_and_match_gauge_follows_room_lifetime() {
+    let (mut room, who, mut rx) = bell_crew(Instant::now(), 1);
+    room.config.session_clock = SessionClock::Fixed { base_ms: 1000. };
+    let now = room.created;
+    let w = &who[0];
+    room.live(w).unwrap().zone = &world::ARENA;
+    room.set_arena(w, 1, now);
+    room.set_match(w, true, now);
+    let (tx, _slow) = mpsc::channel(1);
+    tx.try_send(rx[0].try_recv().unwrap()).unwrap();
+    room.live(w).unwrap().link.as_mut().unwrap().tx = tx;
+    room.tick_match(now + Duration::from_millis(17));
+    let metrics = room.metrics.clone();
+    assert!(
+        metrics
+            .render()
+            .contains("temple_dropped_total{t=\"balls\"} 1\n")
+    );
+    assert!(metrics.render().contains("temple_matches 1\n"));
+    assert!(room.live(w).is_some());
+    drop(room);
+    assert!(metrics.render().contains("temple_matches 0\n"));
+}
+
+#[test]
+fn player_view_caps_velocity_and_prediction_and_expires_old_samples() {
+    let (mut room, who, _rx) = bell_crew(Instant::now(), 1);
+    let now = room.created;
+    let w = &who[0];
+    let p = room.live(w).unwrap();
+    p.zone = &world::ARENA;
+    (p.x, p.z) = (0., 0.);
+    let ms = Duration::from_millis;
+    room.position(w, 0., 0., 0., false, now);
+    room.position(w, 0.6, 0.8, 0., true, now + ms(100));
+    room.position(w, 0.6, 0.8, 0., true, now + ms(110));
+    let p = room.live(w).unwrap();
+    let v = p.sport_view(now + ms(310));
+    assert!((v.vx - 2.4).abs() < 1e-8 && (v.vz - 3.2).abs() < 1e-8);
+    assert!((v.x - 0.96).abs() < 1e-8 && (v.z - 1.28).abs() < 1e-8);
+    assert_eq!(p.sport_view(now + ms(411)).vx, 0.);
+    room.position(w, 0.7, 0.9, 0., false, now + ms(311));
+    assert_eq!(room.live(w).unwrap().velocity, (0., 0.));
+}
+
+#[test]
+fn football_clock_counts_spectators_but_excludes_disconnected_players() {
+    let (mut room, who, mut rx) = bell_crew(Instant::now(), 2);
+    room.config.session_clock = SessionClock::Fixed {
+        base_ms: 1_800_000_000_000.,
+    };
+    let now = room.created;
+    let host = &who[0];
+    room.live(host).unwrap().zone = &world::ARENA;
+    room.set_arena(host, 1, now);
+    room.set_match(host, true, now);
+    let end = now + Duration::from_secs(300);
+    room.tick_match(end);
+    let messages = std::iter::from_fn(|| rx[1].try_recv().ok()).collect::<Vec<_>>();
+    assert!(matches!(
+        messages.last(),
+        Some(ServerMessage::Match {
+            on: false,
+            winner: Some(2),
+            ends_at: None,
+            ..
+        })
+    ));
+    room.set_match(host, true, end);
+    room.detach(&host.id, end);
+    room.tick_match(end + Duration::from_millis(119_999));
+    assert!(room.game.on());
+    room.tick_match(end + Duration::from_secs(120));
+    let messages = std::iter::from_fn(|| rx[1].try_recv().ok()).collect::<Vec<_>>();
+    assert!(matches!(
+        messages.last(),
+        Some(ServerMessage::Match {
+            on: false,
+            winner: None,
+            ends_at: None,
+            ..
+        })
+    ));
 }
