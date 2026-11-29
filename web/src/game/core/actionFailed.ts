@@ -1,16 +1,21 @@
 import { t, type MessageKey } from '../../i18n'
 
-/** 運動動作被規則拒絕但不提示的原因：本機動畫照播，看起來就是揮空（設計 00 第 5 節）。 */
-const SILENT_REASONS = new Set(['out_of_reach', 'missed', 'no_target'])
+/**
+ * 運動動作被規則拒絕但不提示的原因：本機動畫照播，看起來就是揮空（設計 00 第 5 節）。
+ * wrong_sport 是按鍵與比賽狀態短暫不同步（剛換運動、剛結束），也不提示。
+ */
+const SILENT_REASONS = new Set(['out_of_reach', 'missed', 'no_target', 'wrong_sport'])
 /** 有專屬訊息的原因。 */
 const REASON_KEYS = new Map<string, MessageKey>([
   ['timeout', 'action.timeout'],
   ['no_team', 'team.none'],
   ['no_match', 'reason.noMatch'],
+  ['no_racket', 'hold.noRacket'],
+  ['empty', 'hold.rackEmpty'],
 ])
 
 /**
- * 動作 ack 失敗的提示；null 表示不提示。timeout（本機逾時）、no_team、no_match 有專屬訊息，
+ * 動作 ack 失敗的提示；null 表示不提示。timeout（本機逾時）、no_team、no_match、no_racket、empty（球拍架空了）有專屬訊息，
  * 其餘（unknown_action、unsupported_data…）通用訊息附上原始 code。
  */
 export function actionFailedMessage(reason?: string): string | null {

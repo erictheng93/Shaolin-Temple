@@ -1,5 +1,5 @@
 {
- "_comment": "球的物理 stepBall 的共用固定資料：每個案例從 ball 開始，以 params（shared/balls.json 的 football）與 court（足球場）連續跑 steps 步（每步 1/60 秒），expected.ball 是最後的狀態（容許誤差 1e-6），expected.events 是有事件的那幾步（step 從 0 起算）。以前端 web/src/game/world/ball.ts 為準，更新方式：在 web/ 執行 UPDATE_FIXTURES=1 npx vitest run src/game/world/ball.test.ts。Rust 的 server/src/ball.rs 必須得到相同結果，並比對自己的參數與場地常數。",
+ "_comment": "球的物理 stepBall 的共用固定資料：每個案例從 ball 開始，以 kind 指定的球與場地（\"football\"：params.football 與 court.football；\"shuttle\"：params.shuttle 與 court.badminton；省略 kind 視為 football）連續跑 steps 步（每步 1/60 秒），params（shared/balls.json）與 court（courts.ts 的足球場與羽球場）兩種都帶在檔案頂層。expected.ball 是最後的狀態（容許誤差 1e-6），expected.events 是有事件的那幾步（step 從 0 起算）。以前端 web/src/game/world/ball.ts 為準，更新方式：在 web/ 執行 UPDATE_FIXTURES=1 npx vitest run src/game/world/ball.test.ts。Rust 的 server/src/ball.rs 必須得到相同結果，並比對自己的參數與場地常數。",
  "cases": [
   {
    "name": "從 2 公尺落下，彈到停",
@@ -512,129 +512,395 @@
      "vz": 9.006329068812725
     }
    }
+  },
+  {
+   "name": "羽球：發球位挑球（22 m/s 水平、20 m/s 向上）飛過網、最高約 4.6 公尺、落地幾乎不彈",
+   "kind": "shuttle",
+   "ball": {
+    "x": 3.5,
+    "y": 1,
+    "z": 0,
+    "vx": -22,
+    "vy": 20,
+    "vz": 0
+   },
+   "steps": 180,
+   "expected": {
+    "events": [
+     {
+      "step": 109,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": -5.460477283663396,
+     "y": 0.035,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "羽球：平抽（18 m/s、向上 4 m/s）從 −5 公尺打過網，阻力使它很快慢下來",
+   "kind": "shuttle",
+   "ball": {
+    "x": -5,
+    "y": 1.5,
+    "z": 0,
+    "vx": 18,
+    "vy": 4,
+    "vz": 0
+   },
+   "steps": 120,
+   "expected": {
+    "events": [
+     {
+      "step": 57,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 2.635979807258928,
+     "y": 0.035,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "羽球：殺球（初速 25 m/s、俯角 15°）從 −1.5 公尺高 2.5 打出，落在對方半場",
+   "kind": "shuttle",
+   "ball": {
+    "x": -1.5,
+    "y": 2.5,
+    "z": 0,
+    "vx": 24.14814565722671,
+    "vy": -6.470476127563019,
+    "vz": 0
+   },
+   "steps": 90,
+   "expected": {
+    "events": [
+     {
+      "step": 31,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 5.814692673521833,
+     "y": 0.035,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "羽球：橫著打向網（網高 0.77～1.54）：撞網留在原側，掉下來",
+   "kind": "shuttle",
+   "ball": {
+    "x": -0.5,
+    "y": 1.2,
+    "z": 0,
+    "vx": 8,
+    "vy": 0,
+    "vz": 0
+   },
+   "steps": 90,
+   "expected": {
+    "events": [
+     {
+      "step": 3,
+      "ground": false,
+      "net": true,
+      "crossX": null
+     },
+     {
+      "step": 31,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": -0.3731839945144093,
+     "y": 0.035,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "羽球：從場外沿 z 軸正對網柱（x = 0、z = 3.05）打去：碰到柱子彈回，不算撞網",
+   "kind": "shuttle",
+   "ball": {
+    "x": 0.02,
+    "y": 1,
+    "z": 4,
+    "vx": 0,
+    "vy": 0,
+    "vz": -4
+   },
+   "steps": 60,
+   "expected": {
+    "events": [
+     {
+      "step": 27,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 0.3599920279194481,
+     "y": 0.035,
+     "z": 3.081699358781619,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "羽球：貼地帶水平速度滑行，被摩擦停住（不再彈起）",
+   "kind": "shuttle",
+   "ball": {
+    "x": 0,
+    "y": 0.035,
+    "z": 0,
+    "vx": 3,
+    "vy": 0,
+    "vz": 1
+   },
+   "steps": 60,
+   "expected": {
+    "events": [],
+    "ball": {
+     "x": 0.5438290419410107,
+     "y": 0.035,
+     "z": 0.1812763473136702,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "羽球：從 2 公尺落下，落地幾乎不彈並停住",
+   "kind": "shuttle",
+   "ball": {
+    "x": 0,
+    "y": 2,
+    "z": 0,
+    "vx": 2,
+    "vy": 0,
+    "vz": -1
+   },
+   "steps": 300,
+   "expected": {
+    "events": [
+     {
+      "step": 40,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 1.2527269722699337,
+     "y": 0.035,
+     "z": -0.6263634861349668,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
   }
  ],
  "params": {
-  "radius": 0.11,
-  "gravity": 9.81,
-  "dragLinear": 0.05,
-  "dragQuadratic": 0.003,
-  "restitutionGround": 0.55,
-  "rollFriction": 1.2,
-  "restitutionWall": 0.6,
-  "restLinger": 0.05
+  "football": {
+   "radius": 0.11,
+   "gravity": 9.81,
+   "dragLinear": 0.05,
+   "dragQuadratic": 0.003,
+   "restitutionGround": 0.55,
+   "rollFriction": 1.2,
+   "restitutionWall": 0.6,
+   "restLinger": 0.05
+  },
+  "shuttle": {
+   "radius": 0.035,
+   "gravity": 9.81,
+   "dragLinear": 0,
+   "dragQuadratic": 0.21,
+   "restitutionGround": 0.05,
+   "rollFriction": 8,
+   "restitutionWall": 0.1,
+   "restLinger": 0.1
+  }
  },
  "court": {
-  "bounds": {
-   "minX": -18,
-   "maxX": 18,
-   "minZ": -12,
-   "maxZ": 12
+  "football": {
+   "bounds": {
+    "minX": -18,
+    "maxX": 18,
+    "minZ": -12,
+    "maxZ": 12
+   },
+   "ceiling": 8,
+   "posts": [
+    {
+     "x": 12.5,
+     "z": -1.5,
+     "r": 0.05,
+     "h": 2
+    },
+    {
+     "x": 12.5,
+     "z": 1.5,
+     "r": 0.05,
+     "h": 2
+    },
+    {
+     "x": -12.5,
+     "z": -1.5,
+     "r": 0.05,
+     "h": 2
+    },
+    {
+     "x": -12.5,
+     "z": 1.5,
+     "r": 0.05,
+     "h": 2
+    }
+   ],
+   "bars": [
+    {
+     "ax": 12.5,
+     "az": -1.5,
+     "bx": 12.5,
+     "bz": 1.5,
+     "y": 2,
+     "r": 0.05
+    },
+    {
+     "ax": -12.5,
+     "az": -1.5,
+     "bx": -12.5,
+     "bz": 1.5,
+     "y": 2,
+     "r": 0.05
+    }
+   ],
+   "nets": [
+    {
+     "axis": "x",
+     "at": 13.5,
+     "from": -1.5,
+     "to": 1.5,
+     "y0": 0,
+     "y1": 2,
+     "restitution": 0.1
+    },
+    {
+     "axis": "z",
+     "at": -1.5,
+     "from": 12.5,
+     "to": 13.5,
+     "y0": 0,
+     "y1": 2,
+     "restitution": 0.1
+    },
+    {
+     "axis": "z",
+     "at": 1.5,
+     "from": 12.5,
+     "to": 13.5,
+     "y0": 0,
+     "y1": 2,
+     "restitution": 0.1
+    },
+    {
+     "axis": "x",
+     "at": -13.5,
+     "from": -1.5,
+     "to": 1.5,
+     "y0": 0,
+     "y1": 2,
+     "restitution": 0.1
+    },
+    {
+     "axis": "z",
+     "at": -1.5,
+     "from": -13.5,
+     "to": -12.5,
+     "y0": 0,
+     "y1": 2,
+     "restitution": 0.1
+    },
+    {
+     "axis": "z",
+     "at": 1.5,
+     "from": -13.5,
+     "to": -12.5,
+     "y0": 0,
+     "y1": 2,
+     "restitution": 0.1
+    }
+   ],
+   "planes": [
+    12.5,
+    -12.5
+   ]
   },
-  "ceiling": 8,
-  "posts": [
-   {
-    "x": 12.5,
-    "z": -1.5,
-    "r": 0.05,
-    "h": 2
+  "badminton": {
+   "bounds": {
+    "minX": -18,
+    "maxX": 18,
+    "minZ": -12,
+    "maxZ": 12
    },
-   {
-    "x": 12.5,
-    "z": 1.5,
-    "r": 0.05,
-    "h": 2
-   },
-   {
-    "x": -12.5,
-    "z": -1.5,
-    "r": 0.05,
-    "h": 2
-   },
-   {
-    "x": -12.5,
-    "z": 1.5,
-    "r": 0.05,
-    "h": 2
-   }
-  ],
-  "bars": [
-   {
-    "ax": 12.5,
-    "az": -1.5,
-    "bx": 12.5,
-    "bz": 1.5,
-    "y": 2,
-    "r": 0.05
-   },
-   {
-    "ax": -12.5,
-    "az": -1.5,
-    "bx": -12.5,
-    "bz": 1.5,
-    "y": 2,
-    "r": 0.05
-   }
-  ],
-  "nets": [
-   {
-    "axis": "x",
-    "at": 13.5,
-    "from": -1.5,
-    "to": 1.5,
-    "y0": 0,
-    "y1": 2,
-    "restitution": 0.1
-   },
-   {
-    "axis": "z",
-    "at": -1.5,
-    "from": 12.5,
-    "to": 13.5,
-    "y0": 0,
-    "y1": 2,
-    "restitution": 0.1
-   },
-   {
-    "axis": "z",
-    "at": 1.5,
-    "from": 12.5,
-    "to": 13.5,
-    "y0": 0,
-    "y1": 2,
-    "restitution": 0.1
-   },
-   {
-    "axis": "x",
-    "at": -13.5,
-    "from": -1.5,
-    "to": 1.5,
-    "y0": 0,
-    "y1": 2,
-    "restitution": 0.1
-   },
-   {
-    "axis": "z",
-    "at": -1.5,
-    "from": -13.5,
-    "to": -12.5,
-    "y0": 0,
-    "y1": 2,
-    "restitution": 0.1
-   },
-   {
-    "axis": "z",
-    "at": 1.5,
-    "from": -13.5,
-    "to": -12.5,
-    "y0": 0,
-    "y1": 2,
-    "restitution": 0.1
-   }
-  ],
-  "planes": [
-   12.5,
-   -12.5
-  ]
+   "ceiling": 12,
+   "posts": [
+    {
+     "x": 0,
+     "z": -3.05,
+     "r": 0.04,
+     "h": 1.55
+    },
+    {
+     "x": 0,
+     "z": 3.05,
+     "r": 0.04,
+     "h": 1.55
+    }
+   ],
+   "bars": [],
+   "nets": [
+    {
+     "axis": "x",
+     "at": 0,
+     "from": -3.05,
+     "to": 3.05,
+     "y0": 0.77,
+     "y1": 1.54,
+     "restitution": 0.1
+    }
+   ],
+   "planes": []
+  }
  }
 }
