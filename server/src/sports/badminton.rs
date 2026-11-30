@@ -187,20 +187,8 @@ impl Badminton {
             };
             let (mut fx, mut fz) = dir.sin_cos();
             if !smash {
-                let mut tx = (if side == 0 { -HALF_LENGTH } else { HALF_LENGTH }) / 2. - x;
-                let mut tz = -z;
-                let td = (tx * tx + tz * tz).sqrt();
-                if td > 1e-9 {
-                    tx /= td;
-                    tz /= td;
-                    if serving || fx * tx + fz * tz >= 0.5 {
-                        fx = fx * 0.7 + tx * 0.3;
-                        fz = fz * 0.7 + tz * 0.3;
-                        let len = (fx * fx + fz * fz).sqrt();
-                        fx /= len;
-                        fz /= len;
-                    }
-                }
+                let target_x = if side == 0 { -HALF_LENGTH } else { HALF_LENGTH } / 2.;
+                (fx, fz) = super::assist_aim(fx, fz, target_x - x, -z, serving);
             }
             self.ball = Ball {
                 x,

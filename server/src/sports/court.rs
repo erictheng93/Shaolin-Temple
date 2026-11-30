@@ -10,12 +10,16 @@ pub const GOAL_HEIGHT: f64 = 2.0;
 struct Balls {
     football: BallParams,
     shuttle: BallParams,
+    volleyball: BallParams,
 }
 static PARAMS: LazyLock<Balls> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../shared/balls.json")).expect("shared/balls.json")
 });
 pub(crate) fn shuttle_params() -> &'static BallParams {
     &PARAMS.shuttle
+}
+pub(crate) fn volleyball_params() -> &'static BallParams {
+    &PARAMS.volleyball
 }
 pub(crate) fn football_params() -> &'static BallParams {
     &PARAMS.football
@@ -154,6 +158,38 @@ pub(crate) fn badminton_court() -> &'static Court {
             y0: 0.77,
             y1: 1.54,
             restitution: 0.1,
+        }],
+        planes: vec![],
+    });
+    &COURT
+}
+
+pub(super) const VOLLEY_HALF_LENGTH: f64 = 9.;
+pub(super) const VOLLEY_HALF_WIDTH: f64 = 4.5;
+pub(super) const VOLLEY_SERVE_X: f64 = 8.5;
+pub(super) const VOLLEY_SERVE_Y: f64 = 2.2;
+
+pub(crate) fn volleyball_court() -> &'static Court {
+    static COURT: LazyLock<Court> = LazyLock::new(|| Court {
+        bounds: ARENA_BOUNDS,
+        ceiling: 12.,
+        posts: [-5., 5.]
+            .map(|z| Post {
+                x: 0.,
+                z,
+                r: 0.05,
+                h: 2.55,
+            })
+            .into(),
+        bars: vec![],
+        nets: vec![Net {
+            axis: Axis::X,
+            at: 0.,
+            from: -5.,
+            to: 5.,
+            y0: 1.4,
+            y1: 2.43,
+            restitution: 0.3,
         }],
         planes: vec![],
     });

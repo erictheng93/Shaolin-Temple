@@ -20,7 +20,7 @@ pub struct Ball {
 #[serde(rename_all = "camelCase")]
 pub struct BallParams {
     pub radius: f64,
-    gravity: f64,
+    pub(crate) gravity: f64,
     drag_linear: f64,
     drag_quadratic: f64,
     restitution_ground: f64,
@@ -229,7 +229,10 @@ pub(crate) fn step_ball(b: &mut Ball, dt: f64, p: &BallParams, c: &Court) -> Ste
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sports::court::{badminton_court, football_court, football_params, shuttle_params};
+    use crate::sports::court::{
+        badminton_court, football_court, football_params, shuttle_params, volleyball_court,
+        volleyball_params,
+    };
 
     #[derive(Deserialize)]
     struct Script {
@@ -265,10 +268,13 @@ mod tests {
         assert_eq!(script.params["shuttle"], *shuttle_params());
         assert_eq!(script.court["football"], *football_court());
         assert_eq!(script.court["badminton"], *badminton_court());
+        assert_eq!(script.params["volleyball"], *volleyball_params());
+        assert_eq!(script.court["volleyball"], *volleyball_court());
         for case in script.cases {
             let (params, court) = match case.kind.as_deref().unwrap_or("football") {
                 "football" => (football_params(), football_court()),
                 "shuttle" => (shuttle_params(), badminton_court()),
+                "volleyball" => (volleyball_params(), volleyball_court()),
                 kind => panic!("未知的球種 {kind}"),
             };
             let name = case.name;

@@ -2,14 +2,16 @@
 mod badminton;
 pub(crate) mod court;
 mod football;
+mod volleyball;
 
 use crate::{
     ball::{Ball, BallParams, ball_at_rest},
     protocol::{BallState, ServerMessage},
 };
 use badminton::Badminton;
-use court::{football_params, shuttle_params};
+use court::{football_params, shuttle_params, volleyball_params};
 use football::Football;
+use volleyball::Volleyball;
 
 #[derive(Debug)]
 #[cfg_attr(test, derive(serde::Deserialize))]
@@ -42,6 +44,7 @@ enum Outcome {
 enum Sport {
     Football(Football),
     Badminton(Badminton),
+    Volleyball(Volleyball),
 }
 
 impl Sport {
@@ -49,6 +52,7 @@ impl Sport {
         match self {
             Self::Football(_) => 5,
             Self::Badminton(_) => 21,
+            Self::Volleyball(_) => 25,
         }
     }
 
@@ -56,6 +60,7 @@ impl Sport {
         match self {
             Self::Football(f) => (&f.ball, f.frozen(), football_params()),
             Self::Badminton(b) => (&b.ball, b.frozen(), shuttle_params()),
+            Self::Volleyball(v) => (&v.ball, v.frozen(), volleyball_params()),
         }
     }
 
@@ -63,12 +68,14 @@ impl Sport {
         match self {
             Self::Football(f) => f.action(who, action, dir),
             Self::Badminton(b) => b.action(who, action, dir),
+            Self::Volleyball(v) => v.action(who, action, dir),
         }
     }
     fn step(&mut self, players: &[PlayerView]) -> Vec<Outcome> {
         match self {
             Self::Football(f) => f.step(players).map(Outcome::Score).into_iter().collect(),
             Self::Badminton(b) => b.step(players),
+            Self::Volleyball(v) => v.step(players),
         }
     }
     pub fn snapshot(&self) -> BallState {
@@ -85,6 +92,21 @@ impl Sport {
             vz: b.vz,
         }
     }
+}
+
+/// 發球與錐形範圍內的擊球，朝對方半場中心修正三成。
+fn assist_aim(fx: f64, fz: f64, dx: f64, dz: f64, serving: bool) -> (f64, f64) {
+    let distance = (dx * dx + dz * dz).sqrt();
+    if distance <= 1e-9 {
+        return (fx, fz);
+    }
+    let (tx, tz) = (dx / distance, dz / distance);
+    if !serving && fx * tx + fz * tz < 0.5 {
+        return (fx, fz);
+    }
+    let (x, z) = (fx * 0.7 + tx * 0.3, fz * 0.7 + tz * 0.3);
+    let length = (x * x + z * z).sqrt();
+    (x / length, z / length)
 }
 
 #[derive(Debug, Default)]
@@ -125,6 +147,7 @@ impl Match {
         let (sport, duration) = match layout {
             1 => (Sport::Football(Football::default()), 300_000),
             2 => (Sport::Badminton(Badminton::default()), 600_000),
+            4 => (Sport::Volleyball(Volleyball::default()), 600_000),
             _ => return None,
         };
         *self = Self {
@@ -312,6 +335,44 @@ mod tests {
                 ..
             }]
         ));
+    }
+
+    #[test]
+    fn volleyball_ends_on_the_twenty_fifth_point() {
+        let mut game = Match::default();
+        game.start(4, T0).unwrap();
+        game.score = [23, 24];
+        let server = PlayerView { x: 8.5, ..dragon() };
+        for step in 1u64..600 {
+            if game.sport.as_ref().unwrap().snapshot().frozen {
+                game.action(&server, "hit", -FRAC_PI_2).unwrap();
+            }
+            let (messages, _) = game.tick(
+                T0 + (step * 1000).div_ceil(60),
+                std::slice::from_ref(&server),
+                1,
+            );
+            match messages.as_slice() {
+                []
+                | [
+                    ServerMessage::Score {
+                        score: [24, 24], ..
+                    },
+                ] => (),
+                [
+                    ServerMessage::Score {
+                        score: [25, 24], ..
+                    },
+                    ServerMessage::Match {
+                        on: false,
+                        winner: Some(0),
+                        ..
+                    },
+                ] => return,
+                _ => panic!("非預期的排球比分 {messages:?}"),
+            }
+        }
+        panic!("排球比賽未結束");
     }
 
     #[test]
