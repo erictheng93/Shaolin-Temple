@@ -5,7 +5,7 @@ use super::{
     court::{GOAL_HALF_WIDTH, GOAL_HEIGHT, GOAL_X, football_court, football_params},
 };
 use crate::{
-    ball::{BALL_DT, Ball, step_ball},
+    ball::{BALL_DT, Ball, step_ball_from},
     collide::BODY_RADIUS,
 };
 
@@ -34,6 +34,8 @@ pub(super) struct Football {
     toucher: Option<(String, u8)>,
     since_touch: u16,
     trail: VecDeque<[f64; 3]>,
+    // 上一步帶球之前球的位置：帶球是直接移動球，下一步從這裡算網與球門線。
+    pushed_from: Option<[f64; 3]>,
 }
 
 fn centre_ball() -> Ball {
@@ -54,6 +56,7 @@ impl Default for Football {
             toucher: None,
             since_touch: 0,
             trail: VecDeque::with_capacity(TRAIL_STEPS),
+            pushed_from: None,
         }
     }
 }
@@ -96,6 +99,7 @@ impl Football {
         self.phase = Phase::Open;
         self.since_touch = 0;
         self.trail.clear();
+        self.pushed_from = None;
     }
 
     fn can_touch(&self, team: u8) -> bool {
@@ -115,7 +119,11 @@ impl Football {
             return None;
         }
         let params = football_params();
-        let ev = step_ball(&mut self.ball, BALL_DT, params, football_court());
+        let from = self
+            .pushed_from
+            .take()
+            .unwrap_or([self.ball.x, self.ball.y, self.ball.z]);
+        let ev = step_ball_from(&mut self.ball, from, BALL_DT, params, football_court());
         self.since_touch = self.since_touch.saturating_add(1);
         if self.phase == Phase::Goal {
             self.goal_left -= 1;
@@ -151,9 +159,11 @@ impl Football {
             });
         }
 
+        let before = [self.ball.x, self.ball.y, self.ball.z];
         for player in players {
             if self.can_touch(player.team) && dribble(&mut self.ball, player, params.radius) {
                 self.touched(player);
+                self.pushed_from = Some(before);
             }
         }
         if self.phase == Phase::Kickoff {
@@ -206,6 +216,7 @@ impl Football {
                 vy: 2.5,
                 vz: fz * 12.,
             };
+            self.pushed_from = None;
             self.touched(who);
             return Ok(());
         }
@@ -260,5 +271,40 @@ mod tests {
                 (0, "goal", by)
             );
         }
+    }
+
+    #[test]
+    fn dribbled_ball_is_swept_through_line_and_net_next_step() {
+        let tiger = |x| PlayerView {
+            id: "t",
+            n: 1,
+            x,
+            z: 0.,
+            vx: 2.,
+            vz: 0.,
+            team: 2,
+            jumped: false,
+        };
+        let open = |x| Football {
+            freeze: 0,
+            phase: Phase::Open,
+            ball: Ball { x, ..centre_ball() },
+            ..Football::default()
+        };
+        // 推過門線：下一步算進球。
+        let mut f = open(12.45);
+        assert!(f.step(&[tiger(12.2)]).is_none());
+        assert!(f.ball.x > GOAL_X);
+        let goal = f.step(&[]).unwrap();
+        assert_eq!(
+            (goal.side, goal.reason, goal.by.as_deref()),
+            (1, "goal", Some("t"))
+        );
+        // 推不穿背網。
+        let mut f = open(13.3);
+        f.step(&[tiger(13.1)]);
+        assert!(f.ball.x > 13.5);
+        f.step(&[]);
+        assert!(f.ball.x <= 13.5 - football_params().radius);
     }
 }

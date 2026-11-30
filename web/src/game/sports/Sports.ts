@@ -10,7 +10,7 @@ import { BADMINTON, BADMINTON_COURT, BASKETBALL_COURT, DODGEBALL_COURT, FOOTBALL
 import { ITEM_RACKET, RACK_REACH } from '../world/sports/badminton'
 import { GRAB_MAX_Y, GRAB_REACH, HOLD_MAX_STEPS, ITEM_BASKETBALL, STEAL_REACH } from '../world/sports/basketball'
 import * as dodge from '../world/sports/dodgeball'
-import { dribble } from '../world/sports/football'
+import { dribble, KICKOFF_MS } from '../world/sports/football'
 import { Match, SPORTS, type HoldMsg, type MatchMsg, type RoundMsg, type ScoreMsg } from '../world/sports/match'
 import type { PlayerView } from '../world/sports/types'
 import type { ZoneId } from '../world/zones'
@@ -123,7 +123,10 @@ export class Sports {
   /** 本機上一幀的位置與推得的速度（帶球預測、離線主機的 PlayerView 用）。 */
   private local = { x: 0, z: 0, vx: 0, vz: 0, riding: false, valid: false }
   private readonly predict = (b: Ball): void => {
-    dribble(b, this.local, SPORTS[this.layout]!.params.radius)
+    const def = SPORTS[this.layout]!
+    // 開球階段（開賽 KICKOFF_MS 內、球還在中圈沒人碰過）伺服器只讓龍隊碰球（Football.canTouch），虎隊不預測
+    if (this.myTeam === 2 && b.x === 0 && b.z === 0 && this.h.now() + this.h.serverOffset() < this.endsAt - def.durationMs + KICKOFF_MS) return
+    dribble(b, this.local, def.params.radius)
   }
   /** 籃球：自己開始持球的時間、已經提示到剩幾秒、球沒了的時間（判斷被抄）。 */
   private holdSince = 0

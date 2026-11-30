@@ -24,6 +24,8 @@ export const TRAIL_STEPS = 18
 export const FREEZE_STEPS = 60
 /** 開球只給龍隊的時間（從凍結結束起 8 秒）。 */
 export const KICKOFF_STEPS = 480
+/** 從開賽算起，只有龍隊碰得到中圈的球的最長時間（毫秒）：凍結加開球。 */
+export const KICKOFF_MS = (FREEZE_STEPS + KICKOFF_STEPS) * BALL_DT * 1000
 /** 進球後球留在網裡 2 秒才回中圈。 */
 export const GOAL_STEPS = 120
 /** 最後碰球的人在 10 秒內才算進球者。 */
@@ -70,6 +72,8 @@ export class Football implements Sport {
   private sinceTouch = 0
   /** 球最近的位置，新的在後面。 */
   private trail: Array<{ x: number; y: number; z: number }> = []
+  /** 上一步帶球之前球的位置：帶球是直接移動球，下一步從這裡算網與球門線，才不會推穿背網或推過門線不算分。 */
+  private pushedFrom: { x: number; y: number; z: number } | null = null
 
   private get ball(): SportBall {
     return this.balls[0]!
@@ -81,6 +85,7 @@ export class Football implements Sport {
     this.phase = 'open'
     this.trail = []
     this.sinceTouch = 0
+    this.pushedFrom = null
   }
 
   private canTouch(team: number): boolean {
@@ -101,7 +106,8 @@ export class Football implements Sport {
       if (this.freeze === 0) b.frozen = false
       return []
     }
-    const ev = stepBall(b, BALL_DT, FOOTBALL_BALL, FOOTBALL_COURT)
+    const ev = stepBall(b, BALL_DT, FOOTBALL_BALL, FOOTBALL_COURT, this.pushedFrom ?? b)
+    this.pushedFrom = null
     this.sinceTouch++
     if (this.phase === 'goal') {
       if (--this.goalLeft === 0) this.toCentre()
@@ -120,8 +126,12 @@ export class Football implements Sport {
       this.trail = []
       return out
     }
+    const before = { x: b.x, y: b.y, z: b.z }
     for (const p of players) {
-      if (this.canTouch(p.team) && dribble(b, p, FOOTBALL_BALL.radius)) this.touched(p)
+      if (this.canTouch(p.team) && dribble(b, p, FOOTBALL_BALL.radius)) {
+        this.touched(p)
+        this.pushedFrom = before
+      }
     }
     if (this.phase === 'kickoff' && --this.kickoffLeft === 0) this.phase = 'open'
     if (this.sinceTouch > STUCK_STEPS && (Math.abs(b.x) > FOOTBALL.halfLength || Math.abs(b.z) > FOOTBALL.halfWidth)) {
@@ -150,6 +160,7 @@ export class Football implements Sport {
       if (d > KICK_REACH) continue
       if (d > 1e-9 && (dx * fx + dz * fz) / d < KICK_CONE_COS) continue
       Object.assign(b, { x: q.x, y: q.y, z: q.z, vx: fx * KICK_SPEED, vy: KICK_LIFT, vz: fz * KICK_SPEED })
+      this.pushedFrom = null
       this.touched(who)
       return null
     }

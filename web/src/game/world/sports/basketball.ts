@@ -71,10 +71,15 @@ export function shotFor(d: number, y: number): { h: number; v: number } {
   return { h: (d / t) * (SHOT_DRAG0 - SHOT_DRAG_Y * (y - SHOT_Y) + SHOT_DRAG1 * d + SHOT_DRAG2 * d * d), v }
 }
 
+/** 三分弧與底角直線的交點離籃框中心往場中的距離（約 1.403 m）。 */
+const THREE_ARC_FROM = Math.sqrt(BASKETBALL.threeR * BASKETBALL.threeR - BASKETBALL.threeZ * BASKETBALL.threeZ)
+
 /** 出手位置是不是在三分線外（對 hoopX 那一個籃框）。 */
 export function isThree(x: number, z: number, hoopX: number): boolean {
   const dx = x - hoopX
-  return (z < 0 ? -z : z) > BASKETBALL.threeZ || Math.sqrt(dx * dx + z * z) > BASKETBALL.threeR
+  // 往場中的距離不到弧與直線的交點時（底角），三分線是 |z| = threeZ 的直線，不看弧
+  const along = hoopX > 0 ? -dx : dx
+  return (z < 0 ? -z : z) > BASKETBALL.threeZ || (along > THREE_ARC_FROM && Math.sqrt(dx * dx + z * z) > BASKETBALL.threeR)
 }
 
 type Phase = 'tipoff' | 'open' | 'dead'
@@ -145,7 +150,8 @@ export class Basketball implements Sport {
       if (!p) {
         // 離開演武場或斷線：球掉在最後的位置；他的 hold 由主機自己清成 0 並廣播，規則不回報
         this.release()
-      } else if (++this.heldSteps >= HOLD_MAX_STEPS) {
+      } else if (p.team !== this.holder.team || ++this.heldSteps >= HOLD_MAX_STEPS) {
+        // 換隊了（抄球依持球者的隊伍判斷），或拿太久
         this.release()
         out.push({ t: 'hold', id, item: 0 })
       } else {
