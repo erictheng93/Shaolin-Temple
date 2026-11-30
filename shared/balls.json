@@ -28,5 +28,15 @@
     "rollFriction": 2.0,
     "restitutionWall": 0.5,
     "restLinger": 0.05
+  },
+  "basketball": {
+    "radius": 0.12,
+    "gravity": 9.81,
+    "dragLinear": 0.02,
+    "dragQuadratic": 0.006,
+    "restitutionGround": 0.78,
+    "rollFriction": 1.0,
+    "restitutionWall": 0.6,
+    "restLinger": 0.05
   }
 }

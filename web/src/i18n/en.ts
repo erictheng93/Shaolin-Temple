@@ -106,6 +106,12 @@ const en: Record<MessageKey, string> = {
   'score.out': 'Out! Point to {side}',
   'score.fault': 'Double hit! Point to {side}',
   'score.fourHits': 'Four hits! Point to {side}',
+  'action.shoot': 'Shoot',
+  'score.basket2': 'Two points for {side}! ({name})',
+  'score.basket3': 'Three points for {side}! ({name})',
+  'hold.noBall': 'Pick up the ball first.',
+  'hold.dropSoon': 'Ball drops in {n} s',
+  'hold.stolen': 'Your ball was stolen!',
   'zone.entered': 'Entering {zone}',
   'zone.returned': 'Back to the {zone}',
 

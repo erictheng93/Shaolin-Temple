@@ -11,11 +11,12 @@ const REASON_KEYS = new Map<string, MessageKey>([
   ['no_team', 'team.none'],
   ['no_match', 'reason.noMatch'],
   ['no_racket', 'hold.noRacket'],
+  ['no_ball', 'hold.noBall'],
   ['empty', 'hold.rackEmpty'],
 ])
 
 /**
- * 動作 ack 失敗的提示；null 表示不提示。timeout（本機逾時）、no_team、no_match、no_racket、empty（球拍架空了）有專屬訊息，
+ * 動作 ack 失敗的提示；null 表示不提示。timeout（本機逾時）、no_team、no_match、no_racket、no_ball（籃球沒持球就投）、empty（球拍架空了）有專屬訊息，
  * 其餘（unknown_action、unsupported_data…）通用訊息附上原始 code。
  */
 export function actionFailedMessage(reason?: string): string | null {

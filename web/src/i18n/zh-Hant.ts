@@ -109,6 +109,12 @@ const zhHant = {
   'score.out': '出界！{side}得分',
   'score.fault': '連擊！{side}得分',
   'score.fourHits': '四次擊球！{side}得分',
+  'action.shoot': '投',
+  'score.basket2': '{side}兩分！（{name}）',
+  'score.basket3': '{side}三分！（{name}）',
+  'hold.noBall': '先撿球',
+  'hold.dropSoon': '{n} 秒後掉球',
+  'hold.stolen': '球被抄走了',
   'zone.entered': '進入 {zone}',
   'zone.returned': '回到{zone}',
 

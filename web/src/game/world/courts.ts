@@ -68,3 +68,23 @@ export const VOLLEYBALL_COURT: Court = {
   nets: [{ axis: 'x', at: 0, from: -5, to: 5, y0: 1.4, y1: 2.43, restitution: 0.3 }],
   planes: [],
 }
+
+/** 籃球：28×15。籃框中心 (±hoopX, hoopY, 0)；龍隊守 +x 的籃框、攻 −x 的。rings[0] 是 +x 的（虎隊攻），rings[1] 是 −x 的（龍隊攻）。 */
+export const BASKETBALL = {
+  hoopX: 12.425,
+  hoopY: 3.05,
+  /** 三分線：離籃框中心這麼遠的弧，兩側在 |z| = threeZ 處改成直線。 */
+  threeR: 6.75,
+  threeZ: 6.6,
+} as const
+
+export const BASKETBALL_COURT: Court = {
+  bounds: ARENA_BOUNDS,
+  ceiling: 12,
+  posts: [15, -15].map((x) => ({ x, z: 0, r: 0.09, h: 3.2 })),
+  bars: [],
+  nets: [],
+  planes: [],
+  rings: [1, -1].map((s) => ({ x: s * 12.425, y: 3.05, z: 0, R: 0.225, r: 0.02, restitution: 0.55 })),
+  boxes: [1, -1].map((s) => ({ minX: s * 12.8 - 0.025, maxX: s * 12.8 + 0.025, minY: 2.975, maxY: 4.025, minZ: -0.9, maxZ: 0.9, restitution: 0.55 })),
+}

@@ -31,7 +31,8 @@ export interface SportBall extends Ball {
 
 /** 規則回報的結果，由主機（房間）套用與廣播。side：0 龍、1 虎。 */
 export type Outcome =
-  | { t: 'score'; side: number; by?: string; target?: string; reason: string }
+  /** points 省略為 1 分（籃球是 2 或 3）。 */
+  | { t: 'score'; side: number; by?: string; target?: string; reason: string; points?: number }
   /** 某位玩家手上的東西變了（0 沒有、1 羽球拍）。主機記到玩家身上並廣播 hold。 */
   | { t: 'hold'; id: string; item: number }
 

@@ -160,3 +160,47 @@ export function synthesizeSlap(ctx: BaseAudioContext, random: () => number = Mat
     return 1.1 * high * Math.exp(-t / 0.005) + 0.8 * low * Math.exp(-t / 0.01) + 0.45 * body(t) * Math.exp(-t / 0.025)
   })
 }
+
+/** 籃球進網：網子擦過球的「唰」，帶通的雜訊先強後弱、音色由亮轉暗，沒有撞擊。 */
+export function synthesizeSwish(ctx: BaseAudioContext, random: () => number = Math.random): AudioBuffer {
+  const net = noise(random, 0.45)
+  return render(ctx, 0.4, (t) => {
+    const [low, high] = net()
+    // 0.02 秒內漲起來，之後慢慢收掉；後段只剩比較悶的低頻
+    const env = (1 - Math.exp(-t / 0.02)) * Math.exp(-t / 0.11)
+    return env * (high * Math.exp(-t / 0.08) + 0.8 * low)
+  })
+}
+
+/** 打到籃框：鐵框的「鏘」，幾個不成諧波的金屬泛音，餘韻比撞擊長。 */
+export function synthesizeRim(ctx: BaseAudioContext, random: () => number = Math.random): AudioBuffer {
+  const hit = noise(random, 0.6)
+  return render(ctx, 0.7, (t) =>
+    Math.sin(TAU * 620 * t) * Math.exp(-t / 0.18) +
+    0.6 * Math.sin(TAU * 1310 * t) * Math.exp(-t / 0.12) +
+    0.35 * Math.sin(TAU * 2270 * t) * Math.exp(-t / 0.07) +
+    1.2 * hit()[1] * Math.exp(-t / 0.004),
+  )
+}
+
+/** 打到籃板：木板的「咚」，低而乾，帶一點板子的共鳴。 */
+export function synthesizeBoard(ctx: BaseAudioContext, random: () => number = Math.random): AudioBuffer {
+  const thump = sweep(ctx.sampleRate, 190, 120, 0.02)
+  const wood = noise(random, 0.25)
+  return render(ctx, 0.3, (t) =>
+    thump(t) * Math.exp(-t / 0.05) +
+    0.3 * Math.sin(TAU * 410 * t) * Math.exp(-t / 0.03) +
+    1.4 * wood()[0] * Math.exp(-t / 0.008),
+  )
+}
+
+/** 運球觸地：充氣皮球拍在鋪石上的「砰」，比踢足球短、帶一聲球體空氣的共鳴。 */
+export function synthesizeDribble(ctx: BaseAudioContext, random: () => number = Math.random): AudioBuffer {
+  const thump = sweep(ctx.sampleRate, 170, 95, 0.012)
+  const skin = noise(random, 0.35)
+  return render(ctx, 0.18, (t) =>
+    thump(t) * Math.exp(-t / 0.035) +
+    0.4 * Math.sin(TAU * 290 * t) * Math.exp(-t / 0.03) +
+    1.3 * skin()[0] * Math.exp(-t / 0.005),
+  )
+}

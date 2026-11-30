@@ -432,7 +432,7 @@ export class GameCore {
       },
       onKey: (code) => {
         if (code === 'KeyE') {
-          // 演武場有器材的比賽（羽球）是拿／放球拍，其他時候是庭院上下車
+          // 演武場有器材的比賽是拿／放球拍（羽球）、撿球與抄球（籃球），其他時候是庭院上下車
           const id = this.zone === 'arena' ? this.sports.secondaryAction() : null
           if (id) this.performAction(id)
           else this.toggleRide()
@@ -460,7 +460,12 @@ export class GameCore {
       serverOffset: () => this.serverOffset,
       arenaLayout: () => this.arenaState.layout,
       toast: (text) => this.opts.onToast(text),
-      play: (name) => this.audio.play(name),
+      play: (name, gain) => this.audio.play(name, gain === undefined ? {} : { gain }),
+      poseOf: (id) => {
+        if (id === null) return this.players.local.mover
+        const r = this.players.remotes.get(id)
+        return r && r.zone === this.zone ? r : null
+      },
       setTeamLook: (id, team) => {
         if (this.players.setTeam(id, team)) this.wake()
       },
@@ -1617,6 +1622,7 @@ export class GameCore {
         aimDir: () => this.aimDir(),
         holding: () => this.sports.myHold,
         nearRack: () => this.sports.nearRack(this.players.local.mover.x, this.players.local.mover.z),
+        nearBall: () => this.sports.nearBall(),
         team: () => this.sports.myTeam,
       },
       setStat: (key, label, value) => {

@@ -1,6 +1,6 @@
 // 球的顯示狀態：伺服器幀之間以 stepBall 外插，收到新幀時以視覺位移平滑地接上。不依賴 Three.js／DOM。
 // 設計見 docs/superpowers/specs/2026-11-29-arena-sports-00-foundation-design.md 第 7 節。
-import { BALL_DT, stepBall, type Ball, type BallParams, type Court } from '../world/ball'
+import { BALL_DT, stepBall, type Ball, type BallParams, type Court, type StepEvents } from '../world/ball'
 import { NO_HOLDER, type BallWireState } from '../net/binaryFrame'
 
 /** 收到幀時最多從幀的時間補幾步（250 ms），再多就不補。 */
@@ -74,8 +74,11 @@ export class BallView {
     this.acc = steps < CATCH_UP_STEPS ? (late - steps * STEP_MS) / 1000 : 0
   }
 
-  /** 每個渲染幀：以固定步長往前跑、衰減視覺位移，回傳顯示位置（同一個陣列，下一幀會被覆寫）。 */
-  step(dt: number, p: BallParams, c: Court, push?: BallPush): ReadonlyArray<{ x: number; y: number; z: number }> {
+  /**
+   * 每個渲染幀：以固定步長往前跑、衰減視覺位移，回傳顯示位置（同一個陣列，下一幀會被覆寫）。
+   * listen 收到每一步的物理事件（籃球的打框、打板聲）；收到幀時補的步不回報，才不會重複。
+   */
+  step(dt: number, p: BallParams, c: Court, push?: BallPush, listen?: (ev: StepEvents, b: Ball) => void): ReadonlyArray<{ x: number; y: number; z: number }> {
     this.acc += dt
     let n = 0
     while (this.acc >= BALL_DT && n < MAX_FRAME_STEPS) {
@@ -83,8 +86,9 @@ export class BallView {
       n++
       for (const b of this.balls) {
         if (b.still) continue
-        stepBall(b.sim, BALL_DT, p, c)
+        const ev = stepBall(b.sim, BALL_DT, p, c)
         push?.(b.sim)
+        listen?.(ev, b.sim)
       }
     }
     if (this.acc > BALL_DT) this.acc = 0

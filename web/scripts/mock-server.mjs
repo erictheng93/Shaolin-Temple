@@ -13,7 +13,7 @@
 //   60 Hz 推進：tick 回傳的 match／score 全房廣播，球的二進位幀（0x05）只送給人在演武場的在線玩家。
 //         規則看到的玩家＝人在演武場、在線或機器人、沒開車，依 n 排序；速度由最近兩筆位置推得（上限 4 m/s，停下或 300 ms 沒新位置為 0），
 //         位置外插 min(距上一筆的時間, 150 ms)。
-//   hold：每位玩家手上拿的東西（0 沒有、1 羽球拍；snapshot 帶上）。由規則回報（tick 回傳的 {t:'hold', id, item}，主機記到玩家身上並對全房廣播，不分場景）；
+//   hold：每位玩家手上拿的東西（0 沒有、1 羽球拍、2 籃球；snapshot 帶上）。由規則回報（tick 回傳的 {t:'hold', id, item}，主機記到玩家身上並對全房廣播，不分場景）；
 //         離開演武場、斷線（當下）、比賽從 on 變 off（按鈕、切換佈置、時間到、分出勝負、沒人，一律經 announceMatch）時 hold ≠ 0 就清成 0 並廣播，
 //         順序先 match（off）再各個 hold 0。PlayerView.jumped：jump 動作被接受後 650 ms 內為 true。
 //   羽球（佈置 2）：hit／grab 與足球同走運動動作那條路與限速桶。
@@ -31,7 +31,7 @@
 //   hello.session 是 mock.google／mock.line 時 welcome.auth 回對應值，其他一律 guest（模擬權杖失效）。
 //
 // 用法：node scripts/mock-server.mjs [機器人數量=6] [埠=8080]（需 Node 22.18 以上，直接載入 .ts 的型別移除）
-//   MOCK_ARENA_BOTS=<n>（預設 0）：另外在演武場放 n 個機器人，輪流分到龍隊與虎隊；平常閒晃，比賽中追球、面向對方球門時每 1～2 秒踢一腳；羽球時先到球拍架拿拍、回自己半場、球打得到時擊球、輪到自己隊發球時由最近的隊員發；排球時兩隊各站自己半場的分散站位、發球由離發球位最近的隊員、來球由最近的隊員接並打回對方半場。
+//   MOCK_ARENA_BOTS=<n>（預設 0）：另外在演武場放 n 個機器人，輪流分到龍隊與虎隊；平常閒晃，比賽中追球、面向對方球門時每 1～2 秒踢一腳；羽球時先到球拍架拿拍、回自己半場、球打得到時擊球、輪到自己隊發球時由最近的隊員發；排球時兩隊各站自己半場的分散站位、發球由離發球位最近的隊員、來球由最近的隊員接並打回對方半場；籃球時撿球、持球推進到離對方籃框 3～7.5 m 投籃（偶爾傳球）、對方持球就走過去抄。
 //   羽球與排球的機器人約 20% 的來球漏接（不去接），回合大約 3～8 拍結束、才看得到計分；足球不受影響。
 // 前端：在 web/.env.local 設定 VITE_WS_URL=ws://localhost:8080/ws
 import { createServer } from 'node:http'
@@ -46,7 +46,7 @@ import { BELL_STATIONS, SOLIDS, TREE_SOLIDS, WORLD_BOUNDS } from '../src/game/wo
 import { randomTempleName } from '../src/game/core/names.ts'
 import { ACTION_CODES, MAX_CARS, MAX_MOVES_PER_MESSAGE, MAX_SHORT_ID, decodeBalls, encodeAction, encodeBatch, encodeCars } from '../src/game/net/binaryFrame.ts'
 import { Match, SPORT_ACTIONS } from '../src/game/world/sports/match.ts'
-import { BADMINTON, FOOTBALL, VOLLEYBALL } from '../src/game/world/courts.ts'
+import { BADMINTON, BASKETBALL, FOOTBALL, VOLLEYBALL } from '../src/game/world/courts.ts'
 import { VOLLEYBALL_BALL } from '../src/game/world/sports/volleyball.ts'
 
 const PROTOCOL_VERSION = 6 // 與 src/game/net/protocol.ts 一致
@@ -840,7 +840,10 @@ const VB_HOMES = [
   { x: 6, z: 3.5 },
 ]
 /** 演武場機器人的一步（10 Hz）。龍隊攻 −x 的球門、虎隊攻 +x 的球門。 */
+let bbOnAt = 0
 const arenaBotStep = (p, dt) => {
+  if (!match.on) bbOnAt = 0
+  else bbOnAt ||= now()
   const b = p.bot
   const frame = match.on ? match.frame(now()) : null
   const ball = frame ? decodeBalls(frame)?.balls[0] : null
@@ -886,6 +889,53 @@ const arenaBotStep = (p, dt) => {
           sportAction(p, 'hit', Math.atan2(-s * 6, -ball.z * 0.5 + (Math.random() - 0.5) * 3))
         }
       } else if (!(chaser && onMySide)) rollMiss(b, false, false)
+    }
+  } else if (ball && match.layout === 3) {
+    // 籃球：撿球（grab）、持球推進、在 3～7.5 m 內投籃（shoot）、偶爾傳球；對方持球就去抄。龍隊（1）攻 −x 的籃框、虎隊攻 +x
+    speed = ARENA_BOT_SPEED
+    const s = p.team === 1 ? -1 : 1
+    const hoopX = s * BASKETBALL.hoopX
+    const ready = now() >= b.kickAt
+    const holder = [...players.values()].find((o) => inMatchView(o) && o.hold === 2)
+    if (p.hold === 2) {
+      b.heldAt ??= now()
+      b.shootD ??= 3 + Math.random() * 4.5
+      b.passAfter ??= Math.random() < 0.25 ? 2 + Math.random() * 3 : Infinity
+      const held = (now() - b.heldAt) / 1000
+      const mate = [...players.values()].find((o) => o !== p && inMatchView(o) && o.team === p.team)
+      tx = hoopX
+      tz = 0
+      if (ready && mate && held > b.passAfter) {
+        b.kickAt = now() + 800
+        sportAction(p, 'shoot', Math.atan2(mate.x - p.x, mate.z - p.z))
+        b.heldAt = b.shootD = b.passAfter = undefined
+      } else if (ready && (Math.hypot(hoopX - p.x, p.z) <= b.shootD || held > 7)) {
+        b.kickAt = now() + 800
+        sportAction(p, 'shoot', Math.atan2(hoopX - p.x, -p.z))
+        b.heldAt = b.shootD = b.passAfter = undefined
+      }
+    } else {
+      b.heldAt = b.shootD = b.passAfter = undefined
+      if (!holder) {
+        tx = ball.x
+        tz = ball.z
+        // 開球後 8 秒內只有龍隊撿得起中圈的球
+        const canGrab = p.team === 1 || now() - bbOnAt > 8500
+        if (canGrab && ready && Math.hypot(tx - p.x, tz - p.z) < 1) {
+          b.kickAt = now() + 500
+          sportAction(p, 'grab', 0)
+        }
+      } else if (holder.team !== p.team) {
+        tx = holder.x
+        tz = holder.z
+        if (ready && Math.hypot(tx - p.x, tz - p.z) < 0.9) {
+          b.kickAt = now() + 1500 + Math.random() * 1500
+          sportAction(p, 'grab', 0)
+        }
+      } else {
+        tx = s * 5
+        tz = ((p.n % 3) - 1) * 3
+      }
     }
   } else if (ball && match.layout === 4) {
     // 排球：沒有器材。龍隊（1）在 +x 半場、虎隊在 −x 半場

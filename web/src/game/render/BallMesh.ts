@@ -129,6 +129,46 @@ function volleyballTexture(): HTMLCanvasElement {
 }
 
 /**
+ * 籃球貼圖：橘色皮面、八片的黑色縫線：兩條互相垂直的大圓（x = 0、y = 0），加上繞 z 軸的兩條彎線（|z| = 0.7 的緯線圈）。
+ * 同足球逐像素算球面方向；皮面的顆粒以雜湊亂數的明暗表現。
+ */
+function basketballTexture(): HTMLCanvasElement {
+  const W = 512
+  const H = 256
+  const seam = 0.022
+  const canvas = document.createElement('canvas')
+  canvas.width = W
+  canvas.height = H
+  const ctx = canvas.getContext('2d')!
+  const img = ctx.createImageData(W, H)
+  for (let j = 0; j < H; j++) {
+    const theta = ((j + 0.5) / H) * Math.PI
+    for (let i = 0; i < W; i++) {
+      const phi = ((i + 0.5) / W) * 2 * Math.PI
+      // 與 SphereGeometry 相同的參數化
+      const x = -Math.cos(phi) * Math.sin(theta)
+      const y = Math.cos(theta)
+      const z = Math.sin(phi) * Math.sin(theta)
+      const line = Math.abs(x) < seam || Math.abs(y) < seam || Math.abs(Math.abs(z) - 0.7) < seam
+      const o = (j * W + i) * 4
+      if (line) {
+        img.data[o] = 28
+        img.data[o + 1] = 20
+        img.data[o + 2] = 16
+      } else {
+        const grain = 0.92 + 0.08 * ((((i * 73856093) ^ (j * 19349663)) >>> 0) % 1000) / 1000
+        img.data[o] = 214 * grain
+        img.data[o + 1] = 104 * grain
+        img.data[o + 2] = 38 * grain
+      }
+      img.data[o + 3] = 255
+    }
+  }
+  ctx.putImageData(img, 0, 0)
+  return canvas
+}
+
+/**
  * 羽毛球（實際尺寸，原點在軟木球頭中心、球頭朝 +z）：軟木半球頭、頭後一圈白色裙座，
  * 白色羽毛的開口圓錐裙朝後，裙上兩道細線。全長約 0.085、裙口直徑約 0.065。
  */
@@ -165,10 +205,11 @@ export function createShuttleGeometry(): THREE.BufferGeometry {
   return g
 }
 
-/** 各種球的外觀，鍵是運動的 key；之後加籃球就在這裡加一筆。 */
+/** 各種球的外觀，鍵是運動的 key。 */
 const BALL_KINDS: Record<string, BallKind> = {
   football: { radius: 0.11, roughness: 0.5, texture: footballTexture },
   volleyball: { radius: 0.105, roughness: 0.55, texture: volleyballTexture },
+  basketball: { radius: 0.12, roughness: 0.7, texture: basketballTexture },
   // 碰撞半徑只有 0.035；外觀放大 3.4 倍（2.2 倍時在正常鏡頭距離只剩幾個像素的灰點），演武場正常鏡頭距離下才看得出是羽毛球
   badminton: { radius: 0.035, roughness: 0.75, geometry: createShuttleGeometry, scale: 3.4 },
 }

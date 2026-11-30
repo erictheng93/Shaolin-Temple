@@ -3,6 +3,7 @@
 import { BALL_DT, ballAtRest } from '../ball.ts'
 import { encodeBalls } from '../../net/binaryFrame.ts'
 import { Badminton, SHUTTLE } from './badminton.ts'
+import { BASKETBALL_BALL, Basketball } from './basketball.ts'
 import { FOOTBALL_BALL, Football } from './football.ts'
 import type { PlayerView, Sport } from './types.ts'
 import { VOLLEYBALL_BALL, Volleyball } from './volleyball.ts'
@@ -12,7 +13,7 @@ export const SPORTS: ReadonlyArray<{ key: string; target: number; durationMs: nu
   null,
   { key: 'football', target: 5, durationMs: 5 * 60_000, create: () => new Football(), params: FOOTBALL_BALL },
   { key: 'badminton', target: 21, durationMs: 10 * 60_000, create: () => new Badminton(), params: SHUTTLE },
-  null,
+  { key: 'basketball', target: 30, durationMs: 10 * 60_000, create: () => new Basketball(), params: BASKETBALL_BALL },
   { key: 'volleyball', target: 25, durationMs: 10 * 60_000, create: () => new Volleyball(), params: VOLLEYBALL_BALL },
 ]
 /** 運動動作：走比賽規則而不是一般動作的轉送，另有自己的限速（每秒 4 則、突發 4 則）。 */
@@ -97,7 +98,8 @@ export class Match {
           msgs.push(o)
           continue
         }
-        if (this.score[o.side]! < 255) this.score[o.side]!++
+        const total = this.score[o.side]! + (o.points ?? 1)
+        this.score[o.side] = total > 255 ? 255 : total
         msgs.push({ t: 'score', score: [this.score[0], this.score[1]], side: o.side, ...(o.by ? { by: o.by } : {}), ...(o.target ? { target: o.target } : {}), reason: o.reason })
         if (this.score[o.side]! >= def.target) {
           msgs.push(this.stop(o.side)!)
