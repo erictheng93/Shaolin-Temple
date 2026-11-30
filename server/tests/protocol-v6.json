@@ -1,7 +1,7 @@
 {
   "_comment": "協定版本 6 的共用固定資料。server／client 為有效的 JSON 訊息；invalid.server 是前端 decode() 必須拒絕（回傳 null）的伺服器訊息，invalid.client 是伺服器必須視為無效訊息的上行訊息（每筆的 message 是訊息本身）；binary 為二進位幀（hex）：valid／invalid 是 moves／sync，input 是伺服器編碼前的 tuple、decoded 是解碼後的 tuple；action 是動作廣播（codes 為動作編號對照表，索引即編號；unwrap 為由 32 位元 startedAt 還原絕對時間的案例）；cars 為碰碰車狀態廣播（每台車的 bump 是撞擊種類：0 沒撞、1 wall、2 tree、3 car）。binary 由 server/tests/protocol-v6-vectors.py 產生，見 docs/superpowers/plans/2026-11-21-bumper-cars.md 任務 5。 運動擴充（不升版）：teamCount 鎖住 protocol.ts 與 Rust 的 TEAM_COUNT；binary.balls 是球的幀（0x05）；actionData 是 action 的 data 驗證（accept 回 ack ok 或規則的拒絕原因，reject 一律回 ack { ok: false, reason: \"unsupported_data\" }）。 羽球擴充（不升版）：下行 hold（玩家手上的東西）與 PlayerSnapshot.hold。",
   "outfitCount": 8,
-  "arenaLayoutCount": 5,
+  "arenaLayoutCount": 6,
   "teamCount": 3,
   "kindCount": 4,
   "server": [
@@ -249,6 +249,82 @@
       "item": 0
     },
     {
+      "t": "round",
+      "no": 1,
+      "attack": 0,
+      "phase": "countdown",
+      "at": 1764400000000,
+      "countdownEndsAt": 1764400003000,
+      "hits": 0,
+      "goal": 0,
+      "elapsedMs": 0,
+      "times": [
+        null,
+        null
+      ],
+      "goals": [
+        null,
+        null
+      ]
+    },
+    {
+      "t": "round",
+      "no": 1,
+      "attack": 0,
+      "phase": "live",
+      "at": 1764400000000,
+      "countdownEndsAt": null,
+      "hits": 12,
+      "goal": 20,
+      "elapsedMs": 83400,
+      "times": [
+        null,
+        null
+      ],
+      "goals": [
+        null,
+        null
+      ]
+    },
+    {
+      "t": "round",
+      "no": 1,
+      "attack": 0,
+      "phase": "waiting",
+      "at": 1764400000000,
+      "countdownEndsAt": null,
+      "hits": 12,
+      "goal": 20,
+      "elapsedMs": 83400,
+      "times": [
+        null,
+        null
+      ],
+      "goals": [
+        null,
+        null
+      ]
+    },
+    {
+      "t": "round",
+      "no": 2,
+      "attack": 1,
+      "phase": "live",
+      "at": 1764400000000,
+      "countdownEndsAt": null,
+      "hits": 30,
+      "goal": 30,
+      "elapsedMs": 130700,
+      "times": [
+        102300,
+        130700
+      ],
+      "goals": [
+        20,
+        30
+      ]
+    },
+    {
       "t": "score",
       "score": [
         3,
@@ -379,6 +455,10 @@
     {
       "t": "arena",
       "layout": 1
+    },
+    {
+      "t": "arena",
+      "layout": 5
     },
     {
       "t": "match",
@@ -679,6 +759,352 @@
             "hold": -1
           }
         }
+      },
+      {
+        "name": "round.no 為 0",
+        "message": {
+          "t": "round",
+          "no": 0,
+          "attack": 0,
+          "phase": "live",
+          "at": 1764400000000,
+          "countdownEndsAt": null,
+          "hits": 12,
+          "goal": 20,
+          "elapsedMs": 83400,
+          "times": [
+            null,
+            null
+          ],
+          "goals": [
+            null,
+            null
+          ]
+        }
+      },
+      {
+        "name": "round.no 為 3",
+        "message": {
+          "t": "round",
+          "no": 3,
+          "attack": 0,
+          "phase": "live",
+          "at": 1764400000000,
+          "countdownEndsAt": null,
+          "hits": 12,
+          "goal": 20,
+          "elapsedMs": 83400,
+          "times": [
+            null,
+            null
+          ],
+          "goals": [
+            null,
+            null
+          ]
+        }
+      },
+      {
+        "name": "round.attack 為 2",
+        "message": {
+          "t": "round",
+          "no": 1,
+          "attack": 2,
+          "phase": "live",
+          "at": 1764400000000,
+          "countdownEndsAt": null,
+          "hits": 12,
+          "goal": 20,
+          "elapsedMs": 83400,
+          "times": [
+            null,
+            null
+          ],
+          "goals": [
+            null,
+            null
+          ]
+        }
+      },
+      {
+        "name": "round.phase 不認得",
+        "message": {
+          "t": "round",
+          "no": 1,
+          "attack": 0,
+          "phase": "done",
+          "at": 1764400000000,
+          "countdownEndsAt": null,
+          "hits": 12,
+          "goal": 20,
+          "elapsedMs": 83400,
+          "times": [
+            null,
+            null
+          ],
+          "goals": [
+            null,
+            null
+          ]
+        }
+      },
+      {
+        "name": "round 缺 at",
+        "message": {
+          "t": "round",
+          "no": 1,
+          "attack": 0,
+          "phase": "live",
+          "countdownEndsAt": null,
+          "hits": 12,
+          "goal": 20,
+          "elapsedMs": 83400,
+          "times": [
+            null,
+            null
+          ],
+          "goals": [
+            null,
+            null
+          ]
+        }
+      },
+      {
+        "name": "round.at 為負",
+        "message": {
+          "t": "round",
+          "no": 1,
+          "attack": 0,
+          "phase": "live",
+          "at": -1,
+          "countdownEndsAt": null,
+          "hits": 12,
+          "goal": 20,
+          "elapsedMs": 83400,
+          "times": [
+            null,
+            null
+          ],
+          "goals": [
+            null,
+            null
+          ]
+        }
+      },
+      {
+        "name": "round 缺 countdownEndsAt",
+        "message": {
+          "t": "round",
+          "no": 1,
+          "attack": 0,
+          "phase": "live",
+          "at": 1764400000000,
+          "hits": 12,
+          "goal": 20,
+          "elapsedMs": 83400,
+          "times": [
+            null,
+            null
+          ],
+          "goals": [
+            null,
+            null
+          ]
+        }
+      },
+      {
+        "name": "round.countdownEndsAt 不是整數",
+        "message": {
+          "t": "round",
+          "no": 1,
+          "attack": 0,
+          "phase": "live",
+          "at": 1764400000000,
+          "countdownEndsAt": 1.5,
+          "hits": 12,
+          "goal": 20,
+          "elapsedMs": 83400,
+          "times": [
+            null,
+            null
+          ],
+          "goals": [
+            null,
+            null
+          ]
+        }
+      },
+      {
+        "name": "round.hits 為負",
+        "message": {
+          "t": "round",
+          "no": 1,
+          "attack": 0,
+          "phase": "live",
+          "at": 1764400000000,
+          "countdownEndsAt": null,
+          "hits": -1,
+          "goal": 20,
+          "elapsedMs": 83400,
+          "times": [
+            null,
+            null
+          ],
+          "goals": [
+            null,
+            null
+          ]
+        }
+      },
+      {
+        "name": "round.goal 超過 255",
+        "message": {
+          "t": "round",
+          "no": 1,
+          "attack": 0,
+          "phase": "live",
+          "at": 1764400000000,
+          "countdownEndsAt": null,
+          "hits": 12,
+          "goal": 256,
+          "elapsedMs": 83400,
+          "times": [
+            null,
+            null
+          ],
+          "goals": [
+            null,
+            null
+          ]
+        }
+      },
+      {
+        "name": "round.elapsedMs 不是整數",
+        "message": {
+          "t": "round",
+          "no": 1,
+          "attack": 0,
+          "phase": "live",
+          "at": 1764400000000,
+          "countdownEndsAt": null,
+          "hits": 12,
+          "goal": 20,
+          "elapsedMs": 0.5,
+          "times": [
+            null,
+            null
+          ],
+          "goals": [
+            null,
+            null
+          ]
+        }
+      },
+      {
+        "name": "round.elapsedMs 為負",
+        "message": {
+          "t": "round",
+          "no": 1,
+          "attack": 0,
+          "phase": "live",
+          "at": 1764400000000,
+          "countdownEndsAt": null,
+          "hits": 12,
+          "goal": 20,
+          "elapsedMs": -1,
+          "times": [
+            null,
+            null
+          ],
+          "goals": [
+            null,
+            null
+          ]
+        }
+      },
+      {
+        "name": "round.times 只有一個",
+        "message": {
+          "t": "round",
+          "no": 1,
+          "attack": 0,
+          "phase": "live",
+          "at": 1764400000000,
+          "countdownEndsAt": null,
+          "hits": 12,
+          "goal": 20,
+          "elapsedMs": 83400,
+          "times": [
+            null
+          ],
+          "goals": [
+            null,
+            null
+          ]
+        }
+      },
+      {
+        "name": "round.times 含負數",
+        "message": {
+          "t": "round",
+          "no": 1,
+          "attack": 0,
+          "phase": "live",
+          "at": 1764400000000,
+          "countdownEndsAt": null,
+          "hits": 12,
+          "goal": 20,
+          "elapsedMs": 83400,
+          "times": [
+            -1,
+            null
+          ],
+          "goals": [
+            null,
+            null
+          ]
+        }
+      },
+      {
+        "name": "round.goals 不是陣列",
+        "message": {
+          "t": "round",
+          "no": 1,
+          "attack": 0,
+          "phase": "live",
+          "at": 1764400000000,
+          "countdownEndsAt": null,
+          "hits": 12,
+          "goal": 20,
+          "elapsedMs": 83400,
+          "times": [
+            null,
+            null
+          ],
+          "goals": null
+        }
+      },
+      {
+        "name": "round.goals 含小數",
+        "message": {
+          "t": "round",
+          "no": 1,
+          "attack": 0,
+          "phase": "live",
+          "at": 1764400000000,
+          "countdownEndsAt": null,
+          "hits": 12,
+          "goal": 20,
+          "elapsedMs": 83400,
+          "times": [
+            null,
+            null
+          ],
+          "goals": [
+            10.5,
+            null
+          ]
+        }
       }
     ],
     "client": [
@@ -803,10 +1229,10 @@
         }
       },
       {
-        "name": "arena.layout 超出範圍（5）",
+        "name": "arena.layout 超出範圍（6）",
         "message": {
           "t": "arena",
-          "layout": 5
+          "layout": 6
         }
       },
       {

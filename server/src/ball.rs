@@ -284,8 +284,8 @@ pub(crate) fn step_ball(b: &mut Ball, dt: f64, p: &BallParams, c: &Court) -> Ste
 mod tests {
     use super::*;
     use crate::sports::court::{
-        badminton_court, basketball_court, basketball_params, football_court, football_params,
-        shuttle_params, volleyball_court, volleyball_params,
+        badminton_court, basketball_court, basketball_params, dodgeball_court, dodgeball_params,
+        football_court, football_params, shuttle_params, volleyball_court, volleyball_params,
     };
 
     #[derive(Deserialize)]
@@ -326,12 +326,15 @@ mod tests {
         assert_eq!(script.court["volleyball"], *volleyball_court());
         assert_eq!(script.params["basketball"], *basketball_params());
         assert_eq!(script.court["basketball"], *basketball_court());
+        assert_eq!(script.params["dodgeball"], *dodgeball_params());
+        assert_eq!(script.court["dodgeball"], *dodgeball_court());
         for case in script.cases {
             let (params, court) = match case.kind.as_deref().unwrap_or("football") {
                 "football" => (football_params(), football_court()),
                 "shuttle" => (shuttle_params(), badminton_court()),
                 "volleyball" => (volleyball_params(), volleyball_court()),
                 "basketball" => (basketball_params(), basketball_court()),
+                "dodgeball" => (dodgeball_params(), dodgeball_court()),
                 kind => panic!("未知的球種 {kind}"),
             };
             let name = case.name;

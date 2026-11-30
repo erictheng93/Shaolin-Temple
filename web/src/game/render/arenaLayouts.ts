@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { ArenaLayoutDef } from '../world/arena'
+import { DODGEBALL } from '../world/courts'
 import type { ResourceTracker } from './ResourceTracker'
 
 /** 場地線的粗細與離地高度（貼地薄片）。 */
@@ -93,12 +94,20 @@ function volleyballGeometry(): THREE.BufferGeometry {
   return merge(parts)
 }
 
+/** 躲避球：只畫 12×8 的內場外框（x ∈ [−6, 6]，z ∈ [−4, 4]）；框外到牆都是外場，不畫線。 */
+function dodgeballGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = []
+  rectLines(0, 0, DODGEBALL.halfLength * 2, DODGEBALL.halfWidth * 2, parts)
+  return merge(parts)
+}
+
 /** 各佈置的線與器材，以及半透明網面（中心高度、網高、沿 z 的寬度；沒有網的為 null）。 */
 const LAYOUT_PARTS: Record<Exclude<ArenaLayoutDef['key'], 'empty'>, { body: () => THREE.BufferGeometry; net: [number, number, number] | null }> = {
   football: { body: footballGeometry, net: null },
   badminton: { body: badmintonGeometry, net: [1.15, 0.77, 6.1] },
   basketball: { body: basketballGeometry, net: null },
   volleyball: { body: volleyballGeometry, net: [1.9, 1, 10] },
+  dodgeball: { body: dodgeballGeometry, net: null },
 }
 
 /** 合併前統一屬性（RingGeometry、TorusGeometry 與 BoxGeometry 都有 position／normal／uv，且皆有索引）。 */

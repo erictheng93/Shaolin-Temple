@@ -38,5 +38,15 @@
     "rollFriction": 1.0,
     "restitutionWall": 0.6,
     "restLinger": 0.05
+  },
+  "dodgeball": {
+    "radius": 0.1,
+    "gravity": 9.81,
+    "dragLinear": 0.05,
+    "dragQuadratic": 0.008,
+    "restitutionGround": 0.6,
+    "rollFriction": 1.5,
+    "restitutionWall": 0.5,
+    "restLinger": 0.05
   }
 }

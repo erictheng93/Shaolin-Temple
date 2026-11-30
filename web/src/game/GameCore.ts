@@ -28,6 +28,8 @@ import { actionFailedMessage } from './core/actionFailed'
 import { BallMesh } from './render/BallMesh'
 import { SportsProps } from './render/sportsProps'
 import { Sports } from './sports/Sports'
+import type { RoundUi } from './sports/roundUi'
+import { DIZZY_MS } from './gameplay/modules/dodgeball'
 import { ARENA_LAYOUTS, normalizeArenaLayout } from './world/arena'
 import { SPORT_ACTIONS } from './world/sports/match'
 import { HALL_ENV, OUTDOOR_ENV, SceneRenderer } from './render/SceneRenderer'
@@ -89,6 +91,7 @@ const SERVER_ERRORS = new Map<string, MessageKey>([
   ['dismount_first', 'server.dismountFirst'],
   ['session_closed', 'server.sessionClosed'],
   ['rate_limited', 'server.rateLimited'],
+  ['need_teams', 'server.needTeams'],
 ])
 
 /** 給 Vue 的低頻狀態摘要。遊戲核心只在內容改變時推送；字串在推送當下以目前語言解析。 */
@@ -117,7 +120,8 @@ export interface UiState {
   /**
    * 演武場的比賽與隊伍；只在演武場時非 null。canStart：目前的佈置有比賽規則（顯示開始／結束按鈕）。
    * sport 是運動名稱（已翻譯）；target 是獲勝分數、secsLeft 是剩下的秒數（沒有就是 null）；myTeam 0 觀戰、1 龍、2 虎；
-   * result 是剛分出的結果（winner 0 龍、1 虎、2 平手），顯示 8 秒後變回 null。
+   * result 是剛分出的結果（winner 0 龍、1 虎、2 平手；躲避球另帶最後一則 round 給橫幅），顯示 8 秒後變回 null；
+   * round 是躲避球目前這一輪（sports/roundUi.ts，時間已換成 performance.now 的時基），其他運動為 null。
    */
   match: {
     on: boolean
@@ -127,7 +131,8 @@ export interface UiState {
     target: number | null
     secsLeft: number | null
     myTeam: number
-    result: { winner: number; score: [number, number] } | null
+    result: { winner: number; score: [number, number]; round: RoundUi | null } | null
+    round: RoundUi | null
   } | null
   /**
    * pos：本機玩家的場景與座標（取整到 0.1 公尺），只在開啟「顯示效能資訊」時帶出；
@@ -432,9 +437,11 @@ export class GameCore {
       },
       onKey: (code) => {
         if (code === 'KeyE') {
-          // 演武場有器材的比賽是拿／放球拍（羽球）、撿球與抄球（籃球），其他時候是庭院上下車
+          // 演武場有器材的比賽是拿／放球拍（羽球）、撿球與抄球（籃球、躲避球），其他時候是庭院上下車
           const id = this.zone === 'arena' ? this.sports.secondaryAction() : null
-          if (id) this.performAction(id)
+          const hint = id ? this.sports.secondaryHint() : null
+          if (hint) this.toast(hint)
+          else if (id) this.performAction(id)
           else this.toggleRide()
         } else if (code === 'Space' && this.vehicles.riding === null) {
           // 開車時不跳，也不提示「先下車」
@@ -472,6 +479,12 @@ export class GameCore {
       nameOf: (id) => (id === (this.selfId ?? 'local') ? this.selfName : (this.players.remotes.get(id)?.name ?? null)),
       setHold: (id, item) => {
         if (this.players.setHold(id, item)) this.wake()
+      },
+      dizzy: (id) => {
+        const anim = id === null ? this.players.local.anim : this.players.remotes.get(id)?.anim
+        if (!anim) return
+        this.anim.play(anim, 'dizzy', performance.now(), DIZZY_MS)
+        this.wake()
       },
       balls: this.ballMesh,
       props: this.sportsProps,
@@ -644,7 +657,8 @@ export class GameCore {
       if (this.selfId !== null) this.net.sendMatch(!this.sports.on)
       return
     }
-    this.sports.offlineToggle()
+    const err = this.sports.offlineToggle()
+    if (err) this.toast(SERVER_ERRORS.get(err) ?? 'server.error')
   }
 
   /** 選隊（0 觀戰、1 龍隊、2 虎隊）：連線時以伺服器廣播為準；離線模式直接套用。 */
@@ -1492,6 +1506,9 @@ export class GameCore {
       case 'hold':
         this.sports.onHold(m)
         break
+      case 'round':
+        this.sports.onRound(m)
+        break
       case 'balls':
         this.sports.onBalls(m)
         break
@@ -1604,6 +1621,7 @@ export class GameCore {
       animations: this.anim,
       audio: this.audio,
       events: this.events,
+      toast: (text) => this.opts.onToast(text),
       scene: {
         swingBell: (strength) => {
           this.temple.swingBell(strength)

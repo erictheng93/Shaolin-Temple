@@ -770,7 +770,7 @@ impl Room {
             rooted_granted_at: None,
         };
         self.players.insert(id.clone(), player);
-        if !self.send_welcome(&id) {
+        if !self.send_welcome(&id, now) {
             self.players.remove(&id);
             return None;
         }
@@ -835,7 +835,7 @@ impl Room {
         if let Some(o) = changed {
             p.outfit = o;
         }
-        if !self.send_welcome(&id) {
+        if !self.send_welcome(&id, now) {
             self.detach(&id, now);
             return None;
         }
@@ -859,7 +859,7 @@ impl Room {
         Some(Who { id, conn })
     }
 
-    fn send_welcome(&self, id: &str) -> bool {
+    fn send_welcome(&self, id: &str, now: Instant) -> bool {
         let Some(p) = self.players.get(id) else {
             return false;
         };
@@ -883,7 +883,12 @@ impl Room {
                         layout: self.arena_layout,
                     })
                     .is_ok())
-            && (!self.game.on() || link.tx.try_send(self.game.message()).is_ok())
+            && (!self.game.on()
+                || (link.tx.try_send(self.game.message()).is_ok()
+                    && self
+                        .game
+                        .round_message(self.session_ms(now) as u64)
+                        .is_none_or(|round| link.tx.try_send(round).is_ok())))
     }
 
     /// 通知同房（連線中、符合 `to`）的玩家。不可丟棄的訊息放不進佇列代表慢速接收者，

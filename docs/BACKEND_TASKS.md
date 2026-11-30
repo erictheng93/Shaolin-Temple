@@ -750,6 +750,73 @@ CPU 取樣精度為 0.01 秒，動球數字是短時間觀察值。另有一條�
 - 房間測試從佈置 3 開賽，核對 10 分鐘截止時間、空手投籃的 `no_ball`、持球者與庭院觀眾收到的 `hold`、新加入者的快照，以及結束比賽後先送 `match` 再清空持球。離場、斷線與快速重連均檢查球幀的持有者。計分測試經房間動作入口投籃，固定亂數以驗證場外觀眾收到正確的得分者、比分與兩分或三分原因。
 - 桌面 Chrome 雙視窗分別連本機 Rust 與零機器人的 mock，以正式遊戲操作驗證撿球、抄球、側向傳球、兩分球、三分球、持球約 10 秒掉球及持球者斷線。兩種伺服器都在斷線後對另一個視窗送出清空持球的通知與無持有者的球幀。兩次瀏覽器驗證皆使用伺服器本身的亂數。
 
+### 演武場比賽：躲避球（2026-11-30，後端工作指令）
+
+向下相容擴充，不升協定版本。設計見 `docs/superpowers/specs/2026-11-29-arena-sports-05-dodgeball-design.md`（開頭的「實作時的調整」以程式為準）。做法同前四包：TypeScript 是參考實作，固定資料不要手改。這一包比前幾包多了協定與比賽主機的改動。
+
+| 要對照的 TS | 內容 | Rust 放哪裡 |
+|---|---|---|
+| `web/src/game/net/protocol.ts` | `ARENA_LAYOUT_COUNT` 5 → 6；新的下行 JSON `round` | `server/src/protocol.rs` |
+| `web/src/game/world/sports/dodgeball.ts` | `Dodgeball`（輪次、撿球、丟球、打中、出界、勝負）、`winnerOf`、`inInner`、常數 | `server/src/sports/dodgeball.rs` |
+| `web/src/game/world/courts.ts` 的 `DODGEBALL`、`DODGEBALL_COURT`；`shared/balls.json` 的 `dodgeball` | 內場大小、球的起始位置、球的參數（沒有柱、網、框；天花板 8） | `server/src/sports/court.rs` |
+| `web/src/game/world/sports/types.ts`、`match.ts` | 結果多了 `round` 與 `end`；`SPORTS[5]`：沒有獲勝分數、沒有時間限制、`canStart`；`startError`、`roundMessage`、`RoundMsg` | `server/src/sports/mod.rs` |
+| `web/scripts/mock-server.mjs` 的開賽與 `round` 部分 | 開賽前檢查、開賽時與 `welcome` 之後補送 `round` | `server/src/room/arena.rs` |
+
+#### 協定
+
+- **佈置 5 是躲避球**：上行 `arena` 的 `layout` 接受 0～5，6 以上無效。固定資料的 `arenaLayoutCount` 已改成 6。
+- **下行 `round`**（廣播給同房所有人，不分場景）：
+
+  ```json
+  { "t": "round", "no": 1, "attack": 0, "phase": "live", "at": 1764400000000, "countdownEndsAt": null, "hits": 12, "goal": 20, "elapsedMs": 83400, "times": [null, null], "goals": [null, null] }
+  ```
+
+  欄位一律輸出（`null` 也要寫出來）。`phase` 是 `countdown`、`live`、`waiting`。`at` 是送出那一刻的伺服器 Unix 毫秒（整數）；`countdownEndsAt` 只在 `countdown` 時是 `at + 規則回報的剩餘毫秒`，其他階段是 `null`。`times`／`goals` 的索引是進攻方（0 龍、1 虎）。`protocol-v6.json` 的 `server` 加了 4 則有效的、`invalid.server` 加了 16 則無效的（無效的那些是前端 decode 要拒絕的，Rust 只要能產生有效的那幾則）。
+- `hold` 的 `item` 多一個值 3（躲避球）。動作沿用 `grab`、`shoot`，拒絕原因多一個 `not_attacking`。
+- **開賽被拒**：只回給按的人一則 `{ t:"error", code:"need_teams", message }`，不廣播、不開賽。
+
+#### 比賽主機（`Match`）要擴充的
+
+- **一場比賽可以有多顆球**：躲避球有兩顆（球號 0、1），`balls` 幀帶兩筆，各有自己的 `holder`。「安靜」的判斷是**每一顆**都凍結、被持有或靜止才算（見 `match.ts` 的 `quiet`）。
+- **沒有獲勝分數與時間限制**：`target` 0 表示不因比分結束、`durationMs` 0 表示 `match` 不帶 `endsAt`。演武場 2 分鐘沒人照舊結束。
+- **規則回報的 `round`**：加上 `at` 與 `countdownEndsAt` 後廣播。**規則回報的 `end`**：以它的 `winner` 結束比賽（送 `match` off），同一步後面的結果不再處理。順序是最後一擊的 `score` → 帶齊兩輪結果的 `round` → `match` off → 各人的 `hold` 0。
+- **`startError`**：開賽前以「此刻規則看得到的玩家」（同 `tick` 的 `players`）問規則能不能開始；躲避球要兩隊都至少一人，否則 `need_teams`。其他運動沒有條件。
+- **`roundMessage`**：比賽開始時，接在 `match` 後面廣播一則（不然第 1 輪的倒數看不到）；比賽進行中的 `welcome`（含斷線恢復）之後，接在補送的 `match` 後面再補一則。只有躲避球有。
+- 每次命中規則回報 `score`（`side` 是進攻方、`target` 是被打中的人、`by` 只有丟中時才有、`reason` 是 `hit` 或 `out_of_court`），比分照舊加 1。
+
+#### 規則要注意的地方
+
+- 時間全部以步數計；毫秒 = `floor(步數 × 50 / 3)`（整數運算）。倒數 180 步、保護 120 步、出界 120 步、每輪上限 36000 步、持球上限 600 步、閒置 1200 步。
+- 一步之內的順序：取出佇列 → 兩輪都結束就直接回傳 → 階段轉換與計時（計時到上限就結束這一輪並回傳）→ 保護時間各減 1（減到 0 就移除）→ 依球號處理每顆球（持有中的跟著人；自由的球先跑物理、再看閒置、再看飛行中有沒有結束、最後才判打中）→ 刪掉不在場的人的出界計步 → 計時中才數出界。
+- **打中的那一步算保護的第 1 步**（保護在設定之後的下一步才開始減），所以同一個人兩次命中最短相隔 239 步；固定資料有鎖。
+- 打中或出界讓這一輪結束時，**這一步到此為止**：後面的球與出界判定都不處理。
+- 目標次數在倒數結束、轉成計時的那一步決定，之後不變；倒數結束時有一隊沒人就進 `waiting`，兩隊都有人時：還沒決定過目標的重新倒數，已經在計時的直接繼續。
+- 打中的條件看**打中那一刻**：階段是 `live`、丟的人出手時在外場而且他那一隊是進攻方、被打的人是防守方、站在內場（含線上）、不在保護時間內。不符合就當那個人不存在。玩家依清單順序檢查，一顆球一步最多打中一人。
+- 人是圓柱：水平距離 ≤ 0.3 + 球半徑，球心高度在 `底 − 半徑` 到 `底 + 1.3 + 半徑` 之間（都含邊界）；`jumped` 時底是 0.4。
+- 撿球取最近的一顆，一樣近取球號小的；防守方回 `not_attacking`，已經拿著一顆的回 `out_of_reach`。兩輪都結束之後所有動作回 `out_of_reach`。
+- 掉球（持球上限、換隊、持球者不在清單）往**場外**滾：1 m/s、方向是遠離場地中心。持球者不在清單時不回報 `hold`；換隊與持球上限回報 `hold` 0；第 1 輪結束時對每個持球者回報 `hold` 0，第 2 輪結束時不回報（房間在比賽結束時自己清）。
+- `winnerOf` 用交叉相乘、不做除法；平手是「差值嚴格小於 10 × 兩個目標的乘積」。
+
+#### 固定資料
+
+- `server/tests/dodgeball-script.json`（新，34 個案例）：格式同 `basketball-script.json`，差別寫在 `_comment`——沒有 `rand`；`expected.balls` 與每筆取樣的 `balls` 是兩顆球；結果有 `score`（帶 `target`）、`hold`、`round`（規則回報的狀態，含 `countdownMs`，沒有 `at`）、`end` 四種；案例可帶選填的 `sampleEvery`（省略為 30，有一個 38700 步的案例用 600）。
+- `server/tests/ball-script.json`：共 50 個案例，新增 6 個躲避球的，頂層 `params`／`court` 多了 `dodgeball`；既有 44 個沒變。
+- `server/tests/protocol-v6.json`：`arenaLayoutCount` 6、上行 `arena` 佈置 5 有效與 6 無效、`round` 的向量。
+- 足球、羽球、排球、籃球、碰撞的固定資料沒有差異。
+
+可以分兩段（第 1 段完成後我先稽核）：
+
+1. **協定、規則與比賽主機**：`ARENA_LAYOUT_COUNT`、`round` 訊息的序列化、`dodgeball.rs`、`Match` 的多顆球、`round`／`end`、`startError`、`roundMessage`；三份固定資料通過。
+2. **房間整合**：佈置 5 可以切換；開賽前檢查並回 `need_teams`；開賽時與 `welcome` 之後補送 `round`；`round` 廣播給全房；`hold` 3 走既有路徑。房間測試至少涵蓋：只有一隊時開賽只有按的人收到 `error`、比賽沒開始；兩隊都有人時開賽後全房依序收到 `match`、`round`；中途加入與斷線恢復在 `welcome` 之後收到 `match`、`round`；丟中後全房收到帶 `target` 的 `score`；持球者離場與斷線後 `hold` 清成 0；第 2 輪結束時 `round` 在 `match` off 之前。
+
+固定資料鎖不到、要讀碼對照的（`dodgeball.test.ts` 有單元測試）：撿球 1.2 與球高 1.6 的等號方向；打中判定的各個邊界與內場線上；`winnerOf` 的各種組合；撞牆後不再算飛行中；同一步兩顆球都打中人；第 2 輪的 36000 步上限；閒置 1200 步的確切步數。
+
+驗收：三個 cargo 指令通過；三份固定資料通過，其餘不變；兩個視窗連 Rust 伺服器各選一隊打完兩輪（倒數、撿球、丟中、內場丟不算、防守方不能拿、出界、換邊、結果橫幅、中途重新整理），行為與 `npm run mock` 相同。
+
+第 1 段已通過稽核。Rust 的格式檢查、Clippy 與 283 項測試通過，涵蓋 34 個躲避球規則案例、50 個球物理案例與 v6 協定固定資料。比賽主機測試另驗證雙球送幀頻率，以及最後一擊依序送出 `score`、`round`、`match` 結束訊息。
+
+第 2 段已完成。新增 4 項房間測試，涵蓋開賽條件、全房廣播、入房與重連補送、持球清除、結束順序、發送佇列已滿及同房 50 人恢復連線。三項 Cargo 檢查通過，共 287 項測試。本機以兩個獨立 Chromium 瀏覽器環境分別連 Rust 與 mock 打完兩輪，驗證倒數、撿球、內外場出手、防守方拒拿、出界、換邊、中途重新整理與結果橫幅。另在 Rust 連線雙向各加 150 ms 延遲，確認重新整理後能恢復回合並重新入隊。
+
 ### 玩家硬碰撞與每 tick 分離（2026-11-21，後端：Task 1～3）
 
 本機驗證（Windows，rustc 1.95.0）通過 `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 和 `cargo test --locked`。後端共 213 項測試通過（合併 main 後；lib 155、gameplay 18、loadtest 2、logging 1、login 10、metrics 3、protocol 12、websocket 12）。另以本機迴路同時恢復滿房 50 條 WebSocket 連線，所有玩家都保有原本的身分與房間。

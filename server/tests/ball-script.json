@@ -1,5 +1,5 @@
 {
- "_comment": "球的物理 stepBall 的共用固定資料：每個案例從 ball 開始，以 kind 指定的球與場地（\"football\"：params.football 與 court.football；\"shuttle\"：params.shuttle 與 court.badminton；\"volleyball\"：params.volleyball 與 court.volleyball（含網與兩根網柱的排球場）；\"basketball\"：params.basketball 與 court.basketball（籃球場：兩個籃框 rings、兩塊籃板 boxes、兩根籃柱）；省略 kind 視為 football）連續跑 steps 步（每步 1/60 秒），params（shared/balls.json）與 court（courts.ts 的足球場與羽球場、排球場）四種都帶在檔案頂層。expected.ball 是最後的狀態（容許誤差 1e-6），expected.events 是有事件的那幾步（step 從 0 起算）。以前端 web/src/game/world/ball.ts 為準，更新方式：在 web/ 執行 UPDATE_FIXTURES=1 npx vitest run src/game/world/ball.test.ts。Rust 的 server/src/ball.rs 必須得到相同結果，並比對自己的參數與場地常數。籃框與籃板：court 可帶 rings（水平圓環）與 boxes（軸對齊方塊），沒有的球場省略這兩個欄位；events 的 ringDown（球心由上往下穿過第幾個圓環的框面且穿過點在環內，一步最多一個）、rim（碰到圓環的管）、board（碰到方塊，含一步穿過板中面的掃掠命中）只在發生時才出現，其餘球場的 events 不會有這三個欄位。",
+ "_comment": "球的物理 stepBall 的共用固定資料：每個案例從 ball 開始，以 kind 指定的球與場地（\"football\"：params.football 與 court.football；\"shuttle\"：params.shuttle 與 court.badminton；\"volleyball\"：params.volleyball 與 court.volleyball（含網與兩根網柱的排球場）；\"basketball\"：params.basketball 與 court.basketball（籃球場：兩個籃框 rings、兩塊籃板 boxes、兩根籃柱）；省略 kind 視為 football）連續跑 steps 步（每步 1/60 秒），params（shared/balls.json）與 court（courts.ts 的足球場與羽球場、排球場）四種都帶在檔案頂層。expected.ball 是最後的狀態（容許誤差 1e-6），expected.events 是有事件的那幾步（step 從 0 起算）。以前端 web/src/game/world/ball.ts 為準，更新方式：在 web/ 執行 UPDATE_FIXTURES=1 npx vitest run src/game/world/ball.test.ts。Rust 的 server/src/ball.rs 必須得到相同結果，並比對自己的參數與場地常數。籃框與籃板：court 可帶 rings（水平圓環）與 boxes（軸對齊方塊），沒有的球場省略這兩個欄位；events 的 ringDown（球心由上往下穿過第幾個圓環的框面且穿過點在環內，一步最多一個）、rim（碰到圓環的管）、board（碰到方塊，含一步穿過板中面的掃掠命中）只在發生時才出現，其餘球場的 events 不會有這三個欄位。 躲避球：\"dodgeball\" 用 params.dodgeball 與 court.dodgeball（演武場 36×24 公尺的牆、天花板 8 公尺，沒有網柱與籃框；躲避球規則 server/tests/dodgeball-script.json 的球物理由這裡鎖住）。",
  "cases": [
   {
    "name": "從 2 公尺落下，彈到停",
@@ -1888,6 +1888,238 @@
      "vz": 0
     }
    }
+  },
+  {
+   "name": "躲避球：外場出手（13 m/s 加 2.5 m/s 上拋）落地、彈跳、滾動",
+   "kind": "dodgeball",
+   "ball": {
+    "x": -7,
+    "y": 1.2,
+    "z": 0,
+    "vx": 13,
+    "vy": 2.5,
+    "vz": 0
+   },
+   "steps": 120,
+   "expected": {
+    "events": [
+     {
+      "step": 46,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 82,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 102,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 113,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 15.512720296481323,
+     "y": 0.1,
+     "z": 0,
+     "vx": 9.768253395238716,
+     "vy": 0,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "躲避球：斜著丟向 +x 與 +z 牆，撞牆彈回（restitutionWall 0.5）",
+   "kind": "dodgeball",
+   "ball": {
+    "x": 10,
+    "y": 1.2,
+    "z": 5,
+    "vx": 13,
+    "vy": 2,
+    "vz": 9
+   },
+   "steps": 120,
+   "expected": {
+    "events": [
+     {
+      "step": 42,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 77,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 97,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 108,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 10.623699283667555,
+     "y": 0.1,
+     "z": 7.590791970160906,
+     "vx": -4.91117656724251,
+     "vy": 0,
+     "vz": -3.4000453157832786
+    }
+   }
+  },
+  {
+   "name": "躲避球：垂直上拋 16 m/s，頂到天花板 8 公尺",
+   "kind": "dodgeball",
+   "ball": {
+    "x": 0,
+    "y": 1,
+    "z": 0,
+    "vx": 1,
+    "vy": 16,
+    "vz": 0
+   },
+   "steps": 120,
+   "expected": {
+    "events": [
+     {
+      "step": 109,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 1.7774233411676188,
+     "y": 1.1118293085493183,
+     "z": 0,
+     "vx": 0.7964454158688227,
+     "vy": 5.291656842150324,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "躲避球：貼地滾動到停",
+   "kind": "dodgeball",
+   "ball": {
+    "x": -3,
+    "y": 0.1,
+    "z": 2,
+    "vx": 4,
+    "vy": 0,
+    "vz": -2
+   },
+   "steps": 300,
+   "expected": {
+    "events": [],
+    "ball": {
+     "x": 2.2118870456107307,
+     "y": 0.1,
+     "z": -0.6059435228053665,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "躲避球：從 2 公尺落下，彈到停",
+   "kind": "dodgeball",
+   "ball": {
+    "x": 5,
+    "y": 2,
+    "z": -3,
+    "vx": 0,
+    "vy": 0,
+    "vz": 0
+   },
+   "steps": 400,
+   "expected": {
+    "events": [
+     {
+      "step": 37,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 81,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 107,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 122,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 130,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 5,
+     "y": 0.1,
+     "z": -3,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "躲避球：撞向 -x 牆後貼地滾回",
+   "kind": "dodgeball",
+   "ball": {
+    "x": -16,
+    "y": 0.1,
+    "z": 0,
+    "vx": -10,
+    "vy": 0,
+    "vz": 2
+   },
+   "steps": 200,
+   "expected": {
+    "events": [],
+    "ball": {
+     "x": -11.059741919784676,
+     "y": 0.1,
+     "z": 3.125162343115396,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
   }
  ],
  "params": {
@@ -1929,6 +2161,16 @@
    "restitutionGround": 0.78,
    "rollFriction": 1,
    "restitutionWall": 0.6,
+   "restLinger": 0.05
+  },
+  "dodgeball": {
+   "radius": 0.1,
+   "gravity": 9.81,
+   "dragLinear": 0.05,
+   "dragQuadratic": 0.008,
+   "restitutionGround": 0.6,
+   "rollFriction": 1.5,
+   "restitutionWall": 0.5,
    "restLinger": 0.05
   }
  },
@@ -2181,6 +2423,19 @@
      "restitution": 0.55
     }
    ]
+  },
+  "dodgeball": {
+   "bounds": {
+    "minX": -18,
+    "maxX": 18,
+    "minZ": -12,
+    "maxZ": 12
+   },
+   "ceiling": 8,
+   "posts": [],
+   "bars": [],
+   "nets": [],
+   "planes": []
   }
  }
 }

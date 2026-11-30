@@ -46,7 +46,7 @@ import { BELL_STATIONS, SOLIDS, TREE_SOLIDS, WORLD_BOUNDS } from '../src/game/wo
 import { randomTempleName } from '../src/game/core/names.ts'
 import { ACTION_CODES, MAX_CARS, MAX_MOVES_PER_MESSAGE, MAX_SHORT_ID, decodeBalls, encodeAction, encodeBatch, encodeCars } from '../src/game/net/binaryFrame.ts'
 import { Match, SPORT_ACTIONS } from '../src/game/world/sports/match.ts'
-import { BADMINTON, BASKETBALL, FOOTBALL, VOLLEYBALL } from '../src/game/world/courts.ts'
+import { BADMINTON, BASKETBALL, DODGEBALL, FOOTBALL, VOLLEYBALL } from '../src/game/world/courts.ts'
 import { VOLLEYBALL_BALL } from '../src/game/world/sports/volleyball.ts'
 
 const PROTOCOL_VERSION = 6 // 與 src/game/net/protocol.ts 一致
@@ -111,7 +111,7 @@ const takeChatToken = (p) => takeToken(p, 'chat')
 const OUTFIT_COUNT = 8
 // 演武場佈置：編號 0..ARENA_LAYOUT_COUNT-1（與 protocol.ts 的 ARENA_LAYOUT_COUNT 相同，改時兩邊一起改，固定資料的 arenaLayoutCount 只鎖住 protocol.ts 與 Rust；這裡同樣不能 import protocol.ts）。
 // 只接受在演武場的玩家送的、與目前不同的值；沒人時也保留，重啟歸零。
-const ARENA_LAYOUT_COUNT = 5
+const ARENA_LAYOUT_COUNT = 6
 let arenaLayout = 0
 const validOutfit = (v) => Number.isInteger(v) && v >= 0 && v < OUTFIT_COUNT
 const RESUME_GRACE_MS = 30_000
@@ -703,6 +703,11 @@ const setHold = (p, item) => {
 }
 /** 離開演武場、斷線、比賽結束時清掉 hold。 */
 const clearHold = (p) => setHold(p, 0)
+/** welcome 之後接在 match 後面補送 round（沒有輪流進攻的運動時為 null，不送；時鐘同 runMatchTick）。 */
+const sendRound = (ws) => {
+  const r = match.roundMessage(Date.now())
+  if (r) send(ws, r)
+}
 /** 廣播 match 訊息；比賽變成 off 時（所有結束的路徑都經過這裡）接著清掉所有人的 hold。 */
 const announceMatch = (msg) => {
   broadcast(msg)
@@ -976,6 +981,60 @@ const arenaBotStep = (p, dt) => {
         sportAction(p, 'hit', Math.atan2(-s * 6, (Math.random() - 0.5) * 4 - ball.z * 0.3))
       }
     } else if (!(chaser && onMySide)) rollMiss(b, false, false)
+  } else if (ball && match.layout === 5) {
+    // 躲避球：進攻方撿球、退到內場外 1.5～2.5 m 再丟向最近的防守者；防守方留在內場內閒晃並躲球
+    speed = ARENA_BOT_SPEED
+    const L = DODGEBALL.halfLength
+    const W = DODGEBALL.halfWidth
+    const inner = (x, z) => Math.abs(x) <= L && Math.abs(z) <= W
+    const rm = match.roundMessage(now())
+    const list = decodeBalls(frame)?.balls ?? []
+    if (rm && p.team - 1 === rm.attack) {
+      const sx = p.x < 0 ? -1 : 1
+      const edgeX = sx * (L + 1.5 + (p.n % 3) * 0.5)
+      if (p.hold === 3) {
+        b.heldAt ??= now()
+        tx = edgeX
+        tz = ((p.n % 3) - 1) * 2
+        const foes = [...players.values()].filter((o) => inMatchView(o) && o.team !== p.team && inner(o.x, o.z))
+        const foe = foes.reduce((r, o) => (!r || Math.hypot(o.x - p.x, o.z - p.z) < Math.hypot(r.x - p.x, r.z - p.z) ? o : r), null)
+        // 離內場邊緣至少 1.5 m 才丟；拿太久還沒就位就改為只要在外場就丟（規則 10 秒掉球）
+        if (foe && !inner(p.x, p.z) && Math.abs(p.x) >= L + 1.5 && now() >= b.kickAt && (Math.hypot(tx - p.x, tz - p.z) < 0.6 || now() - b.heldAt > 6000)) {
+          const t = Math.hypot(foe.x - p.x, foe.z - p.z) / 13
+          const dir = Math.atan2(foe.x + (foe.vx ?? 0) * t * 0.5 - p.x, foe.z + (foe.vz ?? 0) * t * 0.5 - p.z)
+          p.heading = dir
+          b.kickAt = now() + 600
+          b.heldAt = undefined
+          sportAction(p, 'shoot', dir)
+        }
+      } else {
+        b.heldAt = undefined
+        const free = list.filter((o) => o.holder === 0xff && o.y < 1.6).sort((a, c) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(c.x - p.x, c.z - p.z))[0]
+        tx = free ? free.x : edgeX
+        tz = free ? free.z : 0
+        if (free && now() >= b.kickAt && Math.hypot(free.x - p.x, free.z - p.z) < 0.9) {
+          b.kickAt = now() + 400
+          sportAction(p, 'grab', 0)
+        }
+      }
+    } else {
+      // 防守方：每 1.5～2.5 秒換一個內場裡的閒晃點；有飛行中的球靠近（4 m 內）就垂直於球來向閃開
+      if (!b.wanderAt || now() >= b.wanderAt) {
+        b.wanderAt = now() + 1500 + Math.random() * 1000
+        b.dx = (Math.random() - 0.5) * 10
+        b.dz = (Math.random() - 0.5) * 6
+      }
+      tx = b.dx
+      tz = b.dz
+      const fly = list.find((o) => o.holder === 0xff && o.y > 0.3 && Math.hypot(o.vx, o.vz) > 3 && Math.hypot(o.x - p.x, o.z - p.z) < 4)
+      // 每個決策只有 35% 反應，免得機器人躲得太好、永遠打不中
+      if (fly && Math.random() < 0.35) {
+        const v = Math.hypot(fly.vx, fly.vz)
+        const side = (fly.x - p.x) * fly.vz - (fly.z - p.z) * fly.vx >= 0 ? 1 : -1
+        tx = Math.max(-5, Math.min(5, p.x - (fly.vz / v) * side * 2))
+        tz = Math.max(-3, Math.min(3, p.z + (fly.vx / v) * side * 2))
+      }
+    }
   } else if (ball) {
     const goalX = p.team === 1 ? -FOOTBALL.goalX : FOOTBALL.goalX
     const gx = goalX - ball.x
@@ -1267,6 +1326,7 @@ wss.on('connection', (ws) => {
         if (welcomeFair() !== null) send(ws, { t: 'fair', open: welcomeFair() })
         if (arenaLayout !== 0) send(ws, { t: 'arena', layout: arenaLayout })
         if (match.on) send(ws, match.message())
+        if (match.on) sendRound(ws)
         return
       }
       const n = allocN()
@@ -1302,6 +1362,7 @@ wss.on('connection', (ws) => {
       if (welcomeFair() !== null) send(ws, { t: 'fair', open: welcomeFair() })
       if (arenaLayout !== 0) send(ws, { t: 'arena', layout: arenaLayout })
       if (match.on) send(ws, match.message())
+      if (match.on) sendRound(ws)
       broadcast({ t: 'join', player: snapshot(me) }, id)
       return
     }
@@ -1389,8 +1450,16 @@ wss.on('connection', (ws) => {
         break
       case 'match': {
         if (me.zone !== 'arena' || typeof m.on !== 'boolean' || m.on === match.on || !takeToken(me, 'fair')) break
+        const err = m.on ? match.startError(arenaLayout, matchViews(Date.now())) : null
+        if (err) {
+          send(ws, { t: 'error', code: err, message: '目前無法開始比賽' })
+          break
+        }
         const msg = m.on ? match.start(arenaLayout, Date.now()) : match.stop()
         if (msg) announceMatch(msg)
+        // 輪流進攻的運動（躲避球）：開賽時接著送第一則 round，倒數才看得到
+        const round = msg && m.on ? match.roundMessage(Date.now()) : null
+        if (round) broadcast(round)
         break
       }
       case 'team':

@@ -4,17 +4,29 @@ import { BALL_DT, ballAtRest } from '../ball.ts'
 import { encodeBalls } from '../../net/binaryFrame.ts'
 import { Badminton, SHUTTLE } from './badminton.ts'
 import { BASKETBALL_BALL, Basketball } from './basketball.ts'
+import { DODGEBALL_BALL, Dodgeball } from './dodgeball.ts'
 import { FOOTBALL_BALL, Football } from './football.ts'
-import type { PlayerView, Sport } from './types.ts'
+import type { PlayerView, RoundState, Sport } from './types.ts'
 import { VOLLEYBALL_BALL, Volleyball } from './volleyball.ts'
 
-/** 佈置編號 → 運動（索引同 world/arena.ts 的 ARENA_LAYOUTS）。null 是還沒有規則的佈置，不能開始比賽。 */
-export const SPORTS: ReadonlyArray<{ key: string; target: number; durationMs: number; create(): Sport; params: typeof FOOTBALL_BALL } | null> = [
+/**
+ * 佈置編號 → 運動（索引同 world/arena.ts 的 ARENA_LAYOUTS）。null 是還沒有規則的佈置，不能開始比賽。
+ * target 0 是沒有獲勝分數、durationMs 0 是沒有時間限制（躲避球由規則自己回報 end）；canStart 回傳不能開始的原因代碼。
+ */
+export const SPORTS: ReadonlyArray<{
+  key: string
+  target: number
+  durationMs: number
+  create(): Sport
+  params: typeof FOOTBALL_BALL
+  canStart?(players: ReadonlyArray<PlayerView>): string | null
+} | null> = [
   null,
   { key: 'football', target: 5, durationMs: 5 * 60_000, create: () => new Football(), params: FOOTBALL_BALL },
   { key: 'badminton', target: 21, durationMs: 10 * 60_000, create: () => new Badminton(), params: SHUTTLE },
   { key: 'basketball', target: 30, durationMs: 10 * 60_000, create: () => new Basketball(), params: BASKETBALL_BALL },
   { key: 'volleyball', target: 25, durationMs: 10 * 60_000, create: () => new Volleyball(), params: VOLLEYBALL_BALL },
+  { key: 'dodgeball', target: 0, durationMs: 0, create: () => new Dodgeball(), params: DODGEBALL_BALL, canStart: Dodgeball.canStart },
 ]
 /** 運動動作：走比賽規則而不是一般動作的轉送，另有自己的限速（每秒 4 則、突發 4 則）。 */
 export const SPORT_ACTIONS: ReadonlyArray<string> = ['kick', 'hit', 'shoot', 'grab']
@@ -27,7 +39,15 @@ const MAX_CATCH_UP = 6
 export type MatchMsg = { t: 'match'; on: boolean; layout: number; score: [number, number]; endsAt?: number; winner?: number }
 /** 某位玩家手上的東西變了（規則回報；主機要記到玩家身上，進快照）。 */
 export type HoldMsg = { t: 'hold'; id: string; item: number }
+/** 輪次的狀態（躲避球）：at 是送出的時刻、countdownEndsAt 是倒數結束的時刻（都是 now 的時基），不是 countdown 時為 null。 */
+export type RoundMsg = { t: 'round'; at: number; countdownEndsAt: number | null } & Omit<RoundState, 'countdownMs'>
 export type ScoreMsg = { t: 'score'; score: [number, number]; side: number; by?: string; target?: string; reason: string }
+
+function toRoundMsg(r: RoundState, now: number): RoundMsg {
+  const { countdownMs, ...rest } = r
+  const at = Math.floor(now)
+  return { ...rest, t: 'round', at, countdownEndsAt: r.phase === 'countdown' ? at + countdownMs : null }
+}
 
 export class Match {
   on = false
@@ -52,7 +72,18 @@ export class Match {
     }
   }
 
-  /** 開始比賽：佈置沒有規則或已經在比賽中回傳 null。 */
+  /** 這個佈置現在不能開始比賽的原因代碼（例如躲避球的 need_teams）；可以開始、或本來就沒有規則為 null。players 同 tick。 */
+  startError(layout: number, players: ReadonlyArray<PlayerView>): string | null {
+    return SPORTS[layout]?.canStart?.(players) ?? null
+  }
+
+  /** 目前的 round 訊息（輪流進攻的運動進行中才有；welcome 之後接在 match 後面補送）。 */
+  roundMessage(now: number): RoundMsg | null {
+    const r = this.sport?.round?.()
+    return r ? toRoundMsg(r, now) : null
+  }
+
+  /** 開始比賽：佈置沒有規則或已經在比賽中回傳 null。呼叫前先以 startError 檢查。 */
   start(layout: number, now: number): MatchMsg | null {
     const def = SPORTS[layout]
     if (this.on || !def) return null
@@ -78,8 +109,8 @@ export class Match {
    * 推進到 now。players 是規則看得到的玩家（依 n 排序），arenaOnline 是演武場的在線人數。
    * 回傳要廣播給全房的訊息，以及這次要不要送球的幀（動的時候 30 Hz、靜止或凍結 2 Hz）。
    */
-  tick(now: number, players: ReadonlyArray<PlayerView>, arenaOnline: number): { msgs: Array<MatchMsg | ScoreMsg | HoldMsg>; sendBalls: boolean } {
-    const msgs: Array<MatchMsg | ScoreMsg | HoldMsg> = []
+  tick(now: number, players: ReadonlyArray<PlayerView>, arenaOnline: number): { msgs: Array<MatchMsg | ScoreMsg | HoldMsg | RoundMsg>; sendBalls: boolean } {
+    const msgs: Array<MatchMsg | ScoreMsg | HoldMsg | RoundMsg> = []
     if (!this.on || !this.sport) return { msgs, sendBalls: false }
     if (arenaOnline > 0) this.emptySince = now
     else if (now - this.emptySince >= EMPTY_STOP_MS) return { msgs: [this.stop()!], sendBalls: false }
@@ -98,10 +129,18 @@ export class Match {
           msgs.push(o)
           continue
         }
+        if (o.t === 'round') {
+          msgs.push(toRoundMsg(o, now))
+          continue
+        }
+        if (o.t === 'end') {
+          msgs.push(this.stop(o.winner)!)
+          return { msgs, sendBalls: false }
+        }
         const total = this.score[o.side]! + (o.points ?? 1)
         this.score[o.side] = total > 255 ? 255 : total
         msgs.push({ t: 'score', score: [this.score[0], this.score[1]], side: o.side, ...(o.by ? { by: o.by } : {}), ...(o.target ? { target: o.target } : {}), reason: o.reason })
-        if (this.score[o.side]! >= def.target) {
+        if (def.target && this.score[o.side]! >= def.target) {
           msgs.push(this.stop(o.side)!)
           return { msgs, sendBalls: false }
         }

@@ -281,6 +281,7 @@ fn kind(m: &ServerMessage) -> &'static str {
         ServerMessage::Balls { .. } => "balls",
         ServerMessage::Team { .. } => "team",
         ServerMessage::Hold { .. } => "hold",
+        ServerMessage::Round { .. } => "round",
     }
 }
 fn kinds(messages: &[ServerMessage]) -> Vec<&'static str> {
@@ -3080,5 +3081,222 @@ fn basketball_room_scores_two_and_three_point_shots() {
         assert!(
             matches!(scores.as_slice(),[ServerMessage::Score{score,side:0,by:Some(id),reason,..}] if *score==[points,0] && id==&w.id && reason==&format!("basket{points}"))
         );
+    }
+}
+
+/// 龍虎各一人在演武場，第三人在庭院旁觀。
+fn dodgeball_room(now: Instant) -> (Room, Vec<Who>, Vec<mpsc::Receiver<ServerMessage>>) {
+    let (mut room, who, mut rx) = bell_crew(now, 3);
+    room.created = now;
+    room.config.session_clock = SessionClock::Fixed { base_ms: 1000. };
+    for (w, team, x) in [(&who[0], 1, 7.5), (&who[1], 2, -7.5)] {
+        let p = room.live(w).unwrap();
+        p.zone = &world::ARENA;
+        (p.x, p.z, p.team) = (x, 0., team);
+    }
+    room.set_arena(&who[0], 5, now);
+    for r in &mut rx {
+        assert!(
+            r.try_recv()
+                .is_ok_and(|m| matches!(m, ServerMessage::Welcome { .. }))
+        );
+        assert!(matches!(
+            r.try_recv(),
+            Ok(ServerMessage::Arena { layout: 5 })
+        ));
+    }
+    (room, who, rx)
+}
+
+#[test]
+fn dodgeball_start_checks_tick_players_and_announces_to_every_zone() {
+    let now = Instant::now();
+    let (mut room, who, mut rx) = dodgeball_room(now);
+    for (zone, riding) in [(&world::COURTYARD, None), (&world::ARENA, Some(0))] {
+        let p = room.live(&who[1]).unwrap();
+        p.zone = zone;
+        p.riding = riding;
+        room.set_match(&who[0], true, now);
+        assert!(!room.game.on());
+        assert!(
+            matches!(rx[0].try_recv(), Ok(ServerMessage::Error { code, .. }) if code == "need_teams")
+        );
+        assert!(rx.iter_mut().all(|r| r.try_recv().is_err()));
+    }
+    room.live(&who[1]).unwrap().riding = None;
+    room.set_match(&who[0], true, now);
+    for r in &mut rx {
+        assert!(matches!(
+            r.try_recv(),
+            Ok(ServerMessage::Match {
+                layout: 5,
+                on: true,
+                ends_at: None,
+                ..
+            })
+        ));
+        assert!(
+            matches!(r.try_recv(), Ok(ServerMessage::Round { data, at:1000, countdown_ends_at:Some(4000) }) if data.no==1 && data.attack==0)
+        );
+    }
+}
+
+#[test]
+fn dodgeball_join_resume_and_holder_departure() {
+    for disconnect in [false, true] {
+        let now = Instant::now();
+        let (mut room, who, mut rx) = dodgeball_room(now);
+        let w = &who[0];
+        room.set_match(w, true, now);
+        room.action(w, "grab".into(), "grab".into(), Some(0.), now);
+        let t = now + Duration::from_millis(50);
+        room.tick_match(t);
+        let token = room.players[&w.id].token.clone();
+        let (tx, mut joined) = mpsc::channel(16);
+        room.join("訪客".into(), AuthKind::Guest, 0, tx, t).unwrap();
+        let check_welcome = |r: &mut mpsc::Receiver<ServerMessage>, hold| {
+            assert!(
+                matches!(r.try_recv(),Ok(ServerMessage::Welcome{players,..}) if players.iter().any(|p|p.id==w.id && p.hold==hold))
+            );
+            assert!(matches!(
+                r.try_recv(),
+                Ok(ServerMessage::Arena { layout: 5 })
+            ));
+            assert!(matches!(
+                r.try_recv(),
+                Ok(ServerMessage::Match { on: true, .. })
+            ));
+            assert!(matches!(
+                r.try_recv(),
+                Ok(ServerMessage::Round {
+                    at: 1050,
+                    countdown_ends_at: Some(4000),
+                    ..
+                })
+            ));
+        };
+        check_welcome(&mut joined, 3);
+        if disconnect {
+            room.detach(&w.id, t);
+            let (tx, mut back) = mpsc::channel(16);
+            let w = room
+                .resume(&token, "P0".into(), AuthKind::Guest, None, tx, t)
+                .unwrap();
+            check_welcome(&mut back, 0);
+            room.set_team(&w, 1, t);
+            room.action(&w, "throw".into(), "shoot".into(), Some(0.), t);
+            assert!(
+                std::iter::from_fn(|| back.try_recv().ok())
+                    .any(|m| matches!(m,ServerMessage::Ack{reason:Some(r),..} if r=="no_ball"))
+            );
+        } else {
+            let p = room.live(w).unwrap();
+            (p.x, p.z) = (0., -11.8);
+            room.switch_zone(w, "courtyard", t);
+        }
+        assert_eq!(room.players[&w.id].hold, 0);
+        for r in &mut rx[1..] {
+            let holds: Vec<_> = std::iter::from_fn(|| r.try_recv().ok())
+                .filter_map(|m| match m {
+                    ServerMessage::Hold { id, item } if id == w.id => Some(item),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(holds, [3, 0]);
+        }
+    }
+}
+
+#[test]
+fn dodgeball_broadcasts_hit_target_and_final_round_before_match_and_hold_clear() {
+    let now = Instant::now();
+    let (mut room, who, mut rx) = dodgeball_room(now);
+    room.live(&who[1]).unwrap().x = 0.;
+    room.set_match(&who[0], true, now);
+    let mut hit = false;
+    let mut held = false;
+    for step in 1u64..6000 {
+        let t = now + Duration::from_millis((step * 1000).div_ceil(60));
+        if step == 181 {
+            room.action(&who[0], "take".into(), "grab".into(), Some(0.), t);
+        } else if step == 182 {
+            room.action(&who[0], "throw".into(), "shoot".into(), Some(-PI / 2.), t);
+        }
+        room.tick_match(t);
+        let messages: Vec<Vec<_>> = rx
+            .iter_mut()
+            .map(|r| std::iter::from_fn(|| r.try_recv().ok()).collect())
+            .collect();
+        if !hit
+            && messages[2]
+                .iter()
+                .any(|m| matches!(m, ServerMessage::Score { .. }))
+        {
+            for msgs in &messages {
+                assert!(msgs.iter().any(|m|matches!(m,ServerMessage::Score{target:Some(target),by:Some(by),reason,side:0,..} if target==&who[1].id && by==&who[0].id && reason=="hit")));
+            }
+            hit = true;
+            room.live(&who[1]).unwrap().x = -7.5;
+        }
+        if !held
+            && messages[2]
+                .iter()
+                .any(|m| matches!(m, ServerMessage::Score { score: [10, 9], .. }))
+        {
+            room.action(&who[1], "take".into(), "grab".into(), Some(0.), t);
+            held = true;
+        }
+        if !room.game.on() {
+            assert!(hit && held);
+            for msgs in messages {
+                assert!(
+                    matches!(msgs.as_slice(),[ServerMessage::Score{score:[10,10],..},ServerMessage::Round{data,..},ServerMessage::Match{on:false,..},ServerMessage::Hold{id,item:0}] if data.no==2 && data.times.iter().all(Option::is_some) && id==&who[1].id)
+                );
+            }
+            return;
+        }
+    }
+    panic!("躲避球未結束");
+}
+
+#[test]
+fn dodgeball_round_replay_handles_full_queues_and_a_room_resuming_at_once() {
+    let now = Instant::now();
+    let (mut room, who, _rx) = dodgeball_room(now);
+    room.set_match(&who[0], true, now);
+    // welcome、arena、match 已填滿佇列，round 無法送達時加入失敗。
+    let (tx, _slow) = mpsc::channel(3);
+    assert!(
+        room.join("慢速".into(), AuthKind::Guest, 0, tx, now)
+            .is_none()
+    );
+    let mut links = Vec::new();
+    while room.players.len() < MAX_ROOM_CAPACITY {
+        let (tx, rx) = mpsc::channel(8);
+        room.join("觀眾".into(), AuthKind::Guest, 0, tx, now)
+            .unwrap();
+        links.push(rx);
+    }
+    let identities: Vec<_> = room
+        .players
+        .values()
+        .map(|p| (p.id.clone(), p.token.clone(), p.name.clone()))
+        .collect();
+    for (id, _, _) in &identities {
+        room.detach(id, now);
+    }
+    let t = now + Duration::from_millis(200);
+    room.tick_match(t);
+    for (id, token, name) in identities {
+        let (tx, mut rx) = mpsc::channel(8);
+        assert_eq!(
+            room.resume(&token, name, AuthKind::Guest, None, tx, t)
+                .unwrap()
+                .id,
+            id
+        );
+        let messages: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert_eq!(kinds(&messages), ["welcome", "arena", "match", "round"]);
+        links.push(rx);
     }
 }

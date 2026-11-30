@@ -12,6 +12,7 @@ struct Balls {
     shuttle: BallParams,
     volleyball: BallParams,
     basketball: BallParams,
+    dodgeball: BallParams,
 }
 static PARAMS: LazyLock<Balls> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../shared/balls.json")).expect("shared/balls.json")
@@ -272,5 +273,25 @@ pub(crate) fn basketball_court() -> &'static Court {
             })
             .into(),
     });
+    &COURT
+}
+
+pub(super) const INNER_HALF_LENGTH: f64 = 6.;
+pub(super) const INNER_HALF_WIDTH: f64 = 4.;
+pub(super) const DODGEBALL_X: f64 = 7.5;
+pub(crate) fn dodgeball_params() -> &'static BallParams {
+    &PARAMS.dodgeball
+}
+pub(crate) fn dodgeball_court() -> &'static Court {
+    static COURT: Court = Court {
+        bounds: ARENA_BOUNDS,
+        ceiling: 8.,
+        posts: vec![],
+        bars: vec![],
+        nets: vec![],
+        planes: vec![],
+        rings: vec![],
+        boxes: vec![],
+    };
     &COURT
 }

@@ -690,6 +690,7 @@ describe('共用固定資料 badminton-script.json', () => {
         p.z += p.vz / 60
       }
       for (const o of f.step(players)) {
+        if (o.t !== 'hold' && o.t !== 'score') continue
         outcomes.push(o.t === 'hold' ? { step, t: 'hold', id: o.id, item: o.item } : { step, t: 'score', side: o.side, by: o.by ?? null, reason: o.reason })
       }
       if (step % 30 === 29) {

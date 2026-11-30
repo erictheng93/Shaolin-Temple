@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 struct Case<'a> {
     name: String,
     steps: usize,
+    #[serde(rename = "sampleEvery")]
+    sample_every: Option<usize>,
     #[serde(borrow)]
     players: Vec<PlayerView<'a>>,
     script: Vec<Command<'a>>,
@@ -55,6 +57,11 @@ fn basketball_matches_shared_scripts() {
     replay(include_str!("../../tests/basketball-script.json"), 3);
 }
 
+#[test]
+fn dodgeball_matches_shared_scripts() {
+    replay(include_str!("../../tests/dodgeball-script.json"), 5);
+}
+
 fn replay(data: &str, layout: u8) {
     #[derive(Deserialize)]
     struct Fixture<'a> {
@@ -66,17 +73,21 @@ fn replay(data: &str, layout: u8) {
     for Case {
         name,
         steps,
+        sample_every,
         mut players,
-        script,
+        mut script,
         expected,
     } in file.cases
     {
+        let sample_every = sample_every.unwrap_or(30);
         let draws = std::cell::RefCell::new(Vec::new().into_iter());
         let (mut sport, _) =
             Sport::for_layout(layout, || draws.borrow_mut().next().unwrap_or(0.5)).unwrap();
         let mut acks = Vec::new();
         let mut outcomes = Vec::new();
         let mut samples = expected["samples"].as_array().unwrap().iter();
+        // 同一步的命令維持原順序；固定資料允許不同步數交錯排列。
+        script.sort_by_key(|cmd| cmd.at);
         let mut script = script.into_iter().peekable();
         for step in 0..steps {
             while let Some(command) = script.next_if(|command| command.at == step) {
@@ -102,6 +113,9 @@ fn replay(data: &str, layout: u8) {
                 let value = match outcome {
                     Outcome::Score(goal) => {
                         let mut value = json!({"step": step, "side": goal.side, "by": goal.by, "reason": goal.reason});
+                        if let Some(target) = goal.target {
+                            value["target"] = json!(target);
+                        }
                         if let Some(points) = goal.points {
                             value["points"] = json!(points);
                         }
@@ -110,24 +124,24 @@ fn replay(data: &str, layout: u8) {
                         }
                         value
                     }
+                    Outcome::End(winner) => json!({"t":"end","step":step,"winner":winner}),
+                    Outcome::Round(r) => {
+                        let mut value = json!(r.data);
+                        value["t"] = json!("round");
+                        value["step"] = json!(step);
+                        value["countdownMs"] = json!(r.countdown_ms);
+                        value
+                    }
                     Outcome::Hold { id, item } => {
                         json!({"step": step, "t": "hold", "id": id, "item": item})
                     }
                 };
                 outcomes.push(value);
             }
-            if step % 30 == 29 {
+            if (step + 1).is_multiple_of(sample_every) {
                 let sample = samples.next().unwrap();
                 assert_eq!(sample["step"], step, "{name}");
-                let ball = sport.snapshot();
-                if matches!(sport, Sport::Basketball(_)) {
-                    assert_eq!(sample["holder"], ball.holder, "{name}");
-                } else {
-                    assert_eq!(sample["frozen"], ball.frozen, "{name}");
-                }
-                near(ball.x, &sample["x"], &name);
-                near(ball.y, &sample["y"], &name);
-                near(ball.z, &sample["z"], &name);
+                check_balls(&sport, sample, false, &name);
             }
         }
         assert!(
@@ -136,21 +150,46 @@ fn replay(data: &str, layout: u8) {
         );
         assert_eq!(json!(acks), expected["acks"], "{name}");
         assert_eq!(json!(outcomes), expected["outcomes"], "{name}");
-        let want = &expected["ball"];
-        let b = sport.snapshot();
-        if matches!(sport, Sport::Basketball(_)) {
+        check_balls(&sport, &expected, true, &name);
+    }
+}
+
+fn check_balls<R: FnMut() -> f64>(
+    sport: &Sport<R>,
+    expected: &Value,
+    final_state: bool,
+    name: &str,
+) {
+    let multi = matches!(sport, Sport::Dodgeball(_));
+    if multi {
+        assert_eq!(
+            expected["balls"].as_array().unwrap().len(),
+            sport.ball_count(),
+            "{name}"
+        );
+    }
+    for id in 0..sport.ball_count() {
+        let b = sport.snapshot(id);
+        let want = if multi {
+            &expected["balls"][id]
+        } else if final_state {
+            &expected["ball"]
+        } else {
+            expected
+        };
+        if multi || matches!(sport, Sport::Basketball(_)) {
             assert_eq!(want["holder"], b.holder, "{name}");
         }
-        assert_eq!(want["frozen"], b.frozen, "{name}");
-        for (key, value) in [
-            ("x", b.x),
-            ("y", b.y),
-            ("z", b.z),
-            ("vx", b.vx),
-            ("vy", b.vy),
-            ("vz", b.vz),
-        ] {
-            near(value, &want[key], &name);
+        if final_state || !(multi || matches!(sport, Sport::Basketball(_))) {
+            assert_eq!(want["frozen"], b.frozen, "{name}");
+        }
+        for (key, value) in [("x", b.x), ("y", b.y), ("z", b.z)] {
+            near(value, &want[key], name);
+        }
+        if final_state {
+            for (key, value) in [("vx", b.vx), ("vy", b.vy), ("vz", b.vz)] {
+                near(value, &want[key], name);
+            }
         }
     }
 }

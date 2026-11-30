@@ -28,6 +28,7 @@ export function setup(mod: GameplayModule = worshipModule) {
   const sport: { current: string | null; aimDir: number; holding: number; nearRack: boolean; nearBall: boolean; team: number } = { current: null, aimDir: 0, holding: 0, nearRack: false, nearBall: false, team: 0 }
   /** retimeAction 的呼叫紀錄。 */
   const retimed: Array<{ playerId: string; actionId: string; startedAt: number }> = []
+  const toasts: string[] = []
   const api: GameplayApi = {
     actions,
     animations: anim,
@@ -42,6 +43,7 @@ export function setup(mod: GameplayModule = worshipModule) {
       },
     },
     events,
+    toast: (text) => toasts.push(text),
     setStat: (key, _label, value) => (value === null ? stats.delete(key) : stats.set(key, value)),
     scene: {
       swingBell: (strength = 1) => {
@@ -63,7 +65,7 @@ export function setup(mod: GameplayModule = worshipModule) {
     sport: { current: () => sport.current, aimDir: () => sport.aimDir, holding: () => sport.holding, nearRack: () => sport.nearRack, nearBall: () => sport.nearBall, team: () => sport.team },
   }
   const uninstall = mod.install(api)
-  return { anim, actions, events, sfx, stats, offered, positions, played, swings, swingStrengths, strikes, clock, retimed, sport, uninstall }
+  return { anim, actions, events, sfx, stats, offered, positions, played, swings, swingStrengths, strikes, clock, retimed, sport, toasts, uninstall }
 }
 
 export const pose = (anim: AnimationSystem, clip: string, duration: number, p: number) => {

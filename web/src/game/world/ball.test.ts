@@ -2,9 +2,10 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { BALL_DT, ballAtRest, stepBall, type Ball, type BallParams, type Court, type StepEvents } from './ball'
-import { BADMINTON_COURT, BASKETBALL_COURT, FOOTBALL_COURT, VOLLEYBALL_COURT } from './courts'
+import { BADMINTON_COURT, BASKETBALL_COURT, DODGEBALL_COURT, FOOTBALL_COURT, VOLLEYBALL_COURT } from './courts'
 import { SHUTTLE } from './sports/badminton'
 import { BASKETBALL_BALL } from './sports/basketball'
+import { DODGEBALL_BALL } from './sports/dodgeball'
 import { FOOTBALL_BALL } from './sports/football'
 import { VOLLEYBALL_BALL } from './sports/volleyball'
 
@@ -137,7 +138,7 @@ describe('stepBall：籃框與籃板', () => {
 interface Case {
   name: string
   /** 省略視為 football。 */
-  kind?: 'football' | 'shuttle' | 'volleyball' | 'basketball'
+  kind?: 'football' | 'shuttle' | 'volleyball' | 'basketball' | 'dodgeball'
   ball: Ball
   steps: number
   expected?: { ball: Ball; events: Array<StepEvents & { step: number }> }
@@ -149,25 +150,34 @@ describe('共用固定資料 ball-script.json', () => {
   const play = (c: Case) => {
     const ball = { ...c.ball }
     const [params, court] =
-      c.kind === 'shuttle' ? [SHUTTLE, BADMINTON_COURT] : c.kind === 'volleyball' ? [VOLLEYBALL_BALL, VOLLEYBALL_COURT] : c.kind === 'basketball' ? [BASKETBALL_BALL, BASKETBALL_COURT] : [FOOTBALL_BALL, FOOTBALL_COURT]
+      c.kind === 'shuttle'
+        ? [SHUTTLE, BADMINTON_COURT]
+        : c.kind === 'volleyball'
+          ? [VOLLEYBALL_BALL, VOLLEYBALL_COURT]
+          : c.kind === 'basketball'
+            ? [BASKETBALL_BALL, BASKETBALL_COURT]
+            : c.kind === 'dodgeball'
+              ? [DODGEBALL_BALL, DODGEBALL_COURT]
+              : [FOOTBALL_BALL, FOOTBALL_COURT]
     return { events: run(ball, c.steps, params, court), ball }
   }
   if (process.env.UPDATE_FIXTURES === '1') {
     it('寫回預期結果', () => {
-      file.params = { football: FOOTBALL_BALL, shuttle: SHUTTLE, volleyball: VOLLEYBALL_BALL, basketball: BASKETBALL_BALL }
-      file.court = { football: FOOTBALL_COURT, badminton: BADMINTON_COURT, volleyball: VOLLEYBALL_COURT, basketball: BASKETBALL_COURT }
+      file.params = { football: FOOTBALL_BALL, shuttle: SHUTTLE, volleyball: VOLLEYBALL_BALL, basketball: BASKETBALL_BALL, dodgeball: DODGEBALL_BALL }
+      file.court = { football: FOOTBALL_COURT, badminton: BADMINTON_COURT, volleyball: VOLLEYBALL_COURT, basketball: BASKETBALL_COURT, dodgeball: DODGEBALL_COURT }
       for (const c of file.cases) c.expected = play(c)
       writeFileSync(FIXTURE, JSON.stringify(file, null, 1) + '\n')
     })
     return
   }
   it('參數與場地和程式裡的相同（Rust 也比對自己的常數）', () => {
-    expect(file.params).toEqual({ football: FOOTBALL_BALL, shuttle: SHUTTLE, volleyball: VOLLEYBALL_BALL, basketball: BASKETBALL_BALL })
-    expect(file.court).toEqual(JSON.parse(JSON.stringify({ football: FOOTBALL_COURT, badminton: BADMINTON_COURT, volleyball: VOLLEYBALL_COURT, basketball: BASKETBALL_COURT })))
+    expect(file.params).toEqual({ football: FOOTBALL_BALL, shuttle: SHUTTLE, volleyball: VOLLEYBALL_BALL, basketball: BASKETBALL_BALL, dodgeball: DODGEBALL_BALL })
+    expect(file.court).toEqual(JSON.parse(JSON.stringify({ football: FOOTBALL_COURT, badminton: BADMINTON_COURT, volleyball: VOLLEYBALL_COURT, basketball: BASKETBALL_COURT, dodgeball: DODGEBALL_COURT })))
     expect(file.cases.length).toBeGreaterThanOrEqual(8)
     expect(file.cases.filter((c) => c.kind === 'shuttle').length).toBeGreaterThanOrEqual(6)
     expect(file.cases.filter((c) => c.kind === 'volleyball').length).toBeGreaterThanOrEqual(5)
     expect(file.cases.filter((c) => c.kind === 'basketball').length).toBeGreaterThanOrEqual(10)
+    expect(file.cases.filter((c) => c.kind === 'dodgeball').length).toBeGreaterThanOrEqual(5)
     // 籃框與籃板的事件都要鎖住：進籃（兩個框）、碰框、碰板
     const evs = file.cases.flatMap((c) => c.expected!.events)
     expect(new Set(evs.map((e) => e.ringDown).filter((x) => x !== undefined))).toEqual(new Set([0, 1]))

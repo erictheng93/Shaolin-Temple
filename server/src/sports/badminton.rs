@@ -76,6 +76,7 @@ impl Badminton {
         self.server = side;
         self.trail.clear();
         Outcome::Score(Goal {
+            target: None,
             side,
             by,
             reason,
