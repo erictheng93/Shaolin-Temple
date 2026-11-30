@@ -109,8 +109,8 @@ pub enum ClientMessage {
 
 pub const TEAM_COUNT: u8 = 3;
 
-/// 演武場佈置數量（空場、足球、羽球、籃球、排球）。與前端 `ARENA_LAYOUT_COUNT` 相同，由固定資料 `tests/protocol-v6.json` 的 `arenaLayoutCount` 鎖住。
-pub const ARENA_LAYOUT_COUNT: u8 = 5;
+/// 演武場佈置數量（空場、足球、羽球、籃球、排球、躲避球）。與前端 `ARENA_LAYOUT_COUNT` 相同，由固定資料 `tests/protocol-v6.json` 的 `arenaLayoutCount` 鎖住。
+pub const ARENA_LAYOUT_COUNT: u8 = 6;
 
 /// 碰碰車種類數量（4 款）。由固定資料 `tests/protocol-v6.json` 的 `kindCount` 鎖住。
 pub const KIND_COUNT: u8 = 4;
@@ -261,6 +261,35 @@ impl From<crate::vehicles::world::CarState> for CarState {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RoundPhase {
+    Countdown,
+    Live,
+    Waiting,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoundData {
+    #[serde(deserialize_with = "deserialize_round_no")]
+    pub no: u8,
+    #[serde(deserialize_with = "deserialize_side")]
+    pub attack: u8,
+    pub phase: RoundPhase,
+    pub hits: u8,
+    pub goal: u8,
+    pub elapsed_ms: u32,
+    pub times: [Option<u32>; 2],
+    pub goals: [Option<u8>; 2],
+}
+fn deserialize_round_no<'de, D: serde::Deserializer<'de>>(de: D) -> Result<u8, D::Error> {
+    match u8::deserialize(de)? {
+        n @ 1..=2 => Ok(n),
+        _ => Err(serde::de::Error::custom("round must be 1 or 2")),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ServerMessage {
@@ -387,6 +416,13 @@ pub enum ServerMessage {
         ends_at: Option<u64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         winner: Option<u8>,
+    },
+    Round {
+        #[serde(flatten)]
+        data: RoundData,
+        at: u64,
+        #[serde(deserialize_with = "Option::deserialize")]
+        countdown_ends_at: Option<u64>,
     },
     Score {
         score: [u8; 2],

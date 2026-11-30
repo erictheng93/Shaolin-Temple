@@ -143,6 +143,7 @@ impl Football {
             self.goal_left = 120;
             self.trail.clear();
             return Some(Goal {
+                target: None,
                 side,
                 by,
                 reason,

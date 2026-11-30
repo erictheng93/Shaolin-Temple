@@ -177,6 +177,7 @@ impl<R: FnMut() -> f64> Basketball<R> {
             let side = u8::from(ring == 0);
             if let Some(shooter) = self.shooter.take().filter(|s| s.team == side + 1) {
                 out.push(Outcome::Score(Goal {
+                    target: None,
                     side,
                     by: Some(shooter.id),
                     reason: if shooter.points == 3 {

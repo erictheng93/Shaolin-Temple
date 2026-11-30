@@ -3,7 +3,9 @@ mod badminton;
 mod basketball;
 use basketball::Basketball;
 pub(crate) mod court;
+mod dodgeball;
 mod football;
+use dodgeball::{Dodgeball, RoundState};
 mod volleyball;
 
 use crate::{
@@ -11,7 +13,9 @@ use crate::{
     protocol::{BallState, ServerMessage},
 };
 use badminton::Badminton;
-use court::{basketball_params, football_params, shuttle_params, volleyball_params};
+use court::{
+    basketball_params, dodgeball_params, football_params, shuttle_params, volleyball_params,
+};
 use football::Football;
 use volleyball::Volleyball;
 
@@ -35,11 +39,14 @@ pub(super) struct Goal {
     pub by: Option<String>,
     pub reason: &'static str,
     pub points: Option<u8>,
+    pub target: Option<String>,
 }
 
 #[derive(Debug)]
 enum Outcome {
     Score(Goal),
+    Round(RoundState),
+    End(u8),
     Hold { id: String, item: u8 },
 }
 
@@ -47,6 +54,7 @@ enum Outcome {
 enum Sport<R = fn() -> f64> {
     Basketball(Basketball<R>),
     Football(Football),
+    Dodgeball(Box<Dodgeball>),
     Badminton(Badminton),
     Volleyball(Volleyball),
 }
@@ -58,6 +66,7 @@ impl<R: FnMut() -> f64> Sport<R> {
             2 => (Self::Badminton(Badminton::default()), 600_000),
             3 => (Self::Basketball(Basketball::new(random)), 600_000),
             4 => (Self::Volleyball(Volleyball::default()), 600_000),
+            5 => (Self::Dodgeball(Box::default()), 0),
             _ => return None,
         })
     }
@@ -65,23 +74,37 @@ impl<R: FnMut() -> f64> Sport<R> {
         match self {
             Self::Basketball(_) => 30,
             Self::Football(_) => 5,
+            Self::Dodgeball(_) => 0,
             Self::Badminton(_) => 21,
             Self::Volleyball(_) => 25,
         }
     }
 
-    fn ball(&self) -> (&Ball, bool, &BallParams) {
+    fn ball_count(&self) -> usize {
+        if let Self::Dodgeball(d) = self {
+            d.balls.len()
+        } else {
+            1
+        }
+    }
+
+    fn ball(&self, id: usize) -> (&Ball, bool, u8, &BallParams) {
         match self {
-            Self::Basketball(b) => (&b.ball, false, basketball_params()),
-            Self::Football(f) => (&f.ball, f.frozen(), football_params()),
-            Self::Badminton(b) => (&b.ball, b.frozen(), shuttle_params()),
-            Self::Volleyball(v) => (&v.ball, v.frozen(), volleyball_params()),
+            Self::Basketball(b) => (&b.ball, false, b.holder_n(), basketball_params()),
+            Self::Football(f) => (&f.ball, f.frozen(), 0xff, football_params()),
+            Self::Badminton(b) => (&b.ball, b.frozen(), 0xff, shuttle_params()),
+            Self::Volleyball(v) => (&v.ball, v.frozen(), 0xff, volleyball_params()),
+            Self::Dodgeball(d) => {
+                let b = &d.balls[id];
+                (&b.ball, false, b.holder_n(), dodgeball_params())
+            }
         }
     }
 
     fn action(&mut self, who: &PlayerView, action: &str, dir: f64) -> Result<(), &'static str> {
         match self {
             Self::Basketball(b) => b.action(who, action, dir),
+            Self::Dodgeball(d) => d.action(who, action, dir),
             Self::Football(f) => f.action(who, action, dir),
             Self::Badminton(b) => b.action(who, action, dir),
             Self::Volleyball(v) => v.action(who, action, dir),
@@ -90,23 +113,17 @@ impl<R: FnMut() -> f64> Sport<R> {
     fn step(&mut self, players: &[PlayerView]) -> Vec<Outcome> {
         match self {
             Self::Basketball(b) => b.step(players),
+            Self::Dodgeball(d) => d.step(players),
             Self::Football(f) => f.step(players).map(Outcome::Score).into_iter().collect(),
             Self::Badminton(b) => b.step(players),
             Self::Volleyball(v) => v.step(players),
         }
     }
-    fn holder(&self) -> u8 {
-        match self {
-            Self::Basketball(b) => b.holder_n(),
-            _ => 0xff,
-        }
-    }
-
-    pub fn snapshot(&self) -> BallState {
-        let (b, frozen, _) = self.ball();
+    fn snapshot(&self, id: usize) -> BallState {
+        let (b, frozen, holder, _) = self.ball(id);
         BallState {
-            id: 0,
-            holder: self.holder(),
+            id: id as u8,
+            holder,
             frozen,
             x: b.x,
             y: b.y,
@@ -138,7 +155,7 @@ pub struct Match {
     sport: Option<Sport>,
     layout: u8,
     score: [u8; 2],
-    ends_at: u64,
+    ends_at: Option<u64>,
     last_online: u64,
     // 單位為 1/60 毫秒，每 1000 單位恰好一步，不累積浮點誤差。
     sim_time: u64,
@@ -155,13 +172,24 @@ impl Match {
             on: self.on(),
             layout: self.layout,
             score: self.score,
-            ends_at: self.on().then_some(self.ends_at),
+            ends_at: self.ends_at.filter(|_| self.on()),
             winner,
         }
     }
 
     pub fn message(&self) -> ServerMessage {
         self.state(None)
+    }
+
+    pub fn start_error(layout: u8, players: &[PlayerView]) -> Option<&'static str> {
+        (layout == 5 && !Dodgeball::ready(players)).then_some("need_teams")
+    }
+
+    pub fn round_message(&self, now: u64) -> Option<ServerMessage> {
+        match self.sport.as_ref()? {
+            Sport::Dodgeball(d) => Some(d.round().message(now)),
+            _ => None,
+        }
     }
 
     pub fn start(&mut self, layout: u8, now: u64) -> Option<ServerMessage> {
@@ -173,7 +201,7 @@ impl Match {
             sport: Some(sport),
             layout,
             score: [0, 0],
-            ends_at: now.saturating_add(duration),
+            ends_at: (duration != 0).then(|| now.saturating_add(duration)),
             last_online: now,
             sim_time: now.saturating_mul(60),
             steps: 0,
@@ -197,6 +225,7 @@ impl Match {
         match &mut self.sport {
             Some(Sport::Badminton(sport)) => sport.remove_player(id),
             Some(Sport::Basketball(sport)) => sport.remove_player(id),
+            Some(Sport::Dodgeball(sport)) => sport.remove_player(id),
             _ => {}
         }
     }
@@ -230,6 +259,15 @@ impl Match {
             for outcome in sport.step(players) {
                 let goal = match outcome {
                     Outcome::Score(goal) => goal,
+                    Outcome::Round(round) => {
+                        msgs.push(round.message(now));
+                        continue;
+                    }
+                    Outcome::End(winner) => {
+                        msgs.extend(self.stop(Some(winner)));
+                        return (msgs, false);
+                    }
+
                     Outcome::Hold { id, item } => {
                         msgs.push(ServerMessage::Hold { id, item });
                         continue;
@@ -242,18 +280,20 @@ impl Match {
                     side: goal.side,
                     by: goal.by,
                     reason: goal.reason.into(),
-                    target: None,
+                    target: goal.target,
                 });
-                if self.score[side] >= sport.target() {
+                if sport.target() != 0 && self.score[side] >= sport.target() {
                     msgs.extend(self.stop(Some(goal.side)));
                     return (msgs, false);
                 }
             }
-            let (ball, frozen, params) = sport.ball();
-            let quiet = frozen || sport.holder() != 0xff || ball_at_rest(ball, params);
+            let quiet = (0..sport.ball_count()).all(|id| {
+                let (ball, frozen, holder, params) = sport.ball(id);
+                frozen || holder != 0xff || ball_at_rest(ball, params)
+            });
             send_balls |= self.steps == 1 || self.steps.is_multiple_of(if quiet { 30 } else { 2 });
         }
-        if now >= self.ends_at {
+        if self.ends_at.is_some_and(|end| now >= end) {
             let winner = match self.score[0].cmp(&self.score[1]) {
                 std::cmp::Ordering::Greater => 0,
                 std::cmp::Ordering::Less => 1,
@@ -268,7 +308,11 @@ impl Match {
     pub fn frame(&self, now: u64) -> ServerMessage {
         ServerMessage::Balls {
             server_now: now,
-            balls: self.sport.iter().map(Sport::snapshot).collect(),
+            balls: self
+                .sport
+                .iter()
+                .flat_map(|s| (0..s.ball_count()).map(|id| s.snapshot(id)))
+                .collect(),
         }
     }
 }
@@ -304,15 +348,105 @@ mod tests {
     }
 
     #[test]
+    fn dodgeball_start_round_and_both_ball_frame_cadence() {
+        let players = [
+            PlayerView {
+                x: 7.5,
+                n: 3,
+                ..dragon()
+            },
+            PlayerView {
+                id: "ally",
+                x: -7.5,
+                n: 7,
+                ..dragon()
+            },
+            PlayerView {
+                id: "t",
+                team: 2,
+                ..dragon()
+            },
+        ];
+        assert_eq!(Match::start_error(5, &players[..2]), Some("need_teams"));
+        assert_eq!(Match::start_error(5, &players), None);
+        assert_eq!(Match::start_error(4, &[]), None);
+        let mut m = Match::default();
+        assert!(m.round_message(T0).is_none());
+        assert!(matches!(
+            m.start(5, T0),
+            Some(ServerMessage::Match { ends_at: None, .. })
+        ));
+        assert!(
+            matches!(m.round_message(T0),Some(ServerMessage::Round{at:T0,countdown_ends_at:Some(t),..}) if t==T0+3000)
+        );
+        for p in &players[..2] {
+            m.action(p, "grab", 0.).unwrap();
+        }
+        let (_, send) = m.tick(T0 + 17, &players, 3);
+        assert!(send);
+        assert!(
+            matches!(m.frame(T0+17),ServerMessage::Balls{balls,..} if balls.len()==2 && (balls[0].id,balls[0].holder,balls[1].id,balls[1].holder)==(0,3,1,7))
+        );
+        assert!(!m.tick(T0 + 34, &players, 3).1);
+        assert!(
+            matches!(m.round_message(T0+34),Some(ServerMessage::Round{countdown_ends_at:Some(t),..}) if t==T0+34+2966)
+        );
+        m.action(&players[1], "shoot", 0.).unwrap();
+        assert!(!m.tick(T0 + 50, &players, 3).1);
+        assert!(m.tick(T0 + 67, &players, 3).1);
+        assert!(m.tick(T0 + 900_000, &players, 3).0.is_empty());
+        assert!(m.on());
+        let (msgs, send) = m.tick(T0 + 1_020_000, &[], 0);
+        assert!(!send);
+        assert!(matches!(
+            msgs.as_slice(),
+            [ServerMessage::Match {
+                on: false,
+                winner: None,
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn final_dodgeball_hit_announces_score_round_then_winner() {
+        let players = [
+            PlayerView { x: 7.5, ..dragon() },
+            PlayerView {
+                id: "t",
+                team: 2,
+                n: 1,
+                x: -7.5,
+                ..dragon()
+            },
+        ];
+        let mut m = Match::default();
+        m.start(5, T0).unwrap();
+        for step in 1u64..6000 {
+            let now = T0 + (step * 1000).div_ceil(60);
+            let (msgs, send) = m.tick(now, &players, 2);
+            if !m.on() {
+                assert!(!send);
+                assert!(
+                    matches!(msgs.as_slice(),[ServerMessage::Score{score:[10,10],side:1,target:Some(id),by:None,..},ServerMessage::Round{at,data,countdown_ends_at:None},ServerMessage::Match{on:false,winner:Some(2),ends_at:None,..}] if id=="d" && *at==now && data.no==2 && data.goals==[Some(10);2] && data.times[0].is_some() && data.times[0]==data.times[1])
+                );
+                assert!(m.round_message(now).is_none());
+                return;
+            }
+        }
+        panic!("兩輪躲避球未結束");
+    }
+
+    #[test]
     fn cap_catch_up_and_discard_excess_time() {
         let mut m = started();
         for i in 1..=9 {
             m.tick(T0 + i * 1000, &[], 1);
         }
-        assert!(m.sport.as_ref().unwrap().snapshot().frozen);
+        assert!(m.sport.as_ref().unwrap().snapshot(0).frozen);
         assert_eq!(m.steps, 54);
         m.tick(T0 + 10_000, &[], 1);
-        assert!(!m.sport.as_ref().unwrap().snapshot().frozen);
+        assert!(!m.sport.as_ref().unwrap().snapshot(0).frozen);
         m.tick(T0 + 10_016, &[], 1);
         assert_eq!(m.steps, 60);
     }
@@ -400,7 +534,7 @@ mod tests {
         game.score = [23, 24];
         let server = PlayerView { x: 8.5, ..dragon() };
         for step in 1u64..600 {
-            if game.sport.as_ref().unwrap().snapshot().frozen {
+            if game.sport.as_ref().unwrap().snapshot(0).frozen {
                 game.action(&server, "hit", -FRAC_PI_2).unwrap();
             }
             let (messages, _) = game.tick(
@@ -448,7 +582,7 @@ mod tests {
         player.z = 0.;
         let mut points = 0;
         for step in 2u64..6000 {
-            if m.sport.as_ref().unwrap().snapshot().frozen {
+            if m.sport.as_ref().unwrap().snapshot(0).frozen {
                 m.action(&player, "hit", -FRAC_PI_2).unwrap();
             }
             let (messages, _) = m.tick(

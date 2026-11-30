@@ -75,10 +75,22 @@ impl Room {
     }
 
     pub(super) fn set_match(&mut self, who: &Who, on: bool, now: Instant) {
-        if self.live(who).is_none_or(|p| p.zone.id != world::ARENA.id) {
+        if on == self.game.on() || self.live(who).is_none_or(|p| p.zone.id != world::ARENA.id) {
             return;
         }
         let message = if on {
+            let (views, _) = match_players(&self.players, now);
+            if let Some(code) = crate::sports::Match::start_error(self.arena_layout, &views) {
+                self.send_to(
+                    &who.id,
+                    ServerMessage::Error {
+                        code: code.into(),
+                        message: "目前無法開始比賽".into(),
+                    },
+                    now,
+                );
+                return;
+            }
             self.game
                 .start(self.arena_layout, self.session_ms(now) as u64)
         } else {
@@ -111,7 +123,11 @@ impl Room {
         let on = self.game.on();
         self.metrics.match_changed(on);
         self.broadcast(message, now, |_| true);
-        if !on {
+        if on {
+            if let Some(round) = self.game.round_message(self.session_ms(now) as u64) {
+                self.broadcast(round, now, |_| true);
+            }
+        } else {
             let holders: Vec<_> = self
                 .players
                 .values()
@@ -129,19 +145,7 @@ impl Room {
             return;
         }
         let ms = self.session_ms(now) as u64;
-        let mut online = 0;
-        let mut views = Vec::new();
-        for p in self
-            .players
-            .values()
-            .filter(|p| p.link.is_some() && p.zone.id == world::ARENA.id)
-        {
-            online += 1;
-            if p.riding.is_none() {
-                views.push(p.sport_view(now));
-            }
-        }
-        views.sort_unstable_by_key(|p| p.n);
+        let (views, online) = match_players(&self.players, now);
         let (messages, send) = self.game.tick(ms, &views, online);
         for message in messages {
             match message {
@@ -164,6 +168,22 @@ impl Room {
             }
         }
     }
+}
+
+fn match_players(players: &HashMap<String, Player>, now: Instant) -> (Vec<PlayerView<'_>>, usize) {
+    let mut online = 0;
+    let mut views = Vec::new();
+    for p in players
+        .values()
+        .filter(|p| p.link.is_some() && p.zone.id == world::ARENA.id)
+    {
+        online += 1;
+        if p.riding.is_none() {
+            views.push(p.sport_view(now));
+        }
+    }
+    views.sort_unstable_by_key(|p| p.n);
+    (views, online)
 }
 
 impl Drop for Room {
