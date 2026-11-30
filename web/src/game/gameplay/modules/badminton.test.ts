@@ -42,6 +42,22 @@ describe('badminton 模組', () => {
     expect(hit.data!()).toEqual({ dir: 2.35 })
   })
 
+  it('拿（籃球）：有隊伍、手上沒球、靠近球或對方持球者才出現', () => {
+    const g = setup(badmintonModule)
+    g.sport.current = 'basketball'
+    g.sport.nearBall = true
+    g.sport.nearRack = true
+    const shown = g.actions.get('grab')!.shown!
+    expect(shown()).toBe(false) // 觀戰
+    g.sport.team = 2
+    expect(shown()).toBe(true)
+    g.sport.holding = 2
+    expect(shown()).toBe(false)
+    g.sport.holding = 0
+    g.sport.nearBall = false
+    expect(shown()).toBe(false)
+  })
+
   it('本機在確認時播擊拍聲；遠端玩家在同場景依距離衰減', () => {
     const { actions, events, played, positions } = setup(badmintonModule)
     actions.get('hit')!.onConfirmed!()

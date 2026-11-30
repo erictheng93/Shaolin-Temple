@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { t } from '../../i18n'
 import { NO_HOLDER } from '../net/binaryFrame'
 import { JUMP_MS } from '../gameplay/modules/jump'
 import { BADMINTON } from '../world/courts'
+import { BASKETBALL_BALL, HOLD_Y, ITEM_BASKETBALL } from '../world/sports/basketball'
 import { FOOTBALL_BALL } from '../world/sports/football'
 import { JUMP_WINDOW_MS, RESULT_MS, Sports, type SportsHost } from './Sports'
 
@@ -15,6 +16,8 @@ function setup(opts: { online?: boolean; layout?: number } = {}) {
   const holdLooks: Array<[string | null, number]> = []
   const props: Array<[string | null, number]> = []
   const names = new Map<string, string>([['me', '小明'], ['p2', '阿虎']])
+  /** poseOf 的回傳：鍵 'local' 是本機玩家。 */
+  const poses = new Map<string, { x: number; z: number; heading: number }>()
   const host: SportsHost = {
     online: opts.online ?? true,
     now: () => clock.now,
@@ -23,6 +26,7 @@ function setup(opts: { online?: boolean; layout?: number } = {}) {
     arenaLayout: () => opts.layout ?? 1,
     toast: (s) => toasts.push(s),
     play: (n) => played.push(n),
+    poseOf: (id) => poses.get(id ?? 'local') ?? null,
     setTeamLook: (id, team) => looks.push([id, team]),
     nameOf: (id) => names.get(id) ?? null,
     setHold: (id, item) => holdLooks.push([id, item]),
@@ -31,7 +35,7 @@ function setup(opts: { online?: boolean; layout?: number } = {}) {
     changed: () => {},
   }
   const s = new Sports(host)
-  return { s, clock, toasts, played, looks, drawn, holdLooks, props }
+  return { s, clock, toasts, played, looks, drawn, holdLooks, props, poses }
 }
 
 const start = { t: 'match' as const, on: true, layout: 1, score: [0, 0] as [number, number], endsAt: 70_000 }
@@ -59,7 +63,7 @@ describe('Sports：比賽狀態', () => {
 
   it('不認得的佈置當作沒在比賽', () => {
     const { s } = setup()
-    s.onMatch({ ...start, layout: 3 })
+    s.onMatch({ ...start, layout: 0 })
     expect(s.on).toBe(false)
     s.onMatch({ ...start, layout: 200 })
     expect(s.sportKey).toBeNull()
@@ -101,8 +105,8 @@ describe('Sports：比賽狀態', () => {
   })
 
   it('沒有規則的佈置不能開始', () => {
-    const { s } = setup({ layout: 3 })
-    expect(s.ui(true)).toMatchObject({ canStart: false, target: null, sport: t('arena.layout.basketball') })
+    const { s } = setup({ layout: 0 })
+    expect(s.ui(true)).toMatchObject({ canStart: false, target: null, sport: t('arena.layout.empty') })
   })
 })
 
@@ -505,5 +509,201 @@ describe('Sports：排球', () => {
     expect(toasts.at(-1)).toBe(t('score.goalNoName', { side: t('team.dragon') }))
     run(150)
     expect(drawn.at(-1)!.balls).toEqual([{ x: 8.5, y: 2.2, z: 0 }])
+  })
+})
+
+const basketball = { t: 'match' as const, on: true, layout: 3, score: [0, 0] as [number, number], endsAt: 700_000 }
+
+describe('Sports：籃球', () => {
+  const inMatch = () => {
+    const env = setup({ layout: 3 })
+    env.s.setZone('arena')
+    env.s.onMatch(basketball)
+    env.toasts.length = 0
+    const run = (n: number, x: number, z: number) => {
+      for (let i = 0; i < n; i++) {
+        env.clock.now += 1000 / 60
+        env.poses.set('local', { x, z, heading: 0 })
+        env.s.update(env.clock.now, 1 / 60, x, z, false)
+      }
+    }
+    return { ...env, run }
+  }
+
+  it('主要動作是 shoot、次要是 grab；按 F 的提示：觀戰選隊、沒球先撿球、持球時沒有', () => {
+    const { s } = inMatch()
+    expect(s.primaryAction()).toBe('shoot')
+    expect(s.secondaryAction()).toBe('grab')
+    expect(s.primaryHint()).toBe('team.none')
+    s.snapshotTeam('me', 1)
+    expect(s.primaryHint()).toBe('hold.noBall')
+    s.onHold({ id: 'me', item: ITEM_BASKETBALL })
+    expect(s.myHold).toBe(ITEM_BASKETBALL)
+    expect(s.primaryHint()).toBeNull()
+  })
+
+  it('hold 2 的對照：快照、下行、leave 移除；離開演武場只清自己、比賽結束清所有人；撿起與離手不提示', () => {
+    const { s, toasts, holdLooks } = inMatch()
+    s.snapshotHold('p2', ITEM_BASKETBALL)
+    expect(s.holds.get('p2')).toBe(ITEM_BASKETBALL)
+    s.remove('p2')
+    expect(s.holds.size).toBe(0)
+    s.onHold({ id: 'me', item: ITEM_BASKETBALL })
+    s.onHold({ id: 'me', item: 0 })
+    s.onHold({ id: 'p3', item: ITEM_BASKETBALL })
+    expect(toasts).toEqual([])
+    s.onHold({ id: 'me', item: ITEM_BASKETBALL })
+    s.setZone('courtyard')
+    expect(s.myHold).toBe(0)
+    expect(s.holds.get('p3')).toBe(ITEM_BASKETBALL)
+    s.setZone('arena')
+    holdLooks.length = 0
+    s.onMatch({ t: 'match', on: false, layout: 3, score: [0, 0] })
+    expect(s.holds.size).toBe(0)
+    expect(holdLooks).toEqual([['p3', 0]])
+  })
+
+  it('被對方抄走有提示；隊友拿到、或隔太久才有人拿到不提示', () => {
+    const { s, toasts, clock } = inMatch()
+    s.snapshotTeam('me', 1)
+    s.onTeam({ id: 'p2', team: 2 })
+    s.onTeam({ id: 'p3', team: 1 })
+    toasts.length = 0
+    s.onHold({ id: 'me', item: ITEM_BASKETBALL })
+    s.onHold({ id: 'me', item: 0 })
+    s.onHold({ id: 'p3', item: ITEM_BASKETBALL })
+    s.onHold({ id: 'p3', item: 0 })
+    s.onHold({ id: 'me', item: ITEM_BASKETBALL })
+    s.onHold({ id: 'me', item: 0 })
+    clock.now += 1000
+    s.onHold({ id: 'p2', item: ITEM_BASKETBALL })
+    expect(toasts).toEqual([])
+    s.onHold({ id: 'p2', item: 0 })
+    s.onHold({ id: 'me', item: ITEM_BASKETBALL })
+    s.onHold({ id: 'me', item: 0 })
+    s.onHold({ id: 'p2', item: ITEM_BASKETBALL })
+    expect(toasts).toEqual([t('hold.stolen')])
+  })
+
+  it('持球時球畫在手上運著（右前方、地面與手之間）；持球者是遠端玩家時跟著他；靠近才顯示「拿」', () => {
+    const { s, run, drawn, played, poses } = inMatch()
+    s.snapshotTeam('me', 1)
+    s.onBalls({ at: 0, balls: [ball({ y: BASKETBALL_BALL.radius })] })
+    run(1, 3, 0)
+    expect(s.nearBall()).toBe(false)
+    run(1, 0.8, 0)
+    expect(s.nearBall()).toBe(true)
+    s.onHold({ id: 'me', item: ITEM_BASKETBALL })
+    expect(s.nearBall()).toBe(false)
+    played.length = 0
+    let minY = Infinity
+    let maxY = -Infinity
+    run(60, 0.8, 0)
+    run(60, 2.8, 0)
+    for (let i = 0; i < 30; i++) {
+      run(1, 2.8, 0)
+      const b = drawn.at(-1)!.balls[0]!
+      minY = Math.min(minY, b.y)
+      maxY = Math.max(maxY, b.y)
+      // 面向 +z：前方 0.35、右邊（−x）0.2
+      expect(b.x).toBeCloseTo(2.6, 3)
+      expect(b.z).toBeCloseTo(0.35, 3)
+    }
+    expect(minY).toBeLessThan(BASKETBALL_BALL.radius + 0.05)
+    expect(maxY).toBeGreaterThan(0.6)
+    expect(played.filter((n) => n === 'dribble').length).toBeGreaterThanOrEqual(4)
+    // 換遠端的對方玩家持球：球跟著他；離 1 m 內可以抄
+    s.onHold({ id: 'me', item: 0 })
+    s.onTeam({ id: 'p2', team: 2 })
+    poses.set('p2', { x: -5, z: 2, heading: Math.PI / 2 })
+    s.onHold({ id: 'p2', item: ITEM_BASKETBALL })
+    run(60, 2.8, 0)
+    expect(drawn.at(-1)!.balls[0]!.x).toBeCloseTo(-5 + 0.35, 3)
+    expect(s.nearBall()).toBe(false)
+    run(1, -4.5, 2)
+    expect(s.nearBall()).toBe(true)
+    s.onTeam({ id: 'p2', team: 1 }) // 隊友的球抄不到
+    expect(s.nearBall()).toBe(false)
+  })
+
+  it('離手後停在手上等下一幀，再從手上滑向幀的位置', () => {
+    const { s, run, drawn } = inMatch()
+    s.onHold({ id: 'me', item: ITEM_BASKETBALL })
+    s.onBalls({ at: 0, balls: [ball({ x: 0, y: HOLD_Y, z: 0, holder: 0 })] })
+    run(10, 0, 0)
+    const hand = { ...drawn.at(-1)!.balls[0]! }
+    s.onHold({ id: 'me', item: 0 })
+    run(3, 0, 0)
+    expect(drawn.at(-1)!.balls[0]).toEqual(hand)
+    s.onBalls({ at: s['h'].now(), balls: [ball({ x: 0, y: 2.1, z: 0.3, vy: 5 })] })
+    run(1, 0, 0)
+    const first = drawn.at(-1)!.balls[0]!
+    expect(Math.hypot(first.x - hand.x, first.z - hand.z)).toBeLessThan(0.4)
+    run(20, 0, 0)
+    expect(drawn.at(-1)!.balls[0]!.y).toBeGreaterThan(2.1)
+  })
+
+  it('自己持球從第 7 秒起每秒提示一次倒數', () => {
+    const { s, run, toasts } = inMatch()
+    s.onHold({ id: 'me', item: ITEM_BASKETBALL })
+    run(6.9 * 60, 0, 0)
+    expect(toasts).toEqual([])
+    run(3 * 60, 0, 0)
+    expect(toasts).toEqual([3, 2, 1].map((n) => t('hold.dropSoon', { n })))
+  })
+
+  it('basket2／basket3 有出手者的名字並播網聲', () => {
+    const { s, toasts, played } = inMatch()
+    s.onScore({ t: 'score', score: [2, 0], side: 0, by: 'p2', reason: 'basket2' })
+    s.onScore({ t: 'score', score: [2, 3], side: 1, by: 'p2', reason: 'basket3' })
+    expect(toasts).toEqual([t('score.basket2', { side: t('team.dragon'), name: '阿虎' }), t('score.basket3', { side: t('team.tiger'), name: '阿虎' })])
+    expect(played.filter((n) => n === 'swish')).toHaveLength(2)
+  })
+})
+
+describe('Sports：離線模式的籃球', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('沒有誤差時：撿球 → 走到籃框前 4 m 投進、提示；球之後回到中圈；背對籃框是傳球', () => {
+    // 亂數全部 0.5：投籃沒有誤差（Basketball 建構時取 Math.random）
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const { s, clock, drawn, toasts, poses } = setup({ online: false, layout: 3 })
+    const run = (n: number, x: number, z: number, heading = 0) => {
+      for (let i = 0; i < n; i++) {
+        clock.now += 1000 / 60
+        poses.set('local', { x, z, heading })
+        s.update(clock.now, 1 / 60, x, z, false)
+      }
+    }
+    s.setZone('arena')
+    s.offlineToggle()
+    expect(s.offlineAction('shoot', 0)).toBe('no_team')
+    s.offlineTeam(1)
+    run(2, 0.8, 0)
+    expect(s.offlineAction('shoot', 0)).toBe('no_ball')
+    expect(s.offlineAction('grab', 0)).toBeNull()
+    run(1, 0.8, 0)
+    expect(s.myHold).toBe(ITEM_BASKETBALL)
+    // 面向 +x（自己的籃框）按投：傳球
+    expect(s.offlineAction('shoot', Math.PI / 2)).toBeNull()
+    run(1, 0.8, 0)
+    expect(s.myHold).toBe(0)
+    run(120, 0.8, 0)
+    const after = drawn.at(-1)!.balls[0]!
+    expect(after.x).toBeGreaterThan(3)
+    // 撿回來，走到龍隊攻的 −x 籃框前 4 m（站定）往 −x 投
+    let x = after.x
+    run(2, x, after.z)
+    expect(s.offlineAction('grab', 0)).toBeNull()
+    run(1, x, after.z)
+    expect(s.myHold).toBe(ITEM_BASKETBALL)
+    for (; x > -8.4; x -= 0.05) run(1, x, 0)
+    run(10, -8.425, 0)
+    toasts.length = 0
+    expect(s.offlineAction('shoot', -Math.PI / 2)).toBeNull()
+    run(240, -8.425, 0)
+    expect(s.score).toEqual([2, 0])
+    expect(toasts).toContain(t('score.goalNoName', { side: t('team.dragon') }))
+    expect(drawn.at(-1)!.balls[0]).toMatchObject({ x: 0, z: 0 })
   })
 })

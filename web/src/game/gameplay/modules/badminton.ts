@@ -2,6 +2,7 @@ import { smooth, type ClipFn } from '../../anim/AnimationSystem'
 import { synthesizeRacket, synthesizeSlap } from '../../audio/impacts'
 import { FACE_SMILE } from '../../render/AvatarFactory'
 import { ITEM_RACKET } from '../../world/sports/badminton'
+import { ITEM_BASKETBALL } from '../../world/sports/basketball'
 import type { GameplayModule } from '../types'
 
 /** 揮拍：整尊往拿拍那側扭、後仰引拍（前 WIND）→ 往前扭轉、前傾揮出（到 STRIKE）→ 回正。角色沒有骨架，球拍跟著 propAngle 揮。 */
@@ -71,7 +72,8 @@ export const grabClip: ClipFn = (rig, p) => {
 /**
  * 羽球與排球：「擊」（hit）兩種運動共用一份定義（ActionRegistry 的 id 不能重複）。羽球比賽中（人在演武場）手上有球拍、
  * 或排球比賽中有隊伍時出現，送出時帶出手方向 data.dir；動畫片段 'hit' 與擊球聲依目前比賽的運動分派（遠端玩家與本機在同一場比賽）。
- * 「拿」只在羽球比賽中、本機靠近球拍架時出現（桌機是 E 鍵，GameCore 的 onKey）。拿拍是持續狀態（hold，Sports 記），不是動作片段。
+ * 「拿」（grab）同樣由羽球與籃球共用：羽球比賽中本機靠近球拍架時出現；籃球比賽中有隊伍、手上沒球、靠近球或對方持球者時出現
+ * （桌機是 E 鍵，GameCore 的 onKey）。拿拍、持球是持續狀態（hold，Sports 記），不是動作片段。
  * 擊球聲（羽球 racket、排球 slap）只在伺服器確認擊中時播：本機在 ack ok（onConfirmed），遠端玩家在收到動作時依距離衰減。
  * 得分的大鼓（drum）由足球模組定義、Sports 在收到 score 時播。沒拿拍或觀戰按 F 的提示在 GameCore（Sports.primaryHint）。
  */
@@ -107,7 +109,11 @@ export const badmintonModule: GameplayModule = {
         cooldownMs: 500,
         animation: 'grab',
         durationMs: GRAB_MS,
-        shown: () => api.sport.current() === 'badminton' && api.sport.nearRack(),
+        shown: () => {
+          const key = api.sport.current()
+          if (key === 'badminton') return api.sport.nearRack()
+          return key === 'basketball' && api.sport.team() !== 0 && api.sport.holding() !== ITEM_BASKETBALL && api.sport.nearBall()
+        },
       }),
       api.events.on('actionPerformed', (e) => {
         if (e.local || e.actionId !== 'hit') return

@@ -49,6 +49,10 @@ export interface Court {
   nets: ReadonlyArray<{ axis: 'x' | 'z'; at: number; from: number; to: number; y0: number; y1: number; restitution: number }>
   /** 要回報「球心穿過」的 x 平面（足球的球門線）。 */
   planes: ReadonlyArray<number>
+  /** 水平的圓環（籃框）：中心 (x, y, z)，環半徑 R（到管心），管半徑 r。省略視為沒有。 */
+  rings?: ReadonlyArray<{ x: number; y: number; z: number; R: number; r: number; restitution: number }>
+  /** 軸對齊的方塊（籃板）。省略視為沒有。 */
+  boxes?: ReadonlyArray<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number; restitution: number }>
 }
 
 /** 這一步發生了什麼（只描述物理，規則由各運動判斷）。 */
@@ -59,6 +63,13 @@ export interface StepEvents {
   net: boolean
   /** 球心穿過 planes 中的一個平面：at 是平面的 x，dir 是穿過的方向（+1 往 +x），y、z 是穿過那一點。一步最多回報一個。 */
   crossX: { at: number; dir: number; y: number; z: number } | null
+  /** 以下三個只在發生時才有（沒有圓環與方塊的球場永遠不會出現）。 */
+  /** 球心由上往下穿過第幾個圓環的框面，而且穿過點在環內（進籃）。一步最多回報一個。 */
+  ringDown?: number
+  /** 碰到圓環的管。 */
+  rim?: boolean
+  /** 碰到方塊。 */
+  board?: boolean
 }
 
 /** 球是否靜止（貼地、沒有速度）。靜止的球不必每幀廣播。 */
@@ -68,7 +79,7 @@ export function ballAtRest(b: Ball, p: BallParams): boolean {
 
 /**
  * 往前一步（dt 秒，一律用 BALL_DT），直接改 ball。
- * 順序：阻力 → 重力 → 限速 → 位移 → 地面 → 牆與天花板 → 柱 → 橫桿 → 網 → 穿越平面。各做一次，不迭代。
+ * 順序：阻力 → 重力 → 限速 → 位移 → 地面 → 牆與天花板 → 柱 → 橫桿 → 網 → 方塊 → 圓環 → 穿越平面 → 穿過圓環。各做一次，不迭代。
  */
 export function stepBall(b: Ball, dt: number, p: BallParams, c: Court): StepEvents {
   const ev: StepEvents = { ground: false, net: false, crossX: null }
@@ -214,6 +225,75 @@ export function stepBall(b: Ball, dt: number, p: BallParams, c: Court): StepEven
     }
   }
 
+  // 方塊：先看這一步球心有沒有沿 x 穿過方塊的中面（薄板一步就穿得過去），有就擋在進來的那一面；否則看球心到方塊最近點的距離
+  for (const q of c.boxes ?? []) {
+    const mid = (q.minX + q.maxX) / 2
+    const a = px - mid
+    const e = b.x - mid
+    if ((a < 0 && e >= 0) || (a > 0 && e <= 0)) {
+      const f = a / (a - e)
+      const y = py + (b.y - py) * f
+      const z = pz + (b.z - pz) * f
+      if (y >= q.minY && y <= q.maxY && z >= q.minZ && z <= q.maxZ) {
+        ev.board = true
+        b.x = a < 0 ? q.minX - R : q.maxX + R
+        if (b.vx * a < 0) b.vx = -b.vx * q.restitution
+        continue
+      }
+    }
+    const cx = b.x < q.minX ? q.minX : b.x > q.maxX ? q.maxX : b.x
+    const cy = b.y < q.minY ? q.minY : b.y > q.maxY ? q.maxY : b.y
+    const cz = b.z < q.minZ ? q.minZ : b.z > q.maxZ ? q.maxZ : b.z
+    const dx = b.x - cx
+    const dy = b.y - cy
+    const dz = b.z - cz
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz)
+    if (d >= R) continue
+    ev.board = true
+    // 球心在方塊裡（從上下或側邊進來的）：往上推出去
+    const nx = d < 1e-9 ? 0 : dx / d
+    const ny = d < 1e-9 ? 1 : dy / d
+    const nz = d < 1e-9 ? 0 : dz / d
+    b.x = cx + nx * R
+    b.y = (d < 1e-9 ? q.maxY : cy) + ny * R
+    b.z = cz + nz * R
+    const vn = b.vx * nx + b.vy * ny + b.vz * nz
+    if (vn < 0) {
+      b.vx -= (1 + q.restitution) * vn * nx
+      b.vy -= (1 + q.restitution) * vn * ny
+      b.vz -= (1 + q.restitution) * vn * nz
+    }
+  }
+
+  // 圓環：球心到環上最近點（管心）的距離；球心在環的軸上時不碰
+  for (const q of c.rings ?? []) {
+    const hx = b.x - q.x
+    const hz = b.z - q.z
+    const h = Math.sqrt(hx * hx + hz * hz)
+    if (h < 1e-9) continue
+    const cx = q.x + (hx / h) * q.R
+    const cz = q.z + (hz / h) * q.R
+    const dx = b.x - cx
+    const dy = b.y - q.y
+    const dz = b.z - cz
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz)
+    const min = q.r + R
+    if (d >= min) continue
+    ev.rim = true
+    const nx = d < 1e-9 ? 0 : dx / d
+    const ny = d < 1e-9 ? 1 : dy / d
+    const nz = d < 1e-9 ? 0 : dz / d
+    b.x = cx + nx * min
+    b.y = q.y + ny * min
+    b.z = cz + nz * min
+    const vn = b.vx * nx + b.vy * ny + b.vz * nz
+    if (vn < 0) {
+      b.vx -= (1 + q.restitution) * vn * nx
+      b.vy -= (1 + q.restitution) * vn * ny
+      b.vz -= (1 + q.restitution) * vn * nz
+    }
+  }
+
   // 穿越平面（以這一步前後的球心判斷）
   for (const at of c.planes) {
     const a = px - at
@@ -221,6 +301,19 @@ export function stepBall(b: Ball, dt: number, p: BallParams, c: Court): StepEven
     if ((a < 0 && e >= 0) || (a > 0 && e <= 0)) {
       const f = a / (a - e)
       ev.crossX = { at, dir: a < 0 ? 1 : -1, y: py + (b.y - py) * f, z: pz + (b.z - pz) * f }
+      break
+    }
+  }
+  // 由上往下穿過圓環的框面，而且穿過點在環內
+  const rings = c.rings ?? []
+  for (let i = 0; i < rings.length; i++) {
+    const q = rings[i]!
+    if (py <= q.y || b.y > q.y) continue
+    const f = (py - q.y) / (py - b.y)
+    const dx = px + (b.x - px) * f - q.x
+    const dz = pz + (b.z - pz) * f - q.z
+    if (Math.sqrt(dx * dx + dz * dz) < q.R) {
+      ev.ringDown = i
       break
     }
   }

@@ -106,6 +106,12 @@ const ja: Record<MessageKey, string> = {
   'score.out': 'アウト！{side}の得点',
   'score.fault': 'ドリブル！{side}の得点',
   'score.fourHits': 'フォアヒット！{side}の得点',
+  'action.shoot': '投',
+  'score.basket2': '{side}に2点！（{name}）',
+  'score.basket3': '{side}に3点！（{name}）',
+  'hold.noBall': 'まずボールを拾ってください',
+  'hold.dropSoon': 'あと{n}秒でボールを落とします',
+  'hold.stolen': 'ボールを奪われた！',
   'zone.entered': '{zone}に入りました',
   'zone.returned': '{zone}に戻りました',
 

@@ -1,13 +1,14 @@
 // 演武場的比賽：比賽狀態、隊伍、比分提示、球的外插與本機帶球預測，離線模式另外自己當伺服器。
 // 由 GameCore 建立（不依賴 Vue、Three.js、DOM；畫球交給注入的 BallMesh），連線與離線走同一套處理函式。
-// 設計見 docs/superpowers/specs/2026-11-29-arena-sports-00-foundation-design.md 與 …-01-football-design.md、…-02-volleyball-design.md、…-03-badminton-design.md。
+// 設計見 docs/superpowers/specs/2026-11-29-arena-sports-00-foundation-design.md 與 …-01-football-design.md、…-02-volleyball-design.md、…-03-badminton-design.md、…-04-basketball-design.md。
 import { t, type MessageKey } from '../../i18n'
 import type { UiState } from '../GameCore'
 import { decodeBalls, type BallWireState } from '../net/binaryFrame'
 import { ARENA_LAYOUTS } from '../world/arena'
-import type { Ball, Court } from '../world/ball'
-import { BADMINTON, BADMINTON_COURT, FOOTBALL_COURT, VOLLEYBALL_COURT } from '../world/courts'
+import { BALL_DT, type Ball, type Court, type StepEvents } from '../world/ball'
+import { BADMINTON, BADMINTON_COURT, BASKETBALL_COURT, FOOTBALL_COURT, VOLLEYBALL_COURT } from '../world/courts'
 import { ITEM_RACKET, RACK_REACH } from '../world/sports/badminton'
+import { GRAB_MAX_Y, GRAB_REACH, HOLD_MAX_STEPS, ITEM_BASKETBALL, STEAL_REACH } from '../world/sports/basketball'
 import { dribble } from '../world/sports/football'
 import { Match, SPORTS, type HoldMsg, type MatchMsg, type ScoreMsg } from '../world/sports/match'
 import type { PlayerView } from '../world/sports/types'
@@ -15,13 +16,32 @@ import type { ZoneId } from '../world/zones'
 import { BallView } from './ballView'
 
 /** 運動 key → 球場碰撞形狀（match.ts 的 SPORTS 沒有這一欄，在這裡查）。 */
-const COURTS: Record<string, Court> = { football: FOOTBALL_COURT, badminton: BADMINTON_COURT, volleyball: VOLLEYBALL_COURT }
+const COURTS: Record<string, Court> = { football: FOOTBALL_COURT, badminton: BADMINTON_COURT, volleyball: VOLLEYBALL_COURT, basketball: BASKETBALL_COURT }
 /** 運動 key → 桌機 F 鍵的主要動作。 */
-const PRIMARY_ACTION: Record<string, string> = { football: 'kick', badminton: 'hit', volleyball: 'hit' }
-/** 運動 key → 桌機 E 鍵的次要動作（拿／放器材）。 */
-const SECONDARY_ACTION: Record<string, string> = { badminton: 'grab' }
-/** 主要動作要先拿在手上的器材（hold 的編號）。 */
-const NEEDS_ITEM: Record<string, number> = { badminton: ITEM_RACKET }
+const PRIMARY_ACTION: Record<string, string> = { football: 'kick', badminton: 'hit', volleyball: 'hit', basketball: 'shoot' }
+/** 運動 key → 桌機 E 鍵的次要動作（拿／放器材、撿球與抄球）。 */
+const SECONDARY_ACTION: Record<string, string> = { badminton: 'grab', basketball: 'grab' }
+/** 主要動作要先拿在手上的東西（hold 的編號）。 */
+const NEEDS_ITEM: Record<string, number> = { badminton: ITEM_RACKET, basketball: ITEM_BASKETBALL }
+/** 持球超過這麼久（毫秒）球自動掉落；剩 DROP_WARN_MS 起每秒提示一次。 */
+const HOLD_MAX_MS = HOLD_MAX_STEPS * BALL_DT * 1000
+const DROP_WARN_MS = 3000
+/** 運球（純外觀）：球在持球者右前方，以 |sin| 曲線在地面與手之間彈，週期 DRIBBLE_S 秒，每次觸地一聲。 */
+const DRIBBLE_S = 0.5
+const DRIBBLE_AHEAD = 0.35
+const DRIBBLE_SIDE = 0.2
+const DRIBBLE_HAND_Y = 0.7
+/** 運球聲聽得到的距離（公尺）；更遠的持球者不播。 */
+const DRIBBLE_RANGE = 14
+/** 撿起、離手時球從原本畫的位置滑過去的時間常數（秒）；相差超過 HANDOFF_SNAP（公尺）直接跳。 */
+const HANDOFF_TAU = 0.06
+const HANDOFF_SNAP = 3
+/** 打框、打板聲的最短間隔（毫秒）：在框上彈跳時不要連發。 */
+const CLANG_GAP_MS = 150
+/** 自己的球沒了之後這麼久（毫秒）內對方拿到球，算被抄走。 */
+const STEAL_WINDOW_MS = 300
+/** 球場上聲音聽得到的距離（公尺），同 GameCore 的 SFX_HEARING_RANGE。 */
+const HEARING_RANGE = 28
 /** 離線主機判斷「剛跳過」的時間窗（毫秒），同 gameplay/modules/jump.ts 的 JUMP_MS（Sports.test.ts 檢查）。 */
 export const JUMP_WINDOW_MS = 650
 /** 會預測本機帶球的運動。 */
@@ -44,7 +64,10 @@ export interface SportsHost {
   /** 演武場目前的佈置。 */
   arenaLayout(): number
   toast(text: string): void
-  play(name: string): void
+  /** 播音效；gain 省略為 1。 */
+  play(name: string, gain?: number): void
+  /** 玩家目前畫面上的位置與面向（id 為 null 是本機玩家）；不在同一個場景或找不到為 null。 */
+  poseOf(id: string | null): { x: number; z: number; heading: number } | null
   /** 換隊服（id 為 null 是本機玩家）。 */
   setTeamLook(id: string | null, team: number): void
   /** 玩家目前的名字；找不到為 null。 */
@@ -61,7 +84,7 @@ export interface SportsHost {
 type MatchUi = NonNullable<UiState['match']>
 
 const teamOf = (n: number): number => (n === 1 || n === 2 ? n : 0)
-const itemOf = (n: number): number => (n === ITEM_RACKET ? n : 0)
+const itemOf = (n: number): number => (n === ITEM_RACKET || n === ITEM_BASKETBALL ? n : 0)
 const sideName = (side: number): string | null => (side === 0 ? t('team.dragon') : side === 1 ? t('team.tiger') : null)
 
 export class Sports {
@@ -75,7 +98,7 @@ export class Sports {
   myTeam = 0
   /** 遠端玩家的隊伍（只記 1、2）。 */
   readonly teams = new Map<string, number>()
-  /** 自己手上拿的東西（0 沒有、1 羽球拍）。 */
+  /** 自己手上拿的東西（0 沒有、1 羽球拍、2 籃球）。 */
   myHold = 0
   /** 遠端玩家手上的東西（只記非 0）。 */
   readonly holds = new Map<string, number>()
@@ -90,6 +113,33 @@ export class Sports {
   private local = { x: 0, z: 0, vx: 0, vz: 0, riding: false, valid: false }
   private readonly predict = (b: Ball): void => {
     dribble(b, this.local, SPORTS[this.layout]!.params.radius)
+  }
+  /** 籃球：自己開始持球的時間、已經提示到剩幾秒、球沒了的時間（判斷被抄）。 */
+  private holdSince = 0
+  private warnedSecs = 0
+  private lostAt = -Infinity
+  /** 上一幀畫的球（籃球的撿起、離手要從這裡接）與它是不是在手上；ox… 是還沒滑完的位移。 */
+  private drawn = { x: 0, y: 0, z: 0, ox: 0, oy: 0, oz: 0, held: false, valid: false }
+  private readonly drawnOut = [{ x: 0, y: 0, z: 0 }]
+  private dribbleBeat = 0
+  private rimAt = -Infinity
+  private boardAt = -Infinity
+  private lastRim = false
+  private lastBoard = false
+  /** 籃球的外插事件：打框、打板（剛碰上的那一步，依距離衰減、限速）。 */
+  private readonly listen = (ev: StepEvents, b: Ball): void => {
+    const now = this.h.now()
+    const gain = Math.max(0, 1 - Math.hypot(b.x - this.local.x, b.z - this.local.z) / HEARING_RANGE)
+    if (ev.rim && !this.lastRim && now - this.rimAt >= CLANG_GAP_MS) {
+      this.rimAt = now
+      this.h.play('rim', gain)
+    }
+    if (ev.board && !this.lastBoard && now - this.boardAt >= CLANG_GAP_MS) {
+      this.boardAt = now
+      this.h.play('board', gain)
+    }
+    this.lastRim = !!ev.rim
+    this.lastBoard = !!ev.board
   }
 
   constructor(private readonly h: SportsHost) {}
@@ -117,15 +167,36 @@ export class Sports {
   }
 
   /**
-   * 按主要動作前的提示（動作的 shown 為 false、按了不會執行的情況）：要先拿器材的運動（羽球）手上沒有時，觀戰提示選隊、有隊伍提示先拿球拍；
-   * 排球觀戰提示選隊；可以按為 null。
+   * 按主要動作前的提示（動作的 shown 為 false、按了不會執行的情況）：要先拿在手上的運動（羽球、籃球）手上沒有時，
+   * 觀戰提示選隊、有隊伍提示先拿球拍或先撿球；排球觀戰提示選隊；可以按為 null。
    */
   primaryHint(): MessageKey | null {
     const key = this.zone === 'arena' ? this.sportKey : null
     if (key === 'volleyball') return this.myTeam === 0 ? 'team.none' : null
     const need = key ? NEEDS_ITEM[key] : undefined
     if (need === undefined || this.myHold === need) return null
-    return this.myTeam === 0 ? 'team.none' : 'hold.noRacket'
+    return this.myTeam === 0 ? 'team.none' : key === 'basketball' ? 'hold.noBall' : 'hold.noRacket'
+  }
+
+  /** 籃球的持球者：本機為 null、遠端為 id，沒人持有為 undefined（以 hold 為準）。 */
+  private holder(): string | null | undefined {
+    if (this.myHold === ITEM_BASKETBALL) return null
+    for (const [id, h] of this.holds) if (h === ITEM_BASKETBALL) return id
+    return undefined
+  }
+
+  /** 籃球比賽中本機可以撿球或抄球的距離內（畫面上的球離 GRAB_REACH 內而且夠低，或對方的持球者離 STEAL_REACH 內）。只看距離。 */
+  nearBall(): boolean {
+    if (this.sportKey !== 'basketball' || this.zone !== 'arena' || !this.local.valid) return false
+    const id = this.holder()
+    if (id === null) return false
+    const l = this.local
+    if (id === undefined) {
+      const d = this.drawn
+      return d.valid && d.y < GRAB_MAX_Y && Math.hypot(d.x - l.x, d.z - l.z) <= GRAB_REACH
+    }
+    const p = this.h.poseOf(id)
+    return !!p && this.teams.get(id) !== this.myTeam && Math.hypot(p.x - l.x, p.z - l.z) <= STEAL_REACH
   }
 
   /** 離任一球拍架 RACK_REACH 內（只看距離，不看有沒有比賽）。 */
@@ -171,8 +242,14 @@ export class Sports {
     if (id === this.h.selfId()) {
       this.myHold = h
       this.h.setHold(null, h)
+      if (h === ITEM_BASKETBALL) this.startHolding()
     } else if (h) this.holds.set(id, h)
     else this.holds.delete(id)
+  }
+
+  private startHolding(): void {
+    this.holdSince = this.h.now()
+    this.warnedSecs = 0
   }
 
   remove(id: string): void {
@@ -237,6 +314,7 @@ export class Sports {
     this.score = [m.score[0], m.score[1]]
     if (this.zone === 'arena') {
       this.h.play('drum')
+      if (m.reason === 'basket2' || m.reason === 'basket3') this.h.play('swish')
       const text = this.scoreText(m)
       if (text) this.h.toast(text)
     }
@@ -250,8 +328,9 @@ export class Sports {
     if (m.reason === 'out') return t('score.out', { side })
     // fault：羽球是連擊，排球是同一隊第四次擊球
     if (m.reason === 'fault') return t(this.sportKey === 'volleyball' ? 'score.fourHits' : 'score.fault', { side })
-    if (m.reason !== 'goal' && m.reason !== 'rally') return null
     const name = m.by ? this.h.nameOf(m.by) : null
+    if (m.reason === 'basket2' || m.reason === 'basket3') return name ? t(m.reason === 'basket3' ? 'score.basket3' : 'score.basket2', { side, name }) : t('score.goalNoName', { side })
+    if (m.reason !== 'goal' && m.reason !== 'rally') return null
     return name ? t('score.goal', { side, name }) : t('score.goalNoName', { side })
   }
 
@@ -280,8 +359,17 @@ export class Sports {
       const was = this.myHold
       this.myHold = h
       this.h.setHold(null, h)
-      if (was !== h && this.active) this.h.toast(t(h ? 'hold.took' : 'hold.returned'))
+      if (h === ITEM_BASKETBALL && was !== h) this.startHolding()
+      if (was === ITEM_BASKETBALL && h === 0) this.lostAt = this.h.now()
+      // 籃球的撿起與離手看得到，不提示
+      if (was !== h && this.active && (h === ITEM_RACKET || was === ITEM_RACKET)) this.h.toast(t(h ? 'hold.took' : 'hold.returned'))
     } else {
+      // 自己的球剛沒了（同一步的兩則 hold）就換對方拿到：被抄走
+      const tm = this.teams.get(m.id)
+      if (h === ITEM_BASKETBALL && this.active && this.h.now() - this.lostAt < STEAL_WINDOW_MS && tm && tm !== this.myTeam) {
+        this.lostAt = -Infinity
+        this.h.toast(t('hold.stolen'))
+      }
       if (h) this.holds.set(m.id, h)
       else this.holds.delete(m.id)
       this.h.setHold(m.id, h)
@@ -327,10 +415,79 @@ export class Sports {
 
     const key = this.sportKey
     this.h.props.update(key && inArena ? key : null, this.racketsLeft)
-    if (key && inArena && this.view.balls.length > 0) {
+    if (key === 'basketball' && inArena) {
+      this.updateBasketball(now, dt)
+    } else if (key && inArena && this.view.balls.length > 0) {
       this.h.balls.update(key, this.view.step(dt, SPORTS[this.layout]!.params, COURTS[key]!, this.pusher(key)), dt)
     } else {
+      this.drawn.valid = false
       this.h.balls.update(null, [], dt)
+    }
+  }
+
+  /**
+   * 籃球：有人持球（hold）時球畫在他手上運著（本機跟著本機位置，遠端跟著畫面上的位置），否則照幀外插；
+   * 剛離手、幀還是持球的那一則時停在手上等下一幀。撿起與離手時從上一幀畫的位置滑過去。另外處理持球倒數提示。
+   */
+  private updateBasketball(now: number, dt: number): void {
+    const free = this.view.balls.length > 0 ? this.view.step(dt, SPORTS[this.layout]!.params, BASKETBALL_COURT, undefined, this.listen)[0] : undefined
+    const d = this.drawn
+    const id = this.holder()
+    const pose = id === undefined ? null : this.h.poseOf(id)
+    let x: number
+    let y: number
+    let z: number
+    let held = false
+    if (pose) {
+      held = true
+      const r = SPORTS[this.layout]!.params.radius
+      const beat = Math.floor(now / 1000 / DRIBBLE_S)
+      const s = Math.abs(Math.sin((Math.PI * now) / 1000 / DRIBBLE_S))
+      x = pose.x + Math.sin(pose.heading) * DRIBBLE_AHEAD - Math.cos(pose.heading) * DRIBBLE_SIDE
+      z = pose.z + Math.cos(pose.heading) * DRIBBLE_AHEAD + Math.sin(pose.heading) * DRIBBLE_SIDE
+      y = r + (DRIBBLE_HAND_Y - r) * s
+      if (beat !== this.dribbleBeat) {
+        this.dribbleBeat = beat
+        const far = Math.hypot(x - this.local.x, z - this.local.z)
+        if (far < DRIBBLE_RANGE) this.h.play('dribble', 0.6 * (1 - far / DRIBBLE_RANGE))
+      }
+    } else if (free && !(d.valid && d.held && this.view.balls[0]!.still)) {
+      ;({ x, y, z } = free)
+    } else if (d.valid && d.held) {
+      // 剛離手：等不是持球的那一幀
+      held = true
+      x = d.x
+      y = d.y
+      z = d.z
+    } else {
+      d.valid = false
+      this.h.balls.update(null, [], dt)
+      return
+    }
+    if (d.valid && held !== d.held) {
+      const ox = d.x - x
+      const oy = d.y - y
+      const oz = d.z - z
+      if (Math.hypot(ox, oy, oz) < HANDOFF_SNAP) Object.assign(d, { ox, oy, oz })
+    }
+    const k = Math.exp(-dt / HANDOFF_TAU)
+    d.ox *= k
+    d.oy *= k
+    d.oz *= k
+    if (Math.abs(d.ox) + Math.abs(d.oy) + Math.abs(d.oz) < 1e-4) d.ox = d.oy = d.oz = 0
+    Object.assign(d, { x: x + d.ox, y: y + d.oy, z: z + d.oz, held, valid: true })
+    const out = this.drawnOut[0]!
+    out.x = d.x
+    out.y = d.y
+    out.z = d.z
+    this.h.balls.update('basketball', this.drawnOut, dt)
+
+    if (this.myHold === ITEM_BASKETBALL) {
+      const left = Math.ceil((HOLD_MAX_MS - (now - this.holdSince)) / 1000)
+      if (left > 0 && left * 1000 <= DROP_WARN_MS && left !== this.warnedSecs) {
+        this.warnedSecs = left
+        this.h.toast(t('hold.dropSoon', { n: left }))
+      }
     }
   }
 
@@ -355,8 +512,8 @@ export class Sports {
 
   /** UiState.match 的內容指紋（秒數、比分、結果變了就變），GameCore 據此決定要不要重推。 */
   uiKey(inArena: boolean): string {
-    // 走近／走遠球拍架、拿到／放回時動作列的「拿」「擊」要跟著變
-    return `${JSON.stringify(this.ui(inArena))}|${inArena && this.local.valid && this.nearRack(this.local.x, this.local.z)}|${this.myHold}`
+    // 走近／走遠球拍架或籃球、拿到／放回時動作列的「拿」「擊」「投」要跟著變
+    return `${JSON.stringify(this.ui(inArena))}|${inArena && this.local.valid && this.nearRack(this.local.x, this.local.z)}|${this.myHold}|${this.nearBall()}`
   }
 
   // ---------- 離線模式：自己當伺服器 ----------

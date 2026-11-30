@@ -2725,6 +2725,15 @@ fn badminton_room(
     now: Instant,
     players: usize,
 ) -> (Room, Vec<Who>, Vec<mpsc::Receiver<ServerMessage>>) {
+    arena_sport_room(now, players, 2, (3.5, 4.6))
+}
+
+fn arena_sport_room(
+    now: Instant,
+    players: usize,
+    layout: u8,
+    (x, z): (f64, f64),
+) -> (Room, Vec<Who>, Vec<mpsc::Receiver<ServerMessage>>) {
     // 最後一人留在庭院，驗證全房廣播。
     let (mut room, who, mut rx) = bell_crew(now, players + 1);
     room.created = now;
@@ -2732,18 +2741,18 @@ fn badminton_room(
     for w in &who[..players] {
         let p = room.live(w).unwrap();
         p.zone = &world::ARENA;
-        (p.x, p.z, p.team) = (3.5, 4.6, 1);
+        (p.x, p.z, p.team) = (x, z, 1);
     }
-    room.set_arena(&who[0], 2, now);
+    room.set_arena(&who[0], layout, now);
     room.set_match(&who[0], true, now);
     for r in &mut rx {
         assert!(std::iter::from_fn(|| r.try_recv().ok()).any(|m| matches!(
             m,
             ServerMessage::Match {
                 on: true,
-                ends_at: Some(601000),
+                layout: active_layout, ends_at: Some(601000),
                 ..
-            }
+            } if active_layout == layout
         )));
     }
     (room, who, rx)
@@ -2926,15 +2935,12 @@ fn slow_receiver_detaches_before_its_queued_grab_can_restore_hold() {
 }
 
 #[test]
-fn volleyball_starts_on_layout_four_and_basketball_stays_unavailable() {
+fn volleyball_starts_on_layout_four() {
     let (mut room, who, mut rx) = bell_crew(Instant::now(), 1);
     let now = room.created;
     room.config.session_clock = SessionClock::Fixed { base_ms: 1000. };
     let host = &who[0];
     room.live(host).unwrap().zone = &world::ARENA;
-    room.set_arena(host, 3, now);
-    room.set_match(host, true, now);
-    assert!(!room.game.on());
     room.set_arena(host, 4, now);
     room.set_match(host, true, now);
     assert!(
@@ -2949,4 +2955,130 @@ fn volleyball_starts_on_layout_four_and_basketball_stays_unavailable() {
             }
         ))
     );
+}
+
+#[test]
+fn basketball_layout_three_starts_and_hold_reaches_the_whole_room_and_welcome() {
+    let now = Instant::now();
+    let (mut room, who, mut rx) = arena_sport_room(now, 1, 3, (0., 0.));
+    let player = &who[0];
+    room.action(player, "empty".into(), "shoot".into(), Some(0.), now);
+    assert!(
+        matches!(rx[0].try_recv().unwrap(),ServerMessage::Ack{ok:false,reason:Some(r),..} if r=="no_ball")
+    );
+    room.action(player, "pickup".into(), "grab".into(), Some(0.), now);
+    assert!(matches!(
+        rx[0].try_recv().unwrap(),
+        ServerMessage::Ack { ok: true, .. }
+    ));
+    let t = now + Duration::from_millis(17);
+    room.tick_match(t);
+    for r in &mut rx {
+        assert!(matches!(r.try_recv().unwrap(),ServerMessage::Hold{id,item:2} if id==player.id));
+    }
+    let (tx, mut newcomer) = mpsc::channel(16);
+    room.join("看球".into(), AuthKind::Guest, 0, tx, t).unwrap();
+    assert!(
+        matches!(newcomer.try_recv().unwrap(),ServerMessage::Welcome{players,..} if players.iter().any(|p|p.id==player.id&&p.hold==2))
+    );
+    room.set_match(player, false, t);
+    for r in &mut rx {
+        let end = std::iter::from_fn(|| r.try_recv().ok())
+            .filter(|m| matches!(m, ServerMessage::Match { .. } | ServerMessage::Hold { .. }))
+            .collect::<Vec<_>>();
+        assert!(
+            matches!(end.as_slice(),[ServerMessage::Match{on:false,..},ServerMessage::Hold{id,item:0}] if id==&player.id)
+        );
+    }
+    assert_eq!(room.players[&player.id].hold, 0);
+}
+
+#[test]
+fn basketball_holder_leaving_or_disconnecting_drops_the_ball() {
+    let now = Instant::now();
+    for disconnect in [false, true] {
+        let (mut room, who, mut rx) = arena_sport_room(now, 1, 3, (0., 0.));
+        let player = &who[0];
+        room.action(player, "pickup".into(), "grab".into(), Some(0.), now);
+        let t = now + Duration::from_millis(17);
+        room.tick_match(t);
+        assert_eq!(room.players[&player.id].hold, 2);
+        if disconnect {
+            room.detach(&player.id, t);
+        } else {
+            let p = room.live(player).unwrap();
+            (p.x, p.z) = (0., -11.8);
+            room.switch_zone(player, "courtyard", t);
+        }
+        assert_eq!(room.players[&player.id].hold, 0);
+        let items = std::iter::from_fn(|| rx[1].try_recv().ok())
+            .filter_map(|m| match m {
+                ServerMessage::Hold { id, item } if id == player.id => Some(item),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(items, [2, 0]);
+        room.tick_match(t + Duration::from_millis(17));
+        assert!(
+            matches!(room.game.frame(1034),ServerMessage::Balls{balls,..} if balls[0].holder==0xff && balls[0].vx==1.)
+        );
+    }
+}
+
+#[test]
+fn basketball_resume_between_grab_and_step_cancels_pending_possession() {
+    let now = Instant::now();
+    let (mut room, who, mut rx) = arena_sport_room(now, 1, 3, (0., 0.));
+    let w = &who[0];
+    room.action(w, "grab".into(), "grab".into(), Some(0.), now);
+    let token = room.players[&w.id].token.clone();
+    room.detach(&w.id, now);
+    let (tx, mut back) = mpsc::channel(16);
+    let w = room
+        .resume(&token, "P0".into(), AuthKind::Guest, None, tx, now)
+        .unwrap();
+    assert!(
+        matches!(back.try_recv().unwrap(),ServerMessage::Welcome{players,..} if players.iter().all(|p|p.hold==0))
+    );
+    room.set_team(&w, 1, now);
+    room.action(&w, "shoot".into(), "shoot".into(), Some(0.), now);
+    assert!(
+        std::iter::from_fn(|| back.try_recv().ok())
+            .any(|m| matches!(m,ServerMessage::Ack{reason:Some(r),..} if r=="no_ball"))
+    );
+    room.tick_match(now + Duration::from_millis(17));
+    assert!(
+        !std::iter::from_fn(|| rx[1].try_recv().ok())
+            .any(|m| matches!(m, ServerMessage::Hold { item: 2, .. }))
+    );
+    assert!(
+        matches!(room.game.frame(1017),ServerMessage::Balls{balls,..} if balls[0].holder==0xff)
+    );
+}
+
+#[test]
+fn basketball_room_scores_two_and_three_point_shots() {
+    let now = Instant::now();
+    for (x, points) in [(-9., 2), (0., 3)] {
+        let (mut room, who, mut rx) = arena_sport_room(now, 1, 3, (0., 0.));
+        room.game.set_basketball_random(|| 0.5);
+        let w = &who[0];
+        room.action(w, "grab".into(), "grab".into(), Some(0.), now);
+        room.live(w).unwrap().x = x;
+        let t = now + Duration::from_millis(17);
+        room.tick_match(t);
+        room.action(w, "shoot".into(), "shoot".into(), Some(-PI / 2.), t);
+        let mut scores = vec![];
+        for step in 2u64..180 {
+            room.tick_match(now + Duration::from_millis((step * 1000).div_ceil(60)));
+            while rx[0].try_recv().is_ok() {}
+            scores.extend(
+                std::iter::from_fn(|| rx[1].try_recv().ok())
+                    .filter(|m| matches!(m, ServerMessage::Score { .. })),
+            );
+        }
+        assert!(
+            matches!(scores.as_slice(),[ServerMessage::Score{score,side:0,by:Some(id),reason,..}] if *score==[points,0] && id==&w.id && reason==&format!("basket{points}"))
+        );
+    }
 }

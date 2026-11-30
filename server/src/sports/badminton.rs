@@ -75,7 +75,12 @@ impl Badminton {
         self.remaining = DEAD_STEPS;
         self.server = side;
         self.trail.clear();
-        Outcome::Score(Goal { side, by, reason })
+        Outcome::Score(Goal {
+            side,
+            by,
+            reason,
+            points: None,
+        })
     }
 
     // 同一步內就重連時，玩家 id 仍相同。取消舊連線尚未送出的持拍變更。

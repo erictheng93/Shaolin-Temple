@@ -26,6 +26,8 @@ struct Action {
     n: u8,
     action: String,
     dir: f64,
+    #[serde(default)]
+    rand: Vec<f64>,
 }
 
 fn near(value: f64, expected: &Value, name: &str) {
@@ -38,23 +40,22 @@ fn near(value: f64, expected: &Value, name: &str) {
 
 #[test]
 fn football_matches_shared_scripts() {
-    replay(include_str!("../../tests/football-script.json"), || {
-        Sport::Football(Football::default())
-    });
+    replay(include_str!("../../tests/football-script.json"), 1);
 }
 #[test]
 fn badminton_matches_shared_scripts() {
-    replay(include_str!("../../tests/badminton-script.json"), || {
-        Sport::Badminton(Badminton::default())
-    });
+    replay(include_str!("../../tests/badminton-script.json"), 2);
 }
 #[test]
 fn volleyball_matches_shared_scripts() {
-    replay(include_str!("../../tests/volleyball-script.json"), || {
-        Sport::Volleyball(Volleyball::default())
-    });
+    replay(include_str!("../../tests/volleyball-script.json"), 4);
 }
-fn replay(data: &str, create: impl Fn() -> Sport) {
+#[test]
+fn basketball_matches_shared_scripts() {
+    replay(include_str!("../../tests/basketball-script.json"), 3);
+}
+
+fn replay(data: &str, layout: u8) {
     #[derive(Deserialize)]
     struct Fixture<'a> {
         #[serde(borrow)]
@@ -70,7 +71,9 @@ fn replay(data: &str, create: impl Fn() -> Sport) {
         expected,
     } in file.cases
     {
-        let mut sport = create();
+        let draws = std::cell::RefCell::new(Vec::new().into_iter());
+        let (mut sport, _) =
+            Sport::for_layout(layout, || draws.borrow_mut().next().unwrap_or(0.5)).unwrap();
         let mut acks = Vec::new();
         let mut outcomes = Vec::new();
         let mut samples = expected["samples"].as_array().unwrap().iter();
@@ -87,6 +90,7 @@ fn replay(data: &str, create: impl Fn() -> Sport) {
                 players.retain(|p| !command.remove.contains(&p.n));
                 if let Some(a) = command.action {
                     let player = players.iter().find(|who| who.n == a.n).unwrap();
+                    *draws.borrow_mut() = a.rand.into_iter();
                     acks.push(sport.action(player, &a.action, a.dir).err());
                 }
             }
@@ -98,6 +102,9 @@ fn replay(data: &str, create: impl Fn() -> Sport) {
                 let value = match outcome {
                     Outcome::Score(goal) => {
                         let mut value = json!({"step": step, "side": goal.side, "by": goal.by, "reason": goal.reason});
+                        if let Some(points) = goal.points {
+                            value["points"] = json!(points);
+                        }
                         if !matches!(sport, Sport::Football(_)) {
                             value["t"] = json!("score");
                         }
@@ -113,7 +120,11 @@ fn replay(data: &str, create: impl Fn() -> Sport) {
                 let sample = samples.next().unwrap();
                 assert_eq!(sample["step"], step, "{name}");
                 let ball = sport.snapshot();
-                assert_eq!(sample["frozen"], ball.frozen, "{name}");
+                if matches!(sport, Sport::Basketball(_)) {
+                    assert_eq!(sample["holder"], ball.holder, "{name}");
+                } else {
+                    assert_eq!(sample["frozen"], ball.frozen, "{name}");
+                }
                 near(ball.x, &sample["x"], &name);
                 near(ball.y, &sample["y"], &name);
                 near(ball.z, &sample["z"], &name);
@@ -127,6 +138,9 @@ fn replay(data: &str, create: impl Fn() -> Sport) {
         assert_eq!(json!(outcomes), expected["outcomes"], "{name}");
         let want = &expected["ball"];
         let b = sport.snapshot();
+        if matches!(sport, Sport::Basketball(_)) {
+            assert_eq!(want["holder"], b.holder, "{name}");
+        }
         assert_eq!(want["frozen"], b.frozen, "{name}");
         for (key, value) in [
             ("x", b.x),

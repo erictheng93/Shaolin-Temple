@@ -24,8 +24,8 @@ export function setup(mod: GameplayModule = worshipModule) {
   const swingStrengths: number[] = []
   const strikes: number[] = []
   const clock = { offset: 0 }
-  /** api.sport 的回傳值：current 是目前的運動 key，aimDir 是出手方向，holding 是手上的東西，nearRack 是靠近球拍架，team 是自己的隊伍。 */
-  const sport: { current: string | null; aimDir: number; holding: number; nearRack: boolean; team: number } = { current: null, aimDir: 0, holding: 0, nearRack: false, team: 0 }
+  /** api.sport 的回傳值：current 是目前的運動 key，aimDir 是出手方向，holding 是手上的東西，nearRack 是靠近球拍架，nearBall 是靠近籃球或對方持球者，team 是自己的隊伍。 */
+  const sport: { current: string | null; aimDir: number; holding: number; nearRack: boolean; nearBall: boolean; team: number } = { current: null, aimDir: 0, holding: 0, nearRack: false, nearBall: false, team: 0 }
   /** retimeAction 的呼叫紀錄。 */
   const retimed: Array<{ playerId: string; actionId: string; startedAt: number }> = []
   const api: GameplayApi = {
@@ -60,7 +60,7 @@ export function setup(mod: GameplayModule = worshipModule) {
     retimeAction: (playerId, actionId, startedAt) => {
       retimed.push({ playerId, actionId, startedAt })
     },
-    sport: { current: () => sport.current, aimDir: () => sport.aimDir, holding: () => sport.holding, nearRack: () => sport.nearRack, team: () => sport.team },
+    sport: { current: () => sport.current, aimDir: () => sport.aimDir, holding: () => sport.holding, nearRack: () => sport.nearRack, nearBall: () => sport.nearBall, team: () => sport.team },
   }
   const uninstall = mod.install(api)
   return { anim, actions, events, sfx, stats, offered, positions, played, swings, swingStrengths, strikes, clock, retimed, sport, uninstall }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { decodeBalls } from '../../net/binaryFrame'
 import { BALL_DT } from '../ball'
 import { EMPTY_STOP_MS, Match, SPORTS, SPORT_ACTIONS, type HoldMsg, type MatchMsg, type ScoreMsg } from './match'
@@ -21,8 +21,8 @@ const stepper = (m: Match, players: PlayerView[] = [], online = 1) => {
 const ballFrame = (m: Match) => decodeBalls(m.frame(T0)!)!.balls[0]!
 
 describe('Match 開始與結束', () => {
-  it('沒有規則的佈置（0、3）不能開始', () => {
-    for (const layout of [0, 3]) {
+  it('沒有規則的佈置（0）與超出範圍的編號不能開始', () => {
+    for (const layout of [0, 5, -1]) {
       const m = new Match()
       expect(m.start(layout, T0), `layout ${layout}`).toBeNull()
       expect(m.on).toBe(false)
@@ -30,6 +30,7 @@ describe('Match 開始與結束', () => {
     }
     expect(SPORTS[1]).not.toBeNull()
     expect(SPORTS[2]).not.toBeNull()
+    expect(SPORTS[3]).not.toBeNull()
     expect(SPORTS[4]).not.toBeNull()
   })
   it('start 的訊息帶 endsAt（開始時間 + 5 分鐘）、比分 0:0', () => {
@@ -267,5 +268,92 @@ describe('Match 排球（佈置 4）', () => {
     expect(msgs.map((x) => x.t)).toEqual(['score'])
     expect(m.on).toBe(true)
     expect(m.score).toEqual([24, 0])
+  })
+})
+
+describe('Match 籃球（佈置 3）', () => {
+  const man: PlayerView = { id: 'd', n: 0, x: 0.5, z: 0, vx: 0, vz: 0, team: 1 }
+  it('佈置 3 可以開始，endsAt 是 10 分鐘後、比分 0:0；目標 30 分', () => {
+    expect(new Match().start(3, T0)).toEqual({ t: 'match', on: true, layout: 3, score: [0, 0], endsAt: T0 + 600_000 })
+    expect(SPORTS[3]).toMatchObject({ key: 'basketball', target: 30, durationMs: 600_000 })
+  })
+  it('時間到的時刻是 10 分鐘', () => {
+    const m = new Match()
+    m.start(3, T0)
+    expect(m.tick(T0 + 599_999, [], 1).msgs).toEqual([])
+    expect(m.tick(T0 + 600_000, [], 1).msgs).toEqual([{ t: 'match', on: false, layout: 3, score: [0, 0], winner: 2 }])
+  })
+  it('開賽的第一則球幀立刻送（球不凍結）：球在中圈、沒人持有', () => {
+    const m = new Match()
+    m.start(3, T0)
+    expect(ballFrame(m)).toMatchObject({ frozen: false, holder: 255, x: 0, z: 0 })
+    expect(m.tick(T0 + STEP_MS + 0.05, [man], 1).sendBalls).toBe(true)
+  })
+  it('持球時球幀是「安靜」的：每 30 步送一次（持球者在走動、球在動也一樣）；球出手後在飛才每 2 步一次', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const m = new Match()
+    m.start(3, T0)
+    const walker = { ...man, vx: 2 }
+    const next = stepper(m, [walker])
+    expect(m.action(walker, 'grab', 0)).toBeNull()
+    next()
+    let sent = 0
+    for (let i = 0; i < 60; i++) if (next().sendBalls) sent++
+    expect(sent).toBe(2)
+    expect(ballFrame(m).holder).toBe(0)
+    expect(m.action(walker, 'shoot', LEFT)).toBeNull() // 面向龍隊要攻的 −x 籃框：投籃
+    sent = 0
+    for (let i = 0; i < 20; i++) if (next().sendBalls) sent++
+    expect(sent).toBe(10)
+    vi.restoreAllMocks()
+  })
+  /** 龍隊從 x 零誤差投籃，直到得分（或比賽結束）：回傳所有非 hold 訊息。 */
+  const shootFrom = (start: [number, number], x: number) => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5) // 沒有投籃誤差
+    const m = new Match()
+    m.start(3, T0)
+    m.score = start
+    const shooter: PlayerView = { ...man, x: 0.5 }
+    const next = stepper(m, [shooter])
+    expect(m.action(shooter, 'grab', 0)).toBeNull()
+    next()
+    shooter.x = x
+    next()
+    expect(m.action(shooter, 'shoot', LEFT)).toBeNull()
+    const msgs: Array<MatchMsg | ScoreMsg | HoldMsg> = []
+    for (let i = 0; i < 300 && m.on; i++) msgs.push(...next().msgs)
+    vi.restoreAllMocks()
+    return { m, msgs: msgs.filter((x) => x.t !== 'hold') }
+  }
+  it('兩分球加 2 分：28 分投進兩分剛好 30 分結束，score 之後接 match 結束並帶 winner', () => {
+    const { m, msgs } = shootFrom([28, 0], -8)
+    expect(msgs).toEqual([
+      { t: 'score', score: [30, 0], side: 0, by: 'd', reason: 'basket2' },
+      { t: 'match', on: false, layout: 3, score: [30, 0], winner: 0 },
+    ])
+    expect(m.on).toBe(false)
+  })
+  it('三分球加 3 分：29 分投進三分變 32 分、結束（超過目標也算）', () => {
+    const { msgs } = shootFrom([29, 0], -3)
+    expect(msgs).toEqual([
+      { t: 'score', score: [32, 0], side: 0, by: 'd', reason: 'basket3' },
+      { t: 'match', on: false, layout: 3, score: [32, 0], winner: 0 },
+    ])
+  })
+  it('29 分以前不結束：26 分 + 三分 = 29 分，比賽繼續；score 訊息不帶 points', () => {
+    const { m, msgs } = shootFrom([26, 0], -3)
+    expect(msgs).toEqual([{ t: 'score', score: [29, 0], side: 0, by: 'd', reason: 'basket3' }])
+    expect(m.on).toBe(true)
+  })
+  it('比分上限 255：254 分 + 三分 = 255（不溢位）', () => {
+    const { msgs } = shootFrom([254, 0], -3)
+    expect(msgs[0]).toEqual({ t: 'score', score: [255, 0], side: 0, by: 'd', reason: 'basket3' })
+  })
+  it('運動動作：hit／kick 是 wrong_sport；沒比賽是 no_match', () => {
+    const m = new Match()
+    expect(m.action(man, 'grab', 0)).toBe('no_match')
+    m.start(3, T0)
+    expect(m.action(man, 'hit', LEFT)).toBe('wrong_sport')
+    expect(m.action(man, 'kick', LEFT)).toBe('wrong_sport')
   })
 })

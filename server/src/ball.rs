@@ -43,6 +43,11 @@ pub struct StepEvents {
     pub ground: bool,
     pub net: bool,
     pub cross_x: Option<Crossing>,
+    #[serde(default)]
+    pub rim: bool,
+    #[serde(default)]
+    pub board: bool,
+    pub ring_down: Option<usize>,
 }
 
 pub fn ball_at_rest(b: &Ball, p: &BallParams) -> bool {
@@ -61,6 +66,30 @@ fn wall(position: &mut f64, speed: &mut f64, min: f64, max: f64, restitution: f6
             *speed = -*speed * restitution;
         }
     }
+}
+
+/// 球心到形狀最近點的接觸。重合時沿 +y 推出，方塊從頂面推出。
+fn contact(b: &mut Ball, [cx, cy, cz]: [f64; 3], min: f64, top: f64, restitution: f64) -> bool {
+    let (dx, dy, dz) = (b.x - cx, b.y - cy, b.z - cz);
+    let d = (dx * dx + dy * dy + dz * dz).sqrt();
+    if d >= min {
+        return false;
+    }
+    let (nx, ny, nz, base_y) = if d < 1e-9 {
+        (0., 1., 0., top)
+    } else {
+        (dx / d, dy / d, dz / d, cy)
+    };
+    b.x = cx + nx * min;
+    b.y = base_y + ny * min;
+    b.z = cz + nz * min;
+    let vn = b.vx * nx + b.vy * ny + b.vz * nz;
+    if vn < 0. {
+        b.vx -= (1. + restitution) * vn * nx;
+        b.vy -= (1. + restitution) * vn * ny;
+        b.vz -= (1. + restitution) * vn * nz;
+    }
+    true
 }
 
 pub(crate) fn step_ball(b: &mut Ball, dt: f64, p: &BallParams, c: &Court) -> StepEvents {
@@ -161,28 +190,8 @@ pub(crate) fn step_ball(b: &mut Ball, dt: f64, p: &BallParams, c: &Court) -> Ste
         } else {
             (((b.x - q.ax) * ex + (b.z - q.az) * ez) / len2).clamp(0.0, 1.0)
         };
-        let dx = b.x - (q.ax + ex * t);
-        let dy = b.y - q.y;
-        let dz = b.z - (q.az + ez * t);
-        let d = (dx * dx + dy * dy + dz * dz).sqrt();
-        let min = q.r + r;
-        if d >= min {
-            continue;
-        }
-        let (nx, ny, nz) = if d < 1e-9 {
-            (0.0, 1.0, 0.0)
-        } else {
-            (dx / d, dy / d, dz / d)
-        };
-        b.x = q.ax + ex * t + nx * min;
-        b.y = q.y + ny * min;
-        b.z = q.az + ez * t + nz * min;
-        let vn = b.vx * nx + b.vy * ny + b.vz * nz;
-        if vn < 0.0 {
-            b.vx -= (1.0 + p.restitution_wall) * vn * nx;
-            b.vy -= (1.0 + p.restitution_wall) * vn * ny;
-            b.vz -= (1.0 + p.restitution_wall) * vn * nz;
-        }
+        let nearest = [q.ax + ex * t, q.y, q.az + ez * t];
+        contact(b, nearest, q.r + r, q.y, p.restitution_wall);
     }
 
     for q in &c.nets {
@@ -209,6 +218,39 @@ pub(crate) fn step_ball(b: &mut Ball, dt: f64, p: &BallParams, c: &Court) -> Ste
         b.vy *= NET_TANGENT;
     }
 
+    for q in &c.boxes {
+        let mid = (q.min_x + q.max_x) / 2.;
+        let (a, e) = (px - mid, b.x - mid);
+        if (a < 0. && e >= 0.) || (a > 0. && e <= 0.) {
+            let f = a / (a - e);
+            let y = py + (b.y - py) * f;
+            let z = pz + (b.z - pz) * f;
+            if (q.min_y..=q.max_y).contains(&y) && (q.min_z..=q.max_z).contains(&z) {
+                b.x = if a < 0. { q.min_x - r } else { q.max_x + r };
+                if b.vx * a < 0. {
+                    b.vx = -b.vx * q.restitution;
+                }
+                events.board = true;
+                continue;
+            }
+        }
+        let nearest = [
+            b.x.clamp(q.min_x, q.max_x),
+            b.y.clamp(q.min_y, q.max_y),
+            b.z.clamp(q.min_z, q.max_z),
+        ];
+        events.board |= contact(b, nearest, r, q.max_y, q.restitution);
+    }
+    for q in &c.rings {
+        let (hx, hz) = (b.x - q.x, b.z - q.z);
+        let h = (hx * hx + hz * hz).sqrt();
+        if h < 1e-9 {
+            continue;
+        }
+        let nearest = [q.x + (hx / h) * q.radius, q.y, q.z + (hz / h) * q.radius];
+        events.rim |= contact(b, nearest, q.tube + r, q.y, q.restitution);
+    }
+
     for &at in &c.planes {
         let a = px - at;
         let e = b.x - at;
@@ -223,6 +265,18 @@ pub(crate) fn step_ball(b: &mut Ball, dt: f64, p: &BallParams, c: &Court) -> Ste
             break;
         }
     }
+    for (i, q) in c.rings.iter().enumerate() {
+        if py <= q.y || b.y > q.y {
+            continue;
+        }
+        let f = (py - q.y) / (py - b.y);
+        let dx = px + (b.x - px) * f - q.x;
+        let dz = pz + (b.z - pz) * f - q.z;
+        if (dx * dx + dz * dz).sqrt() < q.radius {
+            events.ring_down = Some(i);
+            break;
+        }
+    }
     events
 }
 
@@ -230,8 +284,8 @@ pub(crate) fn step_ball(b: &mut Ball, dt: f64, p: &BallParams, c: &Court) -> Ste
 mod tests {
     use super::*;
     use crate::sports::court::{
-        badminton_court, football_court, football_params, shuttle_params, volleyball_court,
-        volleyball_params,
+        badminton_court, basketball_court, basketball_params, football_court, football_params,
+        shuttle_params, volleyball_court, volleyball_params,
     };
 
     #[derive(Deserialize)]
@@ -270,11 +324,14 @@ mod tests {
         assert_eq!(script.court["badminton"], *badminton_court());
         assert_eq!(script.params["volleyball"], *volleyball_params());
         assert_eq!(script.court["volleyball"], *volleyball_court());
+        assert_eq!(script.params["basketball"], *basketball_params());
+        assert_eq!(script.court["basketball"], *basketball_court());
         for case in script.cases {
             let (params, court) = match case.kind.as_deref().unwrap_or("football") {
                 "football" => (football_params(), football_court()),
                 "shuttle" => (shuttle_params(), badminton_court()),
                 "volleyball" => (volleyball_params(), volleyball_court()),
+                "basketball" => (basketball_params(), basketball_court()),
                 kind => panic!("未知的球種 {kind}"),
             };
             let name = case.name;
@@ -282,7 +339,13 @@ mod tests {
             let mut expected_events = case.expected.events.into_iter();
             for step in 0..case.steps {
                 let ev = step_ball(&mut b, BALL_DT, params, court);
-                if ev.ground || ev.net || ev.cross_x.is_some() {
+                if ev.ground
+                    || ev.net
+                    || ev.cross_x.is_some()
+                    || ev.board
+                    || ev.rim
+                    || ev.ring_down.is_some()
+                {
                     let expected = expected_events
                         .next()
                         .unwrap_or_else(|| panic!("{name} 多出第 {step} 步事件"));
@@ -290,6 +353,15 @@ mod tests {
                         (step, ev.ground, ev.net),
                         (expected.step, expected.event.ground, expected.event.net),
                         "{name}"
+                    );
+                    assert_eq!(
+                        (ev.board, ev.rim, ev.ring_down),
+                        (
+                            expected.event.board,
+                            expected.event.rim,
+                            expected.event.ring_down
+                        ),
+                        "{name} 第 {step} 步"
                     );
                     match (ev.cross_x, expected.event.cross_x) {
                         (Some(a), Some(e)) => {

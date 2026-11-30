@@ -80,7 +80,12 @@ impl Volleyball {
         self.remaining = DEAD_STEPS;
         self.server = side;
         self.trail.clear();
-        Outcome::Score(Goal { side, by, reason })
+        Outcome::Score(Goal {
+            side,
+            by,
+            reason,
+            points: None,
+        })
     }
 
     pub fn step(&mut self, players: &[PlayerView]) -> Vec<Outcome> {

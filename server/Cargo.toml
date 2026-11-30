@@ -33,4 +33,6 @@ base64 = "0.22.1"
 rapier3d = "=0.36.0"
 
 [dev-dependencies]
+# 精確還原 JS 固定資料的小數，以便逐位比對場地常數。
+serde_json = { version = "1", features = ["float_roundtrip"] }
 tokio = { version = "1.54", features = ["test-util"] }

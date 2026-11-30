@@ -106,6 +106,12 @@ const vi: Record<MessageKey, string> = {
   'score.out': 'Ra ngoài! {side} được điểm',
   'score.fault': 'Đánh hai lần! {side} được điểm',
   'score.fourHits': 'Bốn chạm! {side} được điểm',
+  'action.shoot': 'Ném',
+  'score.basket2': '{side} ghi 2 điểm! ({name})',
+  'score.basket3': '{side} ghi 3 điểm! ({name})',
+  'hold.noBall': 'Hãy nhặt bóng trước.',
+  'hold.dropSoon': 'Bóng rơi sau {n} giây',
+  'hold.stolen': 'Bạn bị cướp bóng!',
   'zone.entered': 'Vào {zone}',
   'zone.returned': 'Trở ra {zone}',
 

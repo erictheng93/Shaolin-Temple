@@ -1,5 +1,5 @@
 {
- "_comment": "球的物理 stepBall 的共用固定資料：每個案例從 ball 開始，以 kind 指定的球與場地（\"football\"：params.football 與 court.football；\"shuttle\"：params.shuttle 與 court.badminton；\"volleyball\"：params.volleyball 與 court.volleyball（含網與兩根網柱的排球場）；省略 kind 視為 football）連續跑 steps 步（每步 1/60 秒），params（shared/balls.json）與 court（courts.ts 的足球場與羽球場、排球場）三種都帶在檔案頂層。expected.ball 是最後的狀態（容許誤差 1e-6），expected.events 是有事件的那幾步（step 從 0 起算）。以前端 web/src/game/world/ball.ts 為準，更新方式：在 web/ 執行 UPDATE_FIXTURES=1 npx vitest run src/game/world/ball.test.ts。Rust 的 server/src/ball.rs 必須得到相同結果，並比對自己的參數與場地常數。",
+ "_comment": "球的物理 stepBall 的共用固定資料：每個案例從 ball 開始，以 kind 指定的球與場地（\"football\"：params.football 與 court.football；\"shuttle\"：params.shuttle 與 court.badminton；\"volleyball\"：params.volleyball 與 court.volleyball（含網與兩根網柱的排球場）；\"basketball\"：params.basketball 與 court.basketball（籃球場：兩個籃框 rings、兩塊籃板 boxes、兩根籃柱）；省略 kind 視為 football）連續跑 steps 步（每步 1/60 秒），params（shared/balls.json）與 court（courts.ts 的足球場與羽球場、排球場）四種都帶在檔案頂層。expected.ball 是最後的狀態（容許誤差 1e-6），expected.events 是有事件的那幾步（step 從 0 起算）。以前端 web/src/game/world/ball.ts 為準，更新方式：在 web/ 執行 UPDATE_FIXTURES=1 npx vitest run src/game/world/ball.test.ts。Rust 的 server/src/ball.rs 必須得到相同結果，並比對自己的參數與場地常數。籃框與籃板：court 可帶 rings（水平圓環）與 boxes（軸對齊方塊），沒有的球場省略這兩個欄位；events 的 ringDown（球心由上往下穿過第幾個圓環的框面且穿過點在環內，一步最多一個）、rim（碰到圓環的管）、board（碰到方塊，含一步穿過板中面的掃掠命中）只在發生時才出現，其餘球場的 events 不會有這三個欄位。",
  "cases": [
   {
    "name": "從 2 公尺落下，彈到停",
@@ -999,6 +999,895 @@
      "vz": 0
     }
    }
+  },
+  {
+   "name": "籃球：從離框 5 公尺、高 2.1 出手，空心穿過 +x 的籃框（ringDown 0）",
+   "kind": "basketball",
+   "ball": {
+    "x": 7.425,
+    "y": 2.1,
+    "z": 0,
+    "vx": 4.709,
+    "vy": 6.419,
+    "vz": 0
+   },
+   "steps": 120,
+   "expected": {
+    "events": [
+     {
+      "step": 65,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "ringDown": 0
+     },
+     {
+      "step": 92,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 13.899672837000809,
+     "y": 2.096464261955357,
+     "z": 0,
+     "vx": -2.5244059547798297,
+     "vy": 2.2262747220937964,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "籃球：從 −x 側對稱出手，空心穿過 −x 的籃框（ringDown 1）",
+   "kind": "basketball",
+   "ball": {
+    "x": -7.425,
+    "y": 2.1,
+    "z": 0,
+    "vx": -4.709,
+    "vy": 6.419,
+    "vz": 0
+   },
+   "steps": 120,
+   "expected": {
+    "events": [
+     {
+      "step": 65,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "ringDown": 1
+     },
+     {
+      "step": 92,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": -13.899672837000809,
+     "y": 2.096464261955357,
+     "z": 0,
+     "vx": 2.5244059547798297,
+     "vy": 2.2262747220937964,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "籃球：力道不足（水平 4.4）：砸到框前緣彈出，沒進",
+   "kind": "basketball",
+   "ball": {
+    "x": 7.425,
+    "y": 2.1,
+    "z": 0,
+    "vx": 4.4,
+    "vy": 6.419,
+    "vz": 0
+   },
+   "steps": 120,
+   "expected": {
+    "events": [
+     {
+      "step": 65,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "rim": true
+     },
+     {
+      "step": 89,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 11.469178587646631,
+     "y": 2.3887955305519832,
+     "z": 0,
+     "vx": -0.644951158554921,
+     "vy": 2.124658089842452,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "籃球：力道不足（−x 側）：砸到框前緣彈出，沒進",
+   "kind": "basketball",
+   "ball": {
+    "x": -7.425,
+    "y": 2.1,
+    "z": 0,
+    "vx": -4.4,
+    "vy": 6.419,
+    "vz": 0
+   },
+   "steps": 120,
+   "expected": {
+    "events": [
+     {
+      "step": 65,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "rim": true
+     },
+     {
+      "step": 89,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": -11.469178587646631,
+     "y": 2.3887955305519832,
+     "z": 0,
+     "vx": 0.644951158554921,
+     "vy": 2.124658089842452,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "籃球：離軸 0.2 垂直落下：碰框、碰板、再碰框，最後滾進籃框（ringDown 0）",
+   "kind": "basketball",
+   "ball": {
+    "x": 12.225,
+    "y": 5,
+    "z": 0,
+    "vx": 0,
+    "vy": 0,
+    "vz": 0
+   },
+   "steps": 120,
+   "expected": {
+    "events": [
+     {
+      "step": 36,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "rim": true
+     },
+     {
+      "step": 43,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 54,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "rim": true
+     },
+     {
+      "step": 67,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "rim": true
+     },
+     {
+      "step": 72,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "ringDown": 0
+     },
+     {
+      "step": 112,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 11.698729767272523,
+     "y": 0.7223885043088817,
+     "z": 0,
+     "vx": -0.9292519033579565,
+     "vy": 4.65975023691773,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "籃球：離軸 0.2 垂直落下（−x 側）：碰框後進籃（ringDown 1）",
+   "kind": "basketball",
+   "ball": {
+    "x": -12.225,
+    "y": 5,
+    "z": 0,
+    "vx": 0,
+    "vy": 0,
+    "vz": 0
+   },
+   "steps": 120,
+   "expected": {
+    "events": [
+     {
+      "step": 36,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "rim": true
+     },
+     {
+      "step": 43,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 54,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "rim": true
+     },
+     {
+      "step": 67,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "rim": true
+     },
+     {
+      "step": 72,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "ringDown": 1
+     },
+     {
+      "step": 112,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": -11.698729767272523,
+     "y": 0.7223885043088817,
+     "z": 0,
+     "vx": 0.9292519033579565,
+     "vy": 4.65975023691773,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "籃球：打板：球打到籃板中段彈下，落進框（ringDown 0）",
+   "kind": "basketball",
+   "ball": {
+    "x": 8,
+    "y": 2.3,
+    "z": 0,
+    "vx": 5,
+    "vy": 6,
+    "vz": 0
+   },
+   "steps": 120,
+   "expected": {
+    "events": [
+     {
+      "step": 57,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 62,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "ringDown": 0
+     },
+     {
+      "step": 89,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 10.037156914356217,
+     "y": 2.168052029275697,
+     "z": 0,
+     "vx": -2.466043623808392,
+     "vy": 1.686325996705711,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "籃球：打板（−x 側）：ringDown 1",
+   "kind": "basketball",
+   "ball": {
+    "x": -8,
+    "y": 2.3,
+    "z": 0,
+    "vx": -5,
+    "vy": 6,
+    "vz": 0
+   },
+   "steps": 120,
+   "expected": {
+    "events": [
+     {
+      "step": 57,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 62,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "ringDown": 1
+     },
+     {
+      "step": 89,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": -10.037156914356217,
+     "y": 2.168052029275697,
+     "z": 0,
+     "vx": 2.466043623808392,
+     "vy": 1.686325996705711,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "籃球：打板後連碰框三次，最後還是落入（ringDown 0）",
+   "kind": "basketball",
+   "ball": {
+    "x": 8,
+    "y": 2.3,
+    "z": 0,
+    "vx": 7,
+    "vy": 5,
+    "vz": 0
+   },
+   "steps": 120,
+   "expected": {
+    "events": [
+     {
+      "step": 40,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 46,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "rim": true
+     },
+     {
+      "step": 51,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "rim": true
+     },
+     {
+      "step": 60,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "rim": true
+     },
+     {
+      "step": 65,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "ringDown": 0
+     },
+     {
+      "step": 106,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 13.16755409506627,
+     "y": 1.1354260366340683,
+     "z": 0,
+     "vx": 0.8262695692966,
+     "vy": 3.684356738151894,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "籃球：籃板邊緣：沿 z 軸飛向板的側緣（x = 12.9），擦過板角偏出去",
+   "kind": "basketball",
+   "ball": {
+    "x": 12.9,
+    "y": 3.5,
+    "z": 3,
+    "vx": 0,
+    "vy": 3,
+    "vz": -5
+   },
+   "steps": 60,
+   "expected": {
+    "events": [
+     {
+      "step": 24,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     }
+    ],
+    "ball": {
+     "x": 14.738652176119011,
+     "y": 1.5202855128974464,
+     "z": -0.8909941342469119,
+     "vx": 3.046980117641403,
+     "vy": -6.701218113338661,
+     "vz": -3.113848986714754
+    }
+   }
+  },
+  {
+   "name": "籃球：籃板頂：從正上方落在板頂，彈起再落回板頂",
+   "kind": "basketball",
+   "ball": {
+    "x": 12.8,
+    "y": 5.5,
+    "z": 0,
+    "vx": 0,
+    "vy": -2,
+    "vz": 0
+   },
+   "steps": 60,
+   "expected": {
+    "events": [
+     {
+      "step": 21,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 58,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     }
+    ],
+    "ball": {
+     "x": 12.8,
+     "y": 4.16981635667248,
+     "z": 0,
+     "vx": 0,
+     "vy": 1.4889814003487807,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "籃球：由下往上穿過籃框：不算進籃（沒有 ringDown），球掉回框外",
+   "kind": "basketball",
+   "ball": {
+    "x": 12.575,
+    "y": 1,
+    "z": 0,
+    "vx": -0.5,
+    "vy": 8,
+    "vz": 0
+   },
+   "steps": 150,
+   "expected": {
+    "events": [
+     {
+      "step": 101,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 11.393066175494074,
+     "y": 2.236588245588359,
+     "z": 0,
+     "vx": -0.4488823846511027,
+     "vy": -1.2204819450946855,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "籃球：垂直落在離框軸 0.5 公尺處：沒碰到框也沒進籃",
+   "kind": "basketball",
+   "ball": {
+    "x": 11.925,
+    "y": 5,
+    "z": 0,
+    "vx": 0,
+    "vy": 0,
+    "vz": 0
+   },
+   "steps": 100,
+   "expected": {
+    "events": [
+     {
+      "step": 59,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 11.925,
+     "y": 2.778330211010325,
+     "z": 0,
+     "vx": 0,
+     "vy": 0.7572868314241435,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "籃球：垂直落在離框軸 0.24 公尺（剛好在環外）：碰框彈開，沒進籃",
+   "kind": "basketball",
+   "ball": {
+    "x": 12.185,
+    "y": 5,
+    "z": 0,
+    "vx": 0,
+    "vy": 0,
+    "vz": 0
+   },
+   "steps": 100,
+   "expected": {
+    "events": [
+     {
+      "step": 36,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "rim": true
+     }
+    ],
+    "ball": {
+     "x": 9.489105101739156,
+     "y": 0.32727129608892525,
+     "z": 0,
+     "vx": -2.475753876473874,
+     "vy": -7.663228437067417,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "籃球：籃柱：高 2.5 公尺平射 8 m/s 打到後面的柱子（x = 15）彈回",
+   "kind": "basketball",
+   "ball": {
+    "x": 13.5,
+    "y": 2.5,
+    "z": 0,
+    "vx": 8,
+    "vy": 0,
+    "vz": 0
+   },
+   "steps": 60,
+   "expected": {
+    "events": [
+     {
+      "step": 41,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 10.928974947055568,
+     "y": 1.2162676557414083,
+     "z": 0,
+     "vx": -4.5245787523889565,
+     "vy": 2.2391142004333897,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "籃球：高速平射板面（20 m/s、高 3.5）：一步穿過板的中面，仍擋在進來那一面彈回",
+   "kind": "basketball",
+   "ball": {
+    "x": 9,
+    "y": 3.5,
+    "z": 0.3,
+    "vx": 20,
+    "vy": 0,
+    "vz": 0
+   },
+   "steps": 40,
+   "expected": {
+    "events": [
+     {
+      "step": 11,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     }
+    ],
+    "ball": {
+     "x": 7.765600895569932,
+     "y": 1.311968999388845,
+     "z": 0.3,
+     "vx": -10.268281815599451,
+     "vy": -6.346689471165947,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "籃球：高速平射板面（30 m/s）：同上，−x 側的板",
+   "kind": "basketball",
+   "ball": {
+    "x": -9,
+    "y": 3.5,
+    "z": 0.3,
+    "vx": -30,
+    "vy": 0,
+    "vz": 0
+   },
+   "steps": 40,
+   "expected": {
+    "events": [
+     {
+      "step": 7,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     }
+    ],
+    "ball": {
+     "x": -4.353576796523753,
+     "y": 1.3243113513512201,
+     "z": 0.3,
+     "vx": 15.099437861615066,
+     "vy": -6.292090192760889,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "籃球：高速平射但穿過點在板外（z = 1.2）：不算掃掠命中，球飛過去",
+   "kind": "basketball",
+   "ball": {
+    "x": 9,
+    "y": 3.5,
+    "z": 1.2,
+    "vx": 30,
+    "vy": 0,
+    "vz": 0
+   },
+   "steps": 30,
+   "expected": {
+    "events": [],
+    "ball": {
+     "x": 14.815919878817809,
+     "y": 2.2670267355293783,
+     "z": 1.2,
+     "vx": -16.54207566628035,
+     "vy": -4.73079422933918,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "籃球：球心落在板裡（從上方一步落入板頂內）：往上推出板頂",
+   "kind": "basketball",
+   "ball": {
+    "x": 12.8,
+    "y": 4,
+    "z": 0,
+    "vx": 0,
+    "vy": 0,
+    "vz": 0
+   },
+   "steps": 20,
+   "expected": {
+    "events": [
+     {
+      "step": 0,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 1,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 2,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 3,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 4,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 5,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 6,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 7,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 8,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 9,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 10,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 11,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 12,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 13,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 14,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 15,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 16,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 17,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 18,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     },
+     {
+      "step": 19,
+      "ground": false,
+      "net": false,
+      "crossX": null,
+      "board": true
+     }
+    ],
+    "ball": {
+     "x": 12.8,
+     "y": 4.1450000000000005,
+     "z": 0,
+     "vx": 0,
+     "vy": 0.05802274173498656,
+     "vz": 0
+    }
+   }
   }
  ],
  "params": {
@@ -1030,6 +1919,16 @@
    "restitutionGround": 0.5,
    "rollFriction": 2,
    "restitutionWall": 0.5,
+   "restLinger": 0.05
+  },
+  "basketball": {
+   "radius": 0.12,
+   "gravity": 9.81,
+   "dragLinear": 0.02,
+   "dragQuadratic": 0.006,
+   "restitutionGround": 0.78,
+   "rollFriction": 1,
+   "restitutionWall": 0.6,
    "restLinger": 0.05
   }
  },
@@ -1218,6 +2117,70 @@
     }
    ],
    "planes": []
+  },
+  "basketball": {
+   "bounds": {
+    "minX": -18,
+    "maxX": 18,
+    "minZ": -12,
+    "maxZ": 12
+   },
+   "ceiling": 12,
+   "posts": [
+    {
+     "x": 15,
+     "z": 0,
+     "r": 0.09,
+     "h": 3.2
+    },
+    {
+     "x": -15,
+     "z": 0,
+     "r": 0.09,
+     "h": 3.2
+    }
+   ],
+   "bars": [],
+   "nets": [],
+   "planes": [],
+   "rings": [
+    {
+     "x": 12.425,
+     "y": 3.05,
+     "z": 0,
+     "R": 0.225,
+     "r": 0.02,
+     "restitution": 0.55
+    },
+    {
+     "x": -12.425,
+     "y": 3.05,
+     "z": 0,
+     "R": 0.225,
+     "r": 0.02,
+     "restitution": 0.55
+    }
+   ],
+   "boxes": [
+    {
+     "minX": 12.775,
+     "maxX": 12.825000000000001,
+     "minY": 2.975,
+     "maxY": 4.025,
+     "minZ": -0.9,
+     "maxZ": 0.9,
+     "restitution": 0.55
+    },
+    {
+     "minX": -12.825000000000001,
+     "maxX": -12.775,
+     "minY": 2.975,
+     "maxY": 4.025,
+     "minZ": -0.9,
+     "maxZ": 0.9,
+     "restitution": 0.55
+    }
+   ]
   }
  }
 }

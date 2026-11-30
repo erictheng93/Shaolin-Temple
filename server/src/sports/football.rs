@@ -142,7 +142,12 @@ impl Football {
             self.phase = Phase::Goal;
             self.goal_left = 120;
             self.trail.clear();
-            return Some(Goal { side, by, reason });
+            return Some(Goal {
+                side,
+                by,
+                reason,
+                points: None,
+            });
         }
 
         for player in players {
