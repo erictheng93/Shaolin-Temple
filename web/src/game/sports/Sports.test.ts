@@ -234,6 +234,27 @@ describe('Sports：球', () => {
     expect(run(0, false)).toBe(0)
     expect(run(1, true)).toBe(0)
   })
+  it('本機帶球預測：開球階段（開賽 9 秒內、球在中圈）虎隊不推，同伺服器的碰球權限；球離開中圈後就推', () => {
+    const run = (team: number, sinceStart: number, bx = 0) => {
+      const { s, clock, drawn } = setup()
+      s.setZone('arena')
+      s.onMatch({ ...start, endsAt: clock.now - sinceStart + 300_000 })
+      s.snapshotTeam('me', team)
+      let x = bx - 1
+      s.update(clock.now, 0.016, x, 0, false)
+      s.onBalls({ at: clock.now, balls: [ball({ x: bx })] })
+      for (let i = 0; i < 40; i++) {
+        clock.now += 1000 / 60
+        x += 3 / 60
+        s.update(clock.now, 1 / 60, x, 0, false)
+      }
+      return drawn.at(-1)!.balls[0]!.x - bx
+    }
+    expect(run(2, 2000)).toBe(0)
+    expect(run(1, 2000)).toBeGreaterThan(0.3)
+    expect(run(2, 2000, 3)).toBeGreaterThan(0.3)
+    expect(run(2, 10_000)).toBeGreaterThan(0.3)
+  })
 })
 
 describe('Sports：離線模式', () => {

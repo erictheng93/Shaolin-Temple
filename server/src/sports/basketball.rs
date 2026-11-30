@@ -58,7 +58,10 @@ fn shot_for(d: f64, y: f64) -> (f64, f64) {
 
 fn is_three(x: f64, z: f64, hoop_x: f64) -> bool {
     let dx = x - hoop_x;
-    z.abs() > 6.6 || (dx * dx + z * z).sqrt() > 6.75
+    // 往場中的距離不到弧與底角直線的交點時，三分線是 |z| = 6.6 的直線，不看弧。
+    let along = if hoop_x > 0. { -dx } else { dx };
+    z.abs() > 6.6
+        || (along > (6.75f64 * 6.75 - 6.6 * 6.6).sqrt() && (dx * dx + z * z).sqrt() > 6.75)
 }
 
 fn held_ball(who: &PlayerView) -> Ball {
@@ -148,7 +151,8 @@ impl<R: FnMut() -> f64> Basketball<R> {
         if let Some(h) = &self.holder {
             if let Some(p) = players.iter().find(|p| p.id == h.id) {
                 self.held_steps += 1;
-                if self.held_steps >= 600 {
+                // 換隊了（抄球依持球者的隊伍判斷），或拿太久。
+                if p.team != h.team || self.held_steps >= 600 {
                     out.push(Outcome::Hold {
                         id: h.id.clone(),
                         item: 0,
@@ -359,6 +363,41 @@ mod tests {
         game.action(&b, "grab", 0.).unwrap();
         game.action(&b, "shoot", FRAC_PI_2).unwrap();
         assert_eq!(count.get(), 5);
+    }
+
+    #[test]
+    fn holder_switching_team_drops_the_ball() {
+        let mut game = Basketball::new(|| 0.1);
+        let mut a = PlayerView {
+            id: "a",
+            team: 1,
+            x: 0.5,
+            z: 0.,
+            n: 0,
+            vx: 0.,
+            vz: 0.,
+            jumped: false,
+        };
+        game.action(&a, "grab", 0.).unwrap();
+        game.step(std::slice::from_ref(&a));
+        a.team = 2;
+        assert!(
+            matches!(game.step(std::slice::from_ref(&a)).as_slice(), [Outcome::Hold { id, item: 0 }] if id == "a")
+        );
+        assert_eq!(game.holder_n(), 0xff);
+    }
+
+    #[test]
+    fn corner_threes_follow_the_straight_line() {
+        let at = (6.75f64 * 6.75 - 6.6 * 6.6).sqrt();
+        for s in [1., -1.] {
+            let hx = s * HOOP_X;
+            assert!(!is_three(s * 14., 6.59, hx));
+            assert!(!is_three(s * 14., -6.59, hx));
+            assert!(is_three(hx - s * (at + 0.1), 6.59, hx));
+            assert!(is_three(hx - s, 6.61, hx));
+            assert!(!is_three(hx - s * 6.75, 0., hx));
+        }
     }
 
     #[test]

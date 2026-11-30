@@ -262,6 +262,22 @@ describe('Football 進球', () => {
     expect(f.balls[0]!.frozen).toBe(false)
     expect(f.action(pv(2, 0.8, 0), 'kick', LEFT)).toBeNull() // 虎隊也能碰（不再有開球限制）
   })
+  it('帶球把球推過球門線也算進球（帶球的位移納入下一步的過線判定）', () => {
+    const f = open()
+    put(f, 12.45, 0)
+    const ti = { ...pv(2, 12.2, 0, 'ti'), vx: 2 }
+    expect(f.step([ti])).toEqual([])
+    expect(f.balls[0]!.x).toBeGreaterThan(12.5)
+    expect(runUntilGoal(f, [], 5).out).toEqual({ t: 'score', side: 1, by: 'ti', reason: 'goal' })
+  })
+  it('帶球推不穿背網：下一步球被擋回網內', () => {
+    const f = open()
+    put(f, 13.3, 0)
+    f.step([{ ...pv(2, 13.1, 0, 'ti'), vx: 2 }])
+    expect(f.balls[0]!.x).toBeGreaterThan(13.5)
+    f.step([])
+    expect(f.balls[0]!.x).toBeLessThanOrEqual(13.5 - R)
+  })
   it('進球期間球仍在網裡滾動，不會再得分', () => {
     const f = open()
     put(f, 11.5, 0, 10, 0)

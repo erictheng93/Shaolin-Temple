@@ -170,6 +170,14 @@ describe('撿球', () => {
     f.step([a])
     expect(ball(f)).toMatchObject({ x: 3, y: HOLD_Y, z: -2, vx: 1.5, holder: 0 })
   })
+  it('持球者換隊：下一步放手並回報 hold 0', () => {
+    const f = new Basketball(queue(0.1))
+    const a = A(0.5, 0)
+    holdAt(f, a, 0.5, 0)
+    a.team = 2
+    expect(f.step([a])).toEqual([{ t: 'hold', id: 'a', item: 0 }])
+    expect(ball(f).holder).toBe(0xff) // 不再是持球者：不會出現「新隊友抄得到、新對手抄不到」
+  })
   it('持球者不在 players 清單：球從最後的位置以 DROP_SPEED 往中圈滾，不回報 hold（hold 由主機清）；之後別人撿得到', () => {
     const f = new Basketball()
     const a = A(0.5, 0)
@@ -378,6 +386,18 @@ describe('shotFor 與 isThree', () => {
     expect(isThree(-HX + 1, 6.65, -HX)).toBe(true)
     // 籃框後方（超出底線的一側）離中心近就不算
     expect(isThree(-HX - 1, 0, -HX)).toBe(false)
+  })
+  it('isThree：底角（往場中不到弧與直線的交點）只看 |z|，不看弧', () => {
+    for (const s of [1, -1]) {
+      const hx = s * HX
+      // 底線附近：離框 > 6.75 但在 |z| = 6.6 的直線內，是兩分
+      expect(Math.hypot(14 - HX, 6.59)).toBeGreaterThan(6.75)
+      expect(isThree(s * 14, 6.59, hx), `底角 ${s}`).toBe(false)
+      expect(isThree(s * 14, -6.59, hx), `底角 ${s}`).toBe(false)
+      // 交點往場中一點：照弧判斷
+      const at = Math.sqrt(6.75 * 6.75 - 6.6 * 6.6)
+      expect(isThree(hx - s * (at + 0.1), 6.59, hx), `交點外 ${s}`).toBe(true)
+    }
   })
   it('常數：三分線與籃框座標', () => {
     expect(BASKETBALL).toMatchObject({ hoopX: 12.425, hoopY: 3.05, threeR: 6.75, threeZ: 6.6 })

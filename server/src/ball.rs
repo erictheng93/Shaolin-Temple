@@ -93,8 +93,19 @@ fn contact(b: &mut Ball, [cx, cy, cz]: [f64; 3], min: f64, top: f64, restitution
 }
 
 pub(crate) fn step_ball(b: &mut Ball, dt: f64, p: &BallParams, c: &Court) -> StepEvents {
+    let from = [b.x, b.y, b.z];
+    step_ball_from(b, from, dt, p, c)
+}
+
+/// from：這一步從哪裡算起（網的那一側、穿越平面）；上一步之後球被直接移動過（帶球）時傳移動前的位置。
+pub(crate) fn step_ball_from(
+    b: &mut Ball,
+    [px, py, pz]: [f64; 3],
+    dt: f64,
+    p: &BallParams,
+    c: &Court,
+) -> StepEvents {
     let mut events = StepEvents::default();
-    let (px, py, pz) = (b.x, b.y, b.z);
     let r = p.radius;
     let speed = (b.vx * b.vx + b.vy * b.vy + b.vz * b.vz).sqrt();
     let k = (1.0 - (p.drag_linear + p.drag_quadratic * speed) * dt).max(0.0);

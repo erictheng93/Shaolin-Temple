@@ -81,11 +81,12 @@ export function ballAtRest(b: Ball, p: BallParams): boolean {
  * 往前一步（dt 秒，一律用 BALL_DT），直接改 ball。
  * 順序：阻力 → 重力 → 限速 → 位移 → 地面 → 牆與天花板 → 柱 → 橫桿 → 網 → 方塊 → 圓環 → 穿越平面 → 穿過圓環。各做一次，不迭代。
  */
-export function stepBall(b: Ball, dt: number, p: BallParams, c: Court): StepEvents {
+/** from：這一步從哪裡算起（網的那一側、穿越平面），預設是球現在的位置；上一步之後球被直接移動過（帶球）時傳移動前的位置。 */
+export function stepBall(b: Ball, dt: number, p: BallParams, c: Court, from: { x: number; y: number; z: number } = b): StepEvents {
   const ev: StepEvents = { ground: false, net: false, crossX: null }
-  const px = b.x
-  const py = b.y
-  const pz = b.z
+  const px = from.x
+  const py = from.y
+  const pz = from.z
   const R = p.radius
 
   // 阻力
