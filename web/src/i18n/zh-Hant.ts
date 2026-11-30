@@ -108,6 +108,7 @@ const zhHant = {
   'hold.returned': '球拍放回架上',
   'score.out': '出界！{side}得分',
   'score.fault': '連擊！{side}得分',
+  'score.fourHits': '四次擊球！{side}得分',
   'zone.entered': '進入 {zone}',
   'zone.returned': '回到{zone}',
 

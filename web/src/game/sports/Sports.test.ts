@@ -431,3 +431,79 @@ describe('Sports：離線模式的羽球', () => {
     expect(JUMP_WINDOW_MS).toBe(JUMP_MS)
   })
 })
+
+const volleyball = { t: 'match' as const, on: true, layout: 4, score: [0, 0] as [number, number], endsAt: 700_000 }
+
+describe('Sports：排球', () => {
+  it('主要動作是 hit、沒有次要動作；按 F 的提示只有觀戰時的選隊', () => {
+    const { s } = setup()
+    s.setZone('arena')
+    s.onMatch(volleyball)
+    expect(s.sportKey).toBe('volleyball')
+    expect(s.primaryAction()).toBe('hit')
+    expect(s.secondaryAction()).toBeNull()
+    expect(s.primaryHint()).toBe('team.none')
+    s.snapshotTeam('me', 2)
+    expect(s.primaryHint()).toBeNull()
+  })
+
+  it('fault 在排球是四次擊球、在羽球是連擊；rally、out 沿用', () => {
+    const { s, toasts } = setup()
+    s.setZone('arena')
+    s.onMatch(volleyball)
+    toasts.length = 0
+    s.onScore({ t: 'score', score: [0, 1], side: 1, reason: 'fault' })
+    s.onScore({ t: 'score', score: [0, 2], side: 1, reason: 'out' })
+    s.onScore({ t: 'score', score: [1, 2], side: 0, by: 'p2', reason: 'rally' })
+    const shown = toasts.splice(0)
+    s.onMatch({ t: 'match', on: false, layout: 4, score: [0, 0] })
+    s.onMatch(badminton)
+    toasts.length = 0
+    s.onScore({ t: 'score', score: [0, 1], side: 1, reason: 'fault' })
+    const tiger = t('team.tiger')
+    expect([...shown, ...toasts]).toEqual([
+      t('score.fourHits', { side: tiger }),
+      t('score.out', { side: tiger }),
+      t('score.goal', { side: t('team.dragon'), name: '阿虎' }),
+      t('score.fault', { side: tiger }),
+    ])
+  })
+
+  it('離線：發球的球懸在龍隊發球位 (8.5, 2.2, 0)，不落地', () => {
+    const { s, clock, drawn } = setup({ online: false, layout: 4 })
+    s.setZone('arena')
+    s.offlineToggle()
+    for (let i = 0; i < 60; i++) {
+      clock.now += 1000 / 60
+      s.update(clock.now, 1 / 60, 0, 0, false)
+    }
+    expect(drawn.at(-1)).toEqual({ kind: 'volleyball', balls: [{ x: 8.5, y: 2.2, z: 0 }] })
+  })
+
+  it('離線：龍隊發球過網落在 −x 場內，龍隊得 1 分，2 秒後球回到龍隊發球位', () => {
+    const { s, clock, drawn, toasts } = setup({ online: false, layout: 4 })
+    const run = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        clock.now += 1000 / 60
+        s.update(clock.now, 1 / 60, 8.5, 0.6, false)
+      }
+    }
+    s.setZone('arena')
+    s.offlineToggle()
+    expect(s.offlineAction('hit', -Math.PI / 2)).toBe('no_team')
+    s.offlineTeam(1)
+    run(2)
+    expect(s.offlineAction('hit', -Math.PI / 2)).toBeNull()
+    let minX = Infinity
+    for (let i = 0; i < 600 && s.score[0] === 0; i++) {
+      run(1)
+      minX = Math.min(minX, drawn.at(-1)!.balls[0]?.x ?? Infinity)
+    }
+    expect(s.score).toEqual([1, 0])
+    expect(minX).toBeLessThan(0)
+    expect(minX).toBeGreaterThan(-9)
+    expect(toasts.at(-1)).toBe(t('score.goalNoName', { side: t('team.dragon') }))
+    run(150)
+    expect(drawn.at(-1)!.balls).toEqual([{ x: 8.5, y: 2.2, z: 0 }])
+  })
+})

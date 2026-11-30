@@ -666,6 +666,40 @@ CPU 取樣精度為 0.01 秒，動球數字是短時間觀察值。另有一條�
 - Rust 格式檢查、Clippy 與 269 項測試通過。房間測試涵蓋跨場景廣播、8 支球拍用盡、五種結束方式的訊息順序、快速重連、慢速接收者在廣播期間斷線，以及跳躍截止時間。
 - 前端 7 個相關測試檔共 208 項通過。桌面 Chrome 雙視窗分別連本機 Rust 與 mock，驗證沒拍提示、拿放拍、雙方回擊、出界、同隊連擊，以及打滿 21 分後雙方清拍。持拍時重新整理，恢復快照保有對方的球拍；對方持拍離場後，場內的球拍數回到 8 支。
 
+### 演武場比賽：排球（2026-11-30，後端工作指令）
+
+向下相容擴充，不升協定版本，**沒有新的訊息、幀或動作**（沿用 `hit`）。設計見 `docs/superpowers/specs/2026-11-29-arena-sports-02-volleyball-design.md`（開頭的「實作時的調整」以程式為準）。做法同羽球：TypeScript 是參考實作，固定資料不要手改。
+
+| 要對照的 TS | 內容 | Rust 放哪裡 |
+|---|---|---|
+| `web/src/game/world/sports/volleyball.ts` | `Volleyball`（發球、擊球、三次觸球、落地得分）、`shotSpeed`、常數 | `server/src/sports/volleyball.rs` |
+| `web/src/game/world/courts.ts` 的 `VOLLEYBALL`、`VOLLEYBALL_COURT`；`shared/balls.json` 的 `volleyball` | 場地、發球位、球的參數 | `server/src/sports/court.rs` |
+| `web/src/game/world/sports/match.ts` | `SPORTS[4]`：佈置 **4**（不是 3，3 是籃球）、25 分、10 分鐘 | `server/src/sports/mod.rs` |
+
+和羽球的差別（其餘結構相同，可以對照 `badminton.rs` 寫）：
+
+- 不用器材：沒有 `grab`、沒有持拍名單、不回報 `hold`。`hit` 以外的動作回 `wrong_sport`。
+- 發球權交換的條件是「對方有隊員在 `players` 清單裡」，不是持拍。
+- 同一隊可以連擊三次（`touches`），第四次才是 `fault`；0.5 秒寬限期內的再擊回 `out_of_reach` 而且**不算一次觸球**。對方擊球後 `touches` 從 1 重新算。
+- 出球：`shotSpeed` 用 `arc()`（兩次 `sqrt`）。球種的判斷順序：發球 → **短傳 `pass`**（出手方向朝對方那一邊的分量 `forward` < 0.3；龍隊 `forward = −sin(dir)`、虎隊 `+sin(dir)`，用瞄準輔助之前的方向算）→ 扣球（高度 ≥ 2.6 **而且**離網 ≤ 2）→ 墊球（高度 < 1.3）→ 傳球。短傳與扣球不做瞄準輔助；短傳也算一次觸球。
+- 落點剛好在 `x = 0` 算虎隊半場（`x > 0` 才是龍隊半場）。
+- 可及範圍：水平 1.3、高度 0.2～2.6（跳起來到 3.1）。
+
+只有一段：
+
+1. `volleyball.rs` 與場地常數；測試讀 `server/tests/volleyball-script.json`（格式同 `badminton-script.json`，沒有 `hold`），容許誤差 1e-6。
+2. `ball-script.json` 會再多 `volleyball` 的參數、場地與案例（格式不變），重播測試跟著比對第三種球。
+3. `Match` 加第三種運動。房間不用改（`jumped`、運動動作、清除時機都已經有了）；加一條房間測試確認佈置 4 可以開賽、佈置 3 還不行。
+
+驗收：三個 cargo 指令通過；`volleyball-script.json` 與擴充後的 `ball-script.json` 通過，其餘固定資料不變；兩個視窗連 Rust 伺服器對打，行為與 `npm run mock` 相同。
+
+#### Rust 實作與驗證（2026-11-30）
+
+佈置 4 使用排球規則，先得 25 分或滿 10 分鐘結束。房間測試驗證佈置 3 無法開賽，佈置 4 可開賽並帶正確截止時間。比賽層測試從龍隊落後 23 比 24 開始，驗證追平後繼續、25 比 24 時宣告龍隊獲勝。
+
+- 固定資料重播通過 19 組排球規則與 7 組排球物理案例，另核對排球參數、網面及網柱。規則測試逐步比對動作回覆、得分事件、球的位置與速度，包括同隊第三次觸球可過網、第四次失分與跳躍扣球。
+- 桌面 Chrome 雙視窗分別連本機 Rust 與 mock。在兩種伺服器上，龍隊發球、虎隊回擊後，兩個視窗都收到對方的擊球動作及相同的 0 比 1 比分，得分者都是虎隊回擊的玩家。
+
 ### 玩家硬碰撞與每 tick 分離（2026-11-21，後端：Task 1～3）
 
 本機驗證（Windows，rustc 1.95.0）通過 `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 和 `cargo test --locked`。後端共 213 項測試通過（合併 main 後；lib 155、gameplay 18、loadtest 2、logging 1、login 10、metrics 3、protocol 12、websocket 12）。另以本機迴路同時恢復滿房 50 條 WebSocket 連線，所有玩家都保有原本的身分與房間。

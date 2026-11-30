@@ -150,3 +150,13 @@ export function synthesizeRacket(ctx: BaseAudioContext, random: () => number = M
     0.2 * Math.sin(TAU * 2900 * t) * Math.exp(-t / 0.006),
   )
 }
+
+/** 排球擊球：手掌拍在球皮上的清脆「啪」，以中高頻的雜訊為主，加一聲很短的球體空氣共鳴；比踢足球輕而亮、比擊拍低而厚。 */
+export function synthesizeSlap(ctx: BaseAudioContext, random: () => number = Math.random): AudioBuffer {
+  const palm = noise(random, 0.3)
+  const body = sweep(ctx.sampleRate, 420, 260, 0.01)
+  return render(ctx, 0.15, (t) => {
+    const [low, high] = palm()
+    return 1.1 * high * Math.exp(-t / 0.005) + 0.8 * low * Math.exp(-t / 0.01) + 0.45 * body(t) * Math.exp(-t / 0.025)
+  })
+}

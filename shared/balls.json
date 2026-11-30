@@ -18,5 +18,15 @@
     "rollFriction": 8,
     "restitutionWall": 0.1,
     "restLinger": 0.1
+  },
+  "volleyball": {
+    "radius": 0.105,
+    "gravity": 9.81,
+    "dragLinear": 0.08,
+    "dragQuadratic": 0.012,
+    "restitutionGround": 0.5,
+    "rollFriction": 2.0,
+    "restitutionWall": 0.5,
+    "restLinger": 0.05
   }
 }

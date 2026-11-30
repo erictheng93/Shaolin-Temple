@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { t } from '../../../i18n'
-import { badmintonModule, GRAB_MS, SWING_MS } from './badminton'
+import { badmintonModule, GRAB_MS, HIT_MS, SWING_MS, VOLLEY_HIT_MS } from './badminton'
 import { pose, setup } from './testHarness'
 
 describe('badminton 模組', () => {
@@ -9,16 +9,17 @@ describe('badminton 模組', () => {
     const hit = actions.get('hit')!
     const grab = actions.get('grab')!
     expect(t(hit.label)).toBe(t('action.hit'))
-    expect(hit).toMatchObject({ glyph: '擊', cooldownMs: 500, animation: 'swing', durationMs: SWING_MS })
+    expect(hit).toMatchObject({ glyph: '擊', cooldownMs: 500, animation: 'hit', durationMs: HIT_MS })
+    expect(HIT_MS).toBe(Math.max(SWING_MS, VOLLEY_HIT_MS))
     expect(grab).toMatchObject({ glyph: '拿', cooldownMs: 500, animation: 'grab', durationMs: GRAB_MS })
     expect(t(grab.label)).toBe(t('action.grab'))
     expect(hit.locksMovement).toBeFalsy()
     expect(grab.locksMovement).toBeFalsy()
-    expect(anim.hasClip('swing') && anim.hasClip('grab')).toBe(true)
-    expect([...sfx]).toEqual(['racket'])
+    expect(anim.hasClip('hit') && anim.hasClip('grab')).toBe(true)
+    expect([...sfx]).toEqual(['racket', 'slap'])
     uninstall()
     expect(actions.list()).toEqual([])
-    expect(anim.hasClip('swing') || anim.hasClip('grab')).toBe(false)
+    expect(anim.hasClip('hit') || anim.hasClip('grab')).toBe(false)
     expect(sfx.size).toBe(0)
   })
 
@@ -57,16 +58,20 @@ describe('badminton 模組', () => {
   })
 
   it('揮拍：先往後扭、引拍，再往前扭、前傾揮出，最後回正', () => {
-    const { anim } = setup(badmintonModule)
-    const wind = pose(anim, 'swing', SWING_MS, 0.35)
+    const { anim, sport } = setup(badmintonModule)
+    sport.current = 'badminton'
+    // 片段長 HIT_MS，揮拍只用前 SWING_MS：以揮拍自己的進度換算
+    const at = (q: number) => pose(anim, 'hit', HIT_MS, (q * SWING_MS) / HIT_MS)
+    const wind = at(0.35)
     expect(wind.pivot.rotation.y).toBeGreaterThan(0.4)
     expect(wind.propAngle).toBeLessThan(-0.6)
-    const strike = pose(anim, 'swing', SWING_MS, 0.6)
+    const strike = at(0.6)
     expect(strike.pivot.rotation.y).toBeLessThan(-0.35)
     expect(strike.pivot.rotation.x).toBeGreaterThan(0.2)
     expect(strike.propAngle).toBeGreaterThan(1)
-    expect(pose(anim, 'swing', SWING_MS, 0.5).lift).toBeGreaterThan(0)
-    const end = pose(anim, 'swing', SWING_MS, 0.999)
+    expect(at(0.5).lift).toBeGreaterThan(0)
+    const end = at(0.999)
+    expect(pose(anim, 'hit', HIT_MS, 0.99).propAngle).toBe(0)
     expect(end.pivot.rotation.y).toBeCloseTo(0, 2)
     expect(end.propAngle).toBeCloseTo(0, 2)
   })
@@ -75,5 +80,49 @@ describe('badminton 模組', () => {
     const { anim } = setup(badmintonModule)
     expect(pose(anim, 'grab', GRAB_MS, 0.5).pivot.rotation.x).toBeCloseTo(0.25, 5)
     expect(pose(anim, 'grab', GRAB_MS, 0.999).pivot.rotation.x).toBeCloseTo(0, 2)
+  })
+})
+
+describe('hit 由羽球與排球共用', () => {
+  it('排球比賽中有隊伍才顯示（不需要球拍）；觀戰不顯示', () => {
+    const { actions, sport } = setup(badmintonModule)
+    const hit = actions.get('hit')!
+    sport.current = 'volleyball'
+    expect(hit.shown!()).toBe(false)
+    sport.holding = 1
+    expect(hit.shown!()).toBe(false)
+    sport.team = 2
+    sport.holding = 0
+    expect(hit.shown!()).toBe(true)
+    // 羽球有隊伍沒球拍仍不顯示
+    sport.current = 'badminton'
+    expect(hit.shown!()).toBe(false)
+  })
+
+  it('片段依目前的運動分派：排球雙手上舉後仰、前推小跳、回正，不動球拍', () => {
+    const { anim, sport } = setup(badmintonModule)
+    sport.current = 'volleyball'
+    const raise = pose(anim, 'hit', HIT_MS, 0.3)
+    expect(raise.pivot.rotation.x).toBeLessThan(-0.2)
+    expect(raise.pivot.rotation.y).toBe(0)
+    const push = pose(anim, 'hit', HIT_MS, 0.45)
+    expect(push.lift).toBeGreaterThan(0.1)
+    expect(pose(anim, 'hit', HIT_MS, 0.6).pivot.rotation.x).toBeGreaterThan(0.25)
+    expect(pose(anim, 'hit', HIT_MS, 0.999).pivot.rotation.x).toBeCloseTo(0, 2)
+    expect(push.propAngle).toBe(0)
+    sport.current = 'badminton'
+    expect(pose(anim, 'hit', HIT_MS, 0.3).propAngle).toBeLessThan(-0.5)
+  })
+
+  it('擊球聲依運動：排球 slap、羽球 racket（本機確認與遠端都是）', () => {
+    const { actions, events, played, positions, sport } = setup(badmintonModule)
+    sport.current = 'volleyball'
+    actions.get('hit')!.onConfirmed!()
+    positions.set('local', { x: 0, z: 0, zone: 'arena' })
+    events.emit('actionPerformed', { playerId: 'p2', actionId: 'hit', local: false, zone: 'arena', startedAt: 0, x: 0, z: 0 })
+    sport.current = 'badminton'
+    actions.get('hit')!.onConfirmed!()
+    expect(played.map((p) => p.name)).toEqual(['slap', 'slap', 'racket'])
+    expect(played[1]!.gain).toBeCloseTo(0.7)
   })
 })

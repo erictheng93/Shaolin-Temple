@@ -5,6 +5,7 @@ import { encodeBalls } from '../../net/binaryFrame.ts'
 import { Badminton, SHUTTLE } from './badminton.ts'
 import { FOOTBALL_BALL, Football } from './football.ts'
 import type { PlayerView, Sport } from './types.ts'
+import { VOLLEYBALL_BALL, Volleyball } from './volleyball.ts'
 
 /** 佈置編號 → 運動（索引同 world/arena.ts 的 ARENA_LAYOUTS）。null 是還沒有規則的佈置，不能開始比賽。 */
 export const SPORTS: ReadonlyArray<{ key: string; target: number; durationMs: number; create(): Sport; params: typeof FOOTBALL_BALL } | null> = [
@@ -12,7 +13,7 @@ export const SPORTS: ReadonlyArray<{ key: string; target: number; durationMs: nu
   { key: 'football', target: 5, durationMs: 5 * 60_000, create: () => new Football(), params: FOOTBALL_BALL },
   { key: 'badminton', target: 21, durationMs: 10 * 60_000, create: () => new Badminton(), params: SHUTTLE },
   null,
-  null,
+  { key: 'volleyball', target: 25, durationMs: 10 * 60_000, create: () => new Volleyball(), params: VOLLEYBALL_BALL },
 ]
 /** 運動動作：走比賽規則而不是一般動作的轉送，另有自己的限速（每秒 4 則、突發 4 則）。 */
 export const SPORT_ACTIONS: ReadonlyArray<string> = ['kick', 'hit', 'shoot', 'grab']
