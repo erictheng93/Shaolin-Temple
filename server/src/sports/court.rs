@@ -11,6 +11,7 @@ struct Balls {
     football: BallParams,
     shuttle: BallParams,
     volleyball: BallParams,
+    basketball: BallParams,
 }
 static PARAMS: LazyLock<Balls> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../shared/balls.json")).expect("shared/balls.json")
@@ -20,6 +21,9 @@ pub(crate) fn shuttle_params() -> &'static BallParams {
 }
 pub(crate) fn volleyball_params() -> &'static BallParams {
     &PARAMS.volleyball
+}
+pub(crate) fn basketball_params() -> &'static BallParams {
+    &PARAMS.basketball
 }
 pub(crate) fn football_params() -> &'static BallParams {
     &PARAMS.football
@@ -66,6 +70,29 @@ pub(crate) struct Net {
     pub(crate) restitution: f64,
 }
 #[derive(Debug, PartialEq, Deserialize)]
+pub(crate) struct Ring {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    #[serde(rename = "R")]
+    pub radius: f64,
+    #[serde(rename = "r")]
+    pub tube: f64,
+    pub restitution: f64,
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Backboard {
+    pub min_x: f64,
+    pub max_x: f64,
+    pub min_y: f64,
+    pub max_y: f64,
+    pub min_z: f64,
+    pub max_z: f64,
+    pub restitution: f64,
+}
+#[derive(Debug, PartialEq, Deserialize)]
 pub(crate) struct Court {
     pub(crate) bounds: Bounds,
     pub(crate) ceiling: f64,
@@ -73,6 +100,10 @@ pub(crate) struct Court {
     pub(crate) bars: Vec<Bar>,
     pub(crate) nets: Vec<Net>,
     pub(crate) planes: Vec<f64>,
+    #[serde(default)]
+    pub(crate) rings: Vec<Ring>,
+    #[serde(default)]
+    pub(crate) boxes: Vec<Backboard>,
 }
 
 pub(crate) fn football_court() -> &'static Court {
@@ -83,6 +114,8 @@ pub(crate) fn football_court() -> &'static Court {
             posts: vec![],
             bars: vec![],
             nets: vec![],
+            rings: vec![],
+            boxes: vec![],
             planes: vec![GOAL_X, -GOAL_X],
         };
         let net = |axis, at, from, to| Net {
@@ -159,6 +192,8 @@ pub(crate) fn badminton_court() -> &'static Court {
             y1: 1.54,
             restitution: 0.1,
         }],
+        rings: vec![],
+        boxes: vec![],
         planes: vec![],
     });
     &COURT
@@ -191,7 +226,51 @@ pub(crate) fn volleyball_court() -> &'static Court {
             y1: 2.43,
             restitution: 0.3,
         }],
+        rings: vec![],
+        boxes: vec![],
         planes: vec![],
+    });
+    &COURT
+}
+
+pub(super) const HOOP_X: f64 = 12.425;
+pub(super) const HOOP_Y: f64 = 3.05;
+pub(crate) fn basketball_court() -> &'static Court {
+    static COURT: LazyLock<Court> = LazyLock::new(|| Court {
+        bounds: ARENA_BOUNDS,
+        ceiling: 12.,
+        posts: [15., -15.]
+            .map(|x| Post {
+                x,
+                z: 0.,
+                r: 0.09,
+                h: 3.2,
+            })
+            .into(),
+        bars: vec![],
+        nets: vec![],
+        planes: vec![],
+        rings: [HOOP_X, -HOOP_X]
+            .map(|x| Ring {
+                x,
+                y: HOOP_Y,
+                z: 0.,
+                radius: 0.225,
+                tube: 0.02,
+                restitution: 0.55,
+            })
+            .into(),
+        boxes: [12.8, -12.8]
+            .map(|x| Backboard {
+                min_x: x - 0.025,
+                max_x: x + 0.025,
+                min_y: 2.975,
+                max_y: 4.025,
+                min_z: -0.9,
+                max_z: 0.9,
+                restitution: 0.55,
+            })
+            .into(),
     });
     &COURT
 }
