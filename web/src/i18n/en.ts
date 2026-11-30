@@ -105,6 +105,7 @@ const en: Record<MessageKey, string> = {
   'hold.returned': 'Racket returned to the rack',
   'score.out': 'Out! Point to {side}',
   'score.fault': 'Double hit! Point to {side}',
+  'score.fourHits': 'Four hits! Point to {side}',
   'zone.entered': 'Entering {zone}',
   'zone.returned': 'Back to the {zone}',
 

@@ -38,6 +38,18 @@ describe('BallMesh 羽毛球', () => {
     expect(run(() => ({ x: 0, y: 1, z: 0 }), 30).y).toBeCloseTo(-1)
   })
 
+  it('排球：圓球、依半徑縮放，換回羽球時只顯示羽毛球', () => {
+    bm.update('volleyball', [{ x: 1, y: 2.2, z: 0 }], 0.016)
+    const mesh = scene.getObjectByName('ball-volleyball') as THREE.InstancedMesh
+    expect(mesh.visible).toBe(true)
+    const m = new THREE.Matrix4()
+    mesh.getMatrixAt(0, m)
+    expect(new THREE.Vector3().setFromMatrixScale(m).x).toBeCloseTo(0.105)
+    expect(new THREE.Vector3().setFromMatrixPosition(m).y).toBeCloseTo(2.2)
+    bm.update('badminton', [{ x: 0, y: 1, z: 0 }], 0.016)
+    expect(mesh.visible).toBe(false)
+  })
+
   it('換成足球時只顯示足球；null 全部隱藏', () => {
     bm.update('football', [{ x: 0, y: 0.11, z: 0 }], 0.016)
     expect(scene.getObjectByName('ball-football')!.visible).toBe(true)

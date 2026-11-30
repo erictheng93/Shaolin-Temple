@@ -2924,3 +2924,29 @@ fn slow_receiver_detaches_before_its_queued_grab_can_restore_hold() {
         .collect();
     assert_eq!(holds, [(who[0].id.clone(), 1)]);
 }
+
+#[test]
+fn volleyball_starts_on_layout_four_and_basketball_stays_unavailable() {
+    let (mut room, who, mut rx) = bell_crew(Instant::now(), 1);
+    let now = room.created;
+    room.config.session_clock = SessionClock::Fixed { base_ms: 1000. };
+    let host = &who[0];
+    room.live(host).unwrap().zone = &world::ARENA;
+    room.set_arena(host, 3, now);
+    room.set_match(host, true, now);
+    assert!(!room.game.on());
+    room.set_arena(host, 4, now);
+    room.set_match(host, true, now);
+    assert!(
+        std::iter::from_fn(|| rx[0].try_recv().ok()).any(|m| matches!(
+            m,
+            ServerMessage::Match {
+                on: true,
+                layout: 4,
+                score: [0, 0],
+                ends_at: Some(601000),
+                ..
+            }
+        ))
+    );
+}

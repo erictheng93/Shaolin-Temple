@@ -17,6 +17,9 @@
 //         離開演武場、斷線（當下）、比賽從 on 變 off（按鈕、切換佈置、時間到、分出勝負、沒人，一律經 announceMatch）時 hold ≠ 0 就清成 0 並廣播，
 //         順序先 match（off）再各個 hold 0。PlayerView.jumped：jump 動作被接受後 650 ms 內為 true。
 //   羽球（佈置 2）：hit／grab 與足球同走運動動作那條路與限速桶。
+//   排球（佈置 4）：只有 hit（沒有器材、沒有 hold），其餘同羽球；規則（volleyball.ts）由 Match 自動處理，主機沒有排球專屬的程式。
+//   離開演武場、斷線時若比賽進行中，立刻強制推進一步規則（已不在場的人不在 players 裡，規則據此移除他的持拍），
+//         避免在下一次 tick 之前又回來／重連時規則仍認為他拿著球拍而 hold 已被清成 0。
 //   運動動作（SPORT_ACTIONS：kick／hit／shoot／grab）：data 只能缺少、空物件或只有有限數字的 dir（其他動作帶非空 data 一律 unsupported_data）；
 //         另有限速（每秒 4 則、突發 4 則，被規則拒絕的也算）超過回 rate_limited；人不在演武場回 no_match；
 //         其餘交給 Match.action，接受才 ack ok 並廣播動作，拒絕回 ack { ok:false, reason } 且不廣播。
@@ -28,7 +31,8 @@
 //   hello.session 是 mock.google／mock.line 時 welcome.auth 回對應值，其他一律 guest（模擬權杖失效）。
 //
 // 用法：node scripts/mock-server.mjs [機器人數量=6] [埠=8080]（需 Node 22.18 以上，直接載入 .ts 的型別移除）
-//   MOCK_ARENA_BOTS=<n>（預設 0）：另外在演武場放 n 個機器人，輪流分到龍隊與虎隊；平常閒晃，比賽中追球、面向對方球門時每 1～2 秒踢一腳；羽球時先到球拍架拿拍、回自己半場、球打得到時擊球、輪到自己隊發球時由最近的隊員發。
+//   MOCK_ARENA_BOTS=<n>（預設 0）：另外在演武場放 n 個機器人，輪流分到龍隊與虎隊；平常閒晃，比賽中追球、面向對方球門時每 1～2 秒踢一腳；羽球時先到球拍架拿拍、回自己半場、球打得到時擊球、輪到自己隊發球時由最近的隊員發；排球時兩隊各站自己半場的分散站位、發球由離發球位最近的隊員、來球由最近的隊員接並打回對方半場。
+//   羽球與排球的機器人約 20% 的來球漏接（不去接），回合大約 3～8 拍結束、才看得到計分；足球不受影響。
 // 前端：在 web/.env.local 設定 VITE_WS_URL=ws://localhost:8080/ws
 import { createServer } from 'node:http'
 import { WebSocketServer } from 'ws'
@@ -42,7 +46,8 @@ import { BELL_STATIONS, SOLIDS, TREE_SOLIDS, WORLD_BOUNDS } from '../src/game/wo
 import { randomTempleName } from '../src/game/core/names.ts'
 import { ACTION_CODES, MAX_CARS, MAX_MOVES_PER_MESSAGE, MAX_SHORT_ID, decodeBalls, encodeAction, encodeBatch, encodeCars } from '../src/game/net/binaryFrame.ts'
 import { Match, SPORT_ACTIONS } from '../src/game/world/sports/match.ts'
-import { BADMINTON, FOOTBALL } from '../src/game/world/courts.ts'
+import { BADMINTON, FOOTBALL, VOLLEYBALL } from '../src/game/world/courts.ts'
+import { VOLLEYBALL_BALL } from '../src/game/world/sports/volleyball.ts'
 
 const PROTOCOL_VERSION = 6 // 與 src/game/net/protocol.ts 一致
 const PROVIDERS = ['google', 'line']
@@ -728,9 +733,10 @@ const sportAction = (p, id, dir) => {
   if (reason === null) broadcastAction(p, id)
   return reason
 }
-setInterval(() => {
+/** 推進比賽並廣播結果；extraMs 用來強制多推一步（離場時讓規則立刻看到玩家已不在場）。 */
+const runMatchTick = (extraMs = 0) => {
   if (!match.on) return
-  const t = Date.now()
+  const t = Date.now() + extraMs
   const arenaOnline = [...players.values()].filter((p) => p.ws && p.zone === 'arena').length
   const { msgs, sendBalls } = match.tick(t, matchViews(t), arenaOnline)
   for (const msg of msgs) {
@@ -745,7 +751,10 @@ setInterval(() => {
   const frame = match.frame(t)
   if (!frame) return
   for (const p of players.values()) if (p.ws && p.ws.readyState === 1 && p.zone === 'arena') p.ws.send(frame)
-}, 16)
+}
+setInterval(runMatchTick, 16)
+/** 比賽中有人離場（已不在 matchViews）：多推一步，規則濾掉他的持拍。 */
+const syncMatchAfterLeave = () => runMatchTick(20)
 
 /** ROAM 範圍內的合法出生點（ROAM 涵蓋香爐、石燈籠等障礙物，出生在裡面會永遠走不出來）。 */
 const spawnAt = (zone) => {
@@ -807,6 +816,29 @@ const ARENA_BOT_SPEED = 3
 /** 走到離球這麼近、而且面向大致朝對方球門（兩側各 45° 內）才踢。 */
 const BOT_KICK_DIST = 1
 const BOT_AIM_COS = Math.SQRT1_2
+/** 機器人漏接的機率：每一球輪到某個機器人去接時抽一次（羽球與排球）。 */
+const BOT_MISS_P = 0.2
+/** 這一球（incoming）要不要漏接：每一球只抽一次，球不再朝向自己時重置；發球（凍結）不漏。 */
+const rollMiss = (b, incoming, frozen) => {
+  if (!incoming) {
+    b.rolled = false
+    return false
+  }
+  if (frozen) return false
+  if (!b.rolled) {
+    b.rolled = true
+    b.miss = Math.random() < BOT_MISS_P
+  }
+  return b.miss
+}
+/** 排球各隊員的站位（自己半場的 x 方向為正，依隊內順序取）。 */
+const VB_HOMES = [
+  { x: 3, z: -2.5 },
+  { x: 3, z: 2.5 },
+  { x: 6, z: 0 },
+  { x: 6, z: -3.5 },
+  { x: 6, z: 3.5 },
+]
 /** 演武場機器人的一步（10 Hz）。龍隊攻 −x 的球門、虎隊攻 +x 的球門。 */
 const arenaBotStep = (p, dt) => {
   const b = p.bot
@@ -837,7 +869,7 @@ const arenaBotStep = (p, dt) => {
       const chaser = mine.every((o) => o === p || dist(p) < dist(o) || (dist(p) === dist(o) && p.n < o.n))
       // 自己這隊剛打出去的球（飛離自己半場）不能再打，否則同隊連擊犯規
       const onMySide = ball.x * s > 0 && (ball.frozen || ball.vx * s >= 0)
-      if (chaser && onMySide) {
+      if (chaser && onMySide && !rollMiss(b, true, ball.frozen)) {
         tx = Math.max(0.5, Math.min(6.5, Math.abs(ball.x + ball.vx * 0.2))) * s
         tz = Math.max(-3, Math.min(3, ball.z + ball.vz * 0.2))
         if (ball.frozen) {
@@ -853,8 +885,47 @@ const arenaBotStep = (p, dt) => {
           p.heading = Math.atan2(ball.x - p.x, ball.z - p.z)
           sportAction(p, 'hit', Math.atan2(-s * 6, -ball.z * 0.5 + (Math.random() - 0.5) * 3))
         }
-      }
+      } else if (!(chaser && onMySide)) rollMiss(b, false, false)
     }
+  } else if (ball && match.layout === 4) {
+    // 排球：沒有器材。龍隊（1）在 +x 半場、虎隊在 −x 半場
+    speed = ARENA_BOT_SPEED
+    const s = p.team === 1 ? 1 : -1
+    const mine = [...players.values()].filter((o) => inMatchView(o) && o.team === p.team)
+    const rank = mine.findIndex((o) => o === p)
+    const home = VB_HOMES[(rank < 0 ? 0 : rank) % VB_HOMES.length]
+    tx = home.x * s
+    tz = home.z
+    const dist = (o) => Math.hypot(o.x - ball.x, o.z - ball.z)
+    // 離球最近的隊員負責（同距離取 n 小的）
+    const chaser = mine.every((o) => o === p || dist(p) < dist(o) || (dist(p) === dist(o) && p.n < o.n))
+    const serving = ball.frozen && (ball.x > 0) === (s > 0)
+    // 自己這隊剛打出去的球（飛離自己半場）不能再打
+    const onMySide = ball.x * s > 0 && (ball.frozen || ball.vx * s >= 0)
+    const bl = Math.hypot(ball.x - p.x, ball.z - p.z)
+    const ready = now() >= b.kickAt
+    if (chaser && onMySide && !rollMiss(b, !ball.frozen, ball.frozen) && (serving || !ball.frozen)) {
+      if (ball.frozen) {
+        tx = ball.x
+        tz = ball.z
+      } else {
+        // 預測球落到腰高時的位置（不計阻力，打折一點），站在自己半場內
+        const g = VOLLEYBALL_BALL.gravity
+        const t = ball.y > 1 ? (ball.vy + Math.sqrt(ball.vy * ball.vy + 2 * g * (ball.y - 1))) / g : 0
+        tx = Math.max(0.8, Math.min(8.5, Math.abs(ball.x + ball.vx * t * 0.85))) * s
+        tz = Math.max(-4, Math.min(4, ball.z + ball.vz * t * 0.85))
+        if (bl < 2) {
+          tx = ball.x
+          tz = ball.z
+        }
+      }
+      const reachable = ball.frozen ? bl < 1 : bl < 1.2 && ball.y >= 0.25 && ball.y <= 1.8
+      if (reachable && ready) {
+        b.kickAt = now() + 500 + Math.random() * 400
+        p.heading = Math.atan2(-s, 0)
+        sportAction(p, 'hit', Math.atan2(-s * 6, (Math.random() - 0.5) * 4 - ball.z * 0.3))
+      }
+    } else if (!(chaser && onMySide)) rollMiss(b, false, false)
   } else if (ball) {
     const goalX = p.team === 1 ? -FOOTBALL.goalX : FOOTBALL.goalX
     const gx = goalX - ball.x
@@ -1206,10 +1277,12 @@ wss.on('connection', (ws) => {
           clearHold(me)
         }
         resetVel(me)
+        const leftArena = me.zone === 'arena' && m.zone !== 'arena'
         // 位置歷史是舊場景的座標，換場景就清掉，碰撞才不會撞到舊場景的殘影
         Object.assign(me, { zone: m.zone, x: m.x, z: m.z, heading: m.heading, trail: [] })
         me.moving = false
         dirty.delete(me)
+        if (leftArena) syncMatchAfterLeave()
         // 先對同房所有人廣播 zone，再把新場景所有其他玩家的目前位置整批送給切換者。
         broadcast({ t: 'zone', id: me.id, zone: m.zone, x: m.x, z: m.z, heading: m.heading })
         sendTuples(ws, 'sync', [...players.values()].filter((p) => p !== me && p.zone === me.zone && !p.riding).map(tuple))
@@ -1349,6 +1422,7 @@ wss.on('connection', (ws) => {
     // 隊伍不等保留期：不讓不在線的人佔著隊伍（ws 先清掉，廣播不會送回這條已關的連線）
     clearTeam(p)
     clearHold(p)
+    syncMatchAfterLeave()
     if (p.moving) queueMove(p, false)
     p.graceTimer = setTimeout(() => {
       players.delete(p.id)

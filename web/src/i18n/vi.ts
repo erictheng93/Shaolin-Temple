@@ -105,6 +105,7 @@ const vi: Record<MessageKey, string> = {
   'hold.returned': 'Đã trả vợt về giá',
   'score.out': 'Ra ngoài! {side} được điểm',
   'score.fault': 'Đánh hai lần! {side} được điểm',
+  'score.fourHits': 'Bốn chạm! {side} được điểm',
   'zone.entered': 'Vào {zone}',
   'zone.returned': 'Trở ra {zone}',
 

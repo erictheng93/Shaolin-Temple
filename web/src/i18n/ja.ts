@@ -105,6 +105,7 @@ const ja: Record<MessageKey, string> = {
   'hold.returned': 'ラケットを戻しました',
   'score.out': 'アウト！{side}の得点',
   'score.fault': 'ドリブル！{side}の得点',
+  'score.fourHits': 'フォアヒット！{side}の得点',
   'zone.entered': '{zone}に入りました',
   'zone.returned': '{zone}に戻りました',
 

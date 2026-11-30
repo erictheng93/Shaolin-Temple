@@ -50,3 +50,21 @@ export const BADMINTON_COURT: Court = {
   nets: [{ axis: 'x', at: 0, from: -3.05, to: 3.05, y0: 0.77, y1: 1.54, restitution: 0.1 }],
   planes: [],
 }
+
+/** 排球：18×9，網在 x = 0（網面 y 1.4～2.43，網底以下球可以穿過）。 */
+export const VOLLEYBALL = {
+  halfLength: 9,
+  halfWidth: 4.5,
+  /** 發球位：發球方那一邊的 (±serveX, serveY, 0)。 */
+  serveX: 8.5,
+  serveY: 2.2,
+} as const
+
+export const VOLLEYBALL_COURT: Court = {
+  bounds: ARENA_BOUNDS,
+  ceiling: 12,
+  posts: [-5, 5].map((z) => ({ x: 0, z, r: 0.05, h: 2.55 })),
+  bars: [],
+  nets: [{ axis: 'x', at: 0, from: -5, to: 5, y0: 1.4, y1: 2.43, restitution: 0.3 }],
+  planes: [],
+}

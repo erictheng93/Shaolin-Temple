@@ -1,5 +1,5 @@
 {
- "_comment": "球的物理 stepBall 的共用固定資料：每個案例從 ball 開始，以 kind 指定的球與場地（\"football\"：params.football 與 court.football；\"shuttle\"：params.shuttle 與 court.badminton；省略 kind 視為 football）連續跑 steps 步（每步 1/60 秒），params（shared/balls.json）與 court（courts.ts 的足球場與羽球場）兩種都帶在檔案頂層。expected.ball 是最後的狀態（容許誤差 1e-6），expected.events 是有事件的那幾步（step 從 0 起算）。以前端 web/src/game/world/ball.ts 為準，更新方式：在 web/ 執行 UPDATE_FIXTURES=1 npx vitest run src/game/world/ball.test.ts。Rust 的 server/src/ball.rs 必須得到相同結果，並比對自己的參數與場地常數。",
+ "_comment": "球的物理 stepBall 的共用固定資料：每個案例從 ball 開始，以 kind 指定的球與場地（\"football\"：params.football 與 court.football；\"shuttle\"：params.shuttle 與 court.badminton；\"volleyball\"：params.volleyball 與 court.volleyball（含網與兩根網柱的排球場）；省略 kind 視為 football）連續跑 steps 步（每步 1/60 秒），params（shared/balls.json）與 court（courts.ts 的足球場與羽球場、排球場）三種都帶在檔案頂層。expected.ball 是最後的狀態（容許誤差 1e-6），expected.events 是有事件的那幾步（step 從 0 起算）。以前端 web/src/game/world/ball.ts 為準，更新方式：在 web/ 執行 UPDATE_FIXTURES=1 npx vitest run src/game/world/ball.test.ts。Rust 的 server/src/ball.rs 必須得到相同結果，並比對自己的參數與場地常數。",
  "cases": [
   {
    "name": "從 2 公尺落下，彈到停",
@@ -728,6 +728,277 @@
      "vz": 0
     }
    }
+  },
+  {
+   "name": "排球：發球位發球（水平 9.0466、向上 8.0465 m/s，朝 −x）飛過網、最高約 5.1 公尺，落在對方場地中後段",
+   "kind": "volleyball",
+   "ball": {
+    "x": 8.5,
+    "y": 2.2,
+    "z": 0,
+    "vx": -9.0466,
+    "vy": 8.0465,
+    "vz": 0
+   },
+   "steps": 140,
+   "expected": {
+    "events": [
+     {
+      "step": 107,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": -8.527815399660412,
+     "y": 1.0682628519880195,
+     "z": 0,
+     "vx": -5.898928256955596,
+     "vy": -0.7715191469186797,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "排球：墊球（從 x = −4、高 0.8 朝 +x，離網 4 公尺）弧線高過網頂，落在龍隊場內",
+   "kind": "volleyball",
+   "ball": {
+    "x": -4,
+    "y": 0.8,
+    "z": 0,
+    "vx": 4.8579,
+    "vy": 9.0777,
+    "vz": 0
+   },
+   "steps": 170,
+   "expected": {
+    "events": [
+     {
+      "step": 109,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 161,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 7.1232110934587975,
+     "y": 0.2783698390235859,
+     "z": 0,
+     "vx": 3.1969401514025804,
+     "vy": 0.7193843480304116,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "排球：離網 0.5 公尺的低墊球撞網面，彈回原來的一側（不過網）",
+   "kind": "volleyball",
+   "ball": {
+    "x": -0.5,
+    "y": 0.3,
+    "z": 0,
+    "vx": 2.791,
+    "vy": 9.6028,
+    "vz": 0
+   },
+   "steps": 200,
+   "expected": {
+    "events": [
+     {
+      "step": 8,
+      "ground": false,
+      "net": true,
+      "crossX": null
+     },
+     {
+      "step": 72,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 110,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 128,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 136,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": -1.7799612178070023,
+     "y": 0.105,
+     "z": 0,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "排球：離網 0.2 公尺的低球（網底以下）從網底穿過去，落在對面",
+   "kind": "volleyball",
+   "ball": {
+    "x": -0.2,
+    "y": 0.3,
+    "z": 0,
+    "vx": 2.6251,
+    "vy": 9.6028,
+    "vz": 0
+   },
+   "steps": 150,
+   "expected": {
+    "events": [
+     {
+      "step": 111,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 5.306771920568568,
+     "y": 0.7968165759902275,
+     "z": 0,
+     "vx": 1.8664314106096196,
+     "vy": -1.9400926140431038,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "排球：從場外（z = 7）沿 z 軸高 2.0 正對網柱（x = 0、z = 5）打去：碰到柱子彈回，不算撞網",
+   "kind": "volleyball",
+   "ball": {
+    "x": 0,
+    "y": 2,
+    "z": 7,
+    "vx": 0,
+    "vy": 0,
+    "vz": -9
+   },
+   "steps": 60,
+   "expected": {
+    "events": [
+     {
+      "step": 37,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 0,
+     "y": 0.4844818383809479,
+     "z": 8.350723680719703,
+     "vx": 0,
+     "vy": -0.6948389862867671,
+     "vz": 3.8683242190098674
+    }
+   }
+  },
+  {
+   "name": "排球：從 3 公尺高斜向落下，落地彈跳幾次後滾動、停住",
+   "kind": "volleyball",
+   "ball": {
+    "x": -3,
+    "y": 3,
+    "z": 1,
+    "vx": 1.5,
+    "vy": 0,
+    "vz": -0.5
+   },
+   "steps": 500,
+   "expected": {
+    "events": [
+     {
+      "step": 46,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 89,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 109,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 118,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 0.07512849575227433,
+     "y": 0.105,
+     "z": -0.025042831917424627,
+     "vx": 0,
+     "vy": 0,
+     "vz": 0
+    }
+   }
+  },
+  {
+   "name": "排球：扣球（離網 1 公尺、高 2.8，水平 13、向下 1.15 m/s）擦過網頂，落在對方場內",
+   "kind": "volleyball",
+   "ball": {
+    "x": -1,
+    "y": 2.8,
+    "z": 0,
+    "vx": 13,
+    "vy": -1.15,
+    "vz": 0
+   },
+   "steps": 80,
+   "expected": {
+    "events": [
+     {
+      "step": 38,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     },
+     {
+      "step": 79,
+      "ground": true,
+      "net": false,
+      "crossX": null
+     }
+    ],
+    "ball": {
+     "x": 13.912770970257682,
+     "y": 0.105,
+     "z": 0,
+     "vx": 9.685456057269075,
+     "vy": 1.6339186178232428,
+     "vz": 0
+    }
+   }
   }
  ],
  "params": {
@@ -750,6 +1021,16 @@
    "rollFriction": 8,
    "restitutionWall": 0.1,
    "restLinger": 0.1
+  },
+  "volleyball": {
+   "radius": 0.105,
+   "gravity": 9.81,
+   "dragLinear": 0.08,
+   "dragQuadratic": 0.012,
+   "restitutionGround": 0.5,
+   "rollFriction": 2,
+   "restitutionWall": 0.5,
+   "restLinger": 0.05
   }
  },
  "court": {
@@ -898,6 +1179,42 @@
      "y0": 0.77,
      "y1": 1.54,
      "restitution": 0.1
+    }
+   ],
+   "planes": []
+  },
+  "volleyball": {
+   "bounds": {
+    "minX": -18,
+    "maxX": 18,
+    "minZ": -12,
+    "maxZ": 12
+   },
+   "ceiling": 12,
+   "posts": [
+    {
+     "x": 0,
+     "z": -5,
+     "r": 0.05,
+     "h": 2.55
+    },
+    {
+     "x": 0,
+     "z": 5,
+     "r": 0.05,
+     "h": 2.55
+    }
+   ],
+   "bars": [],
+   "nets": [
+    {
+     "axis": "x",
+     "at": 0,
+     "from": -5,
+     "to": 5,
+     "y0": 1.4,
+     "y1": 2.43,
+     "restitution": 0.3
     }
    ],
    "planes": []

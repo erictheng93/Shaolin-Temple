@@ -21,8 +21,8 @@ const stepper = (m: Match, players: PlayerView[] = [], online = 1) => {
 const ballFrame = (m: Match) => decodeBalls(m.frame(T0)!)!.balls[0]!
 
 describe('Match 開始與結束', () => {
-  it('沒有規則的佈置（0、3、4）不能開始', () => {
-    for (const layout of [0, 3, 4]) {
+  it('沒有規則的佈置（0、3）不能開始', () => {
+    for (const layout of [0, 3]) {
       const m = new Match()
       expect(m.start(layout, T0), `layout ${layout}`).toBeNull()
       expect(m.on).toBe(false)
@@ -30,6 +30,7 @@ describe('Match 開始與結束', () => {
     }
     expect(SPORTS[1]).not.toBeNull()
     expect(SPORTS[2]).not.toBeNull()
+    expect(SPORTS[4]).not.toBeNull()
   })
   it('start 的訊息帶 endsAt（開始時間 + 5 分鐘）、比分 0:0', () => {
     expect(new Match().start(1, T0)).toEqual({ t: 'match', on: true, layout: 1, score: [0, 0], endsAt: T0 + 300_000 })
@@ -225,5 +226,46 @@ describe('Match 羽球（佈置 2）', () => {
     expect(msgs.map((x) => x.t)).toEqual(['score'])
     expect(m.on).toBe(true)
     expect(m.score).toEqual([20, 0])
+  })
+})
+
+describe('Match 排球（佈置 4）', () => {
+  const serverMan: PlayerView = { id: 'd', n: 0, x: 8, z: 0, vx: 0, vz: 0, team: 1 }
+  it('佈置 4 可以開始，endsAt 是 10 分鐘後、比分 0:0', () => {
+    expect(new Match().start(4, T0)).toEqual({ t: 'match', on: true, layout: 4, score: [0, 0], endsAt: T0 + 600_000 })
+    expect(SPORTS[4]).toMatchObject({ key: 'volleyball', target: 25, durationMs: 600_000 })
+  })
+  it('時間到的時刻是 10 分鐘', () => {
+    const m = new Match()
+    m.start(4, T0)
+    expect(m.tick(T0 + 599_999, [], 1).msgs).toEqual([])
+    expect(m.tick(T0 + 600_000, [], 1).msgs).toEqual([{ t: 'match', on: false, layout: 4, score: [0, 0], winner: 2 }])
+  })
+  it('先到 25 分結束並帶 winner：24 分時發球得分，score 之後接 match 結束', () => {
+    const m = new Match()
+    m.start(4, T0)
+    m.score = [24, 0]
+    const next = stepper(m, [serverMan])
+    next()
+    expect(m.action(serverMan, 'hit', LEFT)).toBeNull() // 發球落在虎隊場內，龍隊得分
+    const msgs: Array<MatchMsg | ScoreMsg | HoldMsg> = []
+    for (let i = 0; i < 400 && m.on; i++) msgs.push(...next().msgs)
+    expect(msgs).toEqual([
+      { t: 'score', score: [25, 0], side: 0, by: 'd', reason: 'rally' },
+      { t: 'match', on: false, layout: 4, score: [25, 0], winner: 0 },
+    ])
+  })
+  it('24 分以前得分不結束', () => {
+    const m = new Match()
+    m.start(4, T0)
+    m.score = [23, 0]
+    const next = stepper(m, [serverMan])
+    next()
+    m.action(serverMan, 'hit', LEFT)
+    const msgs: Array<MatchMsg | ScoreMsg | HoldMsg> = []
+    for (let i = 0; i < 150; i++) msgs.push(...next().msgs)
+    expect(msgs.map((x) => x.t)).toEqual(['score'])
+    expect(m.on).toBe(true)
+    expect(m.score).toEqual([24, 0])
   })
 })

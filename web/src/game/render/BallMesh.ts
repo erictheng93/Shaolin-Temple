@@ -85,6 +85,50 @@ function footballTexture(): HTMLCanvasElement {
 }
 
 /**
+ * 排球貼圖：18 片皮的排法（立方體的 6 面各 3 條長片，相鄰兩面的長片互相垂直），每面中間那條上色、兩側白，
+ * 投到球面上就是彎的色帶；黃、藍依面交錯。同足球逐像素算球面方向，片與片之間一道淺灰縫線。
+ */
+function volleyballTexture(): HTMLCanvasElement {
+  const W = 512
+  const H = 256
+  const yellow = [236, 190, 40]
+  const blue = [30, 80, 170]
+  const white = [244, 242, 236]
+  const seam = 0.025
+  const canvas = document.createElement('canvas')
+  canvas.width = W
+  canvas.height = H
+  const ctx = canvas.getContext('2d')!
+  const img = ctx.createImageData(W, H)
+  const d = [0, 0, 0]
+  for (let j = 0; j < H; j++) {
+    const theta = ((j + 0.5) / H) * Math.PI
+    for (let i = 0; i < W; i++) {
+      const phi = ((i + 0.5) / W) * 2 * Math.PI
+      // 與 SphereGeometry 相同的參數化
+      d[0] = -Math.cos(phi) * Math.sin(theta)
+      d[1] = Math.cos(theta)
+      d[2] = Math.sin(phi) * Math.sin(theta)
+      const a = Math.abs(d[0]!) >= Math.abs(d[1]!) && Math.abs(d[0]!) >= Math.abs(d[2]!) ? 0 : Math.abs(d[1]!) >= Math.abs(d[2]!) ? 1 : 2
+      // 這一面的長片沿 (a+1) 軸，橫跨 (a+2) 軸切成三條（以角度切，三條一樣寬）
+      const u = Math.atan2(d[(a + 2) % 3]!, Math.abs(d[a]!)) / (Math.PI / 4)
+      const band = u < -1 / 3 ? 0 : u < 1 / 3 ? 1 : 2
+      const v = Math.atan2(d[(a + 1) % 3]!, Math.abs(d[a]!)) / (Math.PI / 4)
+      // 縫線：面內兩道，加上與相鄰面的交界
+      const edge = Math.min(Math.abs(u + 1 / 3), Math.abs(u - 1 / 3), 1 - Math.abs(u), 1 - Math.abs(v))
+      const c = edge < seam ? [170, 168, 160] : band !== 1 ? white : (a + (d[a]! > 0 ? 0 : 1)) % 2 === 0 ? yellow : blue
+      const o = (j * W + i) * 4
+      img.data[o] = c[0]!
+      img.data[o + 1] = c[1]!
+      img.data[o + 2] = c[2]!
+      img.data[o + 3] = 255
+    }
+  }
+  ctx.putImageData(img, 0, 0)
+  return canvas
+}
+
+/**
  * 羽毛球（實際尺寸，原點在軟木球頭中心、球頭朝 +z）：軟木半球頭、頭後一圈白色裙座，
  * 白色羽毛的開口圓錐裙朝後，裙上兩道細線。全長約 0.085、裙口直徑約 0.065。
  */
@@ -121,9 +165,10 @@ export function createShuttleGeometry(): THREE.BufferGeometry {
   return g
 }
 
-/** 各種球的外觀，鍵是運動的 key；之後加排球、籃球就在這裡加一筆。 */
+/** 各種球的外觀，鍵是運動的 key；之後加籃球就在這裡加一筆。 */
 const BALL_KINDS: Record<string, BallKind> = {
   football: { radius: 0.11, roughness: 0.5, texture: footballTexture },
+  volleyball: { radius: 0.105, roughness: 0.55, texture: volleyballTexture },
   // 碰撞半徑只有 0.035；外觀放大 3.4 倍（2.2 倍時在正常鏡頭距離只剩幾個像素的灰點），演武場正常鏡頭距離下才看得出是羽毛球
   badminton: { radius: 0.035, roughness: 0.75, geometry: createShuttleGeometry, scale: 3.4 },
 }

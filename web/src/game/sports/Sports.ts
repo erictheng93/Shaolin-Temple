@@ -1,12 +1,12 @@
 // 演武場的比賽：比賽狀態、隊伍、比分提示、球的外插與本機帶球預測，離線模式另外自己當伺服器。
 // 由 GameCore 建立（不依賴 Vue、Three.js、DOM；畫球交給注入的 BallMesh），連線與離線走同一套處理函式。
-// 設計見 docs/superpowers/specs/2026-11-29-arena-sports-00-foundation-design.md 與 …-01-football-design.md、…-03-badminton-design.md。
+// 設計見 docs/superpowers/specs/2026-11-29-arena-sports-00-foundation-design.md 與 …-01-football-design.md、…-02-volleyball-design.md、…-03-badminton-design.md。
 import { t, type MessageKey } from '../../i18n'
 import type { UiState } from '../GameCore'
 import { decodeBalls, type BallWireState } from '../net/binaryFrame'
 import { ARENA_LAYOUTS } from '../world/arena'
 import type { Ball, Court } from '../world/ball'
-import { BADMINTON, BADMINTON_COURT, FOOTBALL_COURT } from '../world/courts'
+import { BADMINTON, BADMINTON_COURT, FOOTBALL_COURT, VOLLEYBALL_COURT } from '../world/courts'
 import { ITEM_RACKET, RACK_REACH } from '../world/sports/badminton'
 import { dribble } from '../world/sports/football'
 import { Match, SPORTS, type HoldMsg, type MatchMsg, type ScoreMsg } from '../world/sports/match'
@@ -15,9 +15,9 @@ import type { ZoneId } from '../world/zones'
 import { BallView } from './ballView'
 
 /** 運動 key → 球場碰撞形狀（match.ts 的 SPORTS 沒有這一欄，在這裡查）。 */
-const COURTS: Record<string, Court> = { football: FOOTBALL_COURT, badminton: BADMINTON_COURT }
+const COURTS: Record<string, Court> = { football: FOOTBALL_COURT, badminton: BADMINTON_COURT, volleyball: VOLLEYBALL_COURT }
 /** 運動 key → 桌機 F 鍵的主要動作。 */
-const PRIMARY_ACTION: Record<string, string> = { football: 'kick', badminton: 'hit' }
+const PRIMARY_ACTION: Record<string, string> = { football: 'kick', badminton: 'hit', volleyball: 'hit' }
 /** 運動 key → 桌機 E 鍵的次要動作（拿／放器材）。 */
 const SECONDARY_ACTION: Record<string, string> = { badminton: 'grab' }
 /** 主要動作要先拿在手上的器材（hold 的編號）。 */
@@ -116,9 +116,13 @@ export class Sports {
     return key ? (SECONDARY_ACTION[key] ?? null) : null
   }
 
-  /** 按主要動作前的提示：要先拿器材的運動（羽球）手上沒有時，觀戰提示選隊、有隊伍提示先拿球拍；可以按為 null。 */
+  /**
+   * 按主要動作前的提示（動作的 shown 為 false、按了不會執行的情況）：要先拿器材的運動（羽球）手上沒有時，觀戰提示選隊、有隊伍提示先拿球拍；
+   * 排球觀戰提示選隊；可以按為 null。
+   */
   primaryHint(): MessageKey | null {
     const key = this.zone === 'arena' ? this.sportKey : null
+    if (key === 'volleyball') return this.myTeam === 0 ? 'team.none' : null
     const need = key ? NEEDS_ITEM[key] : undefined
     if (need === undefined || this.myHold === need) return null
     return this.myTeam === 0 ? 'team.none' : 'hold.noRacket'
@@ -244,7 +248,8 @@ export class Sports {
     if (!side) return null
     if (m.reason === 'own_goal') return t('score.ownGoal', { side })
     if (m.reason === 'out') return t('score.out', { side })
-    if (m.reason === 'fault') return t('score.fault', { side })
+    // fault：羽球是連擊，排球是同一隊第四次擊球
+    if (m.reason === 'fault') return t(this.sportKey === 'volleyball' ? 'score.fourHits' : 'score.fault', { side })
     if (m.reason !== 'goal' && m.reason !== 'rally') return null
     const name = m.by ? this.h.nameOf(m.by) : null
     return name ? t('score.goal', { side, name }) : t('score.goalNoName', { side })

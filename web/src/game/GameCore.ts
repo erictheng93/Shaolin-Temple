@@ -1617,6 +1617,7 @@ export class GameCore {
         aimDir: () => this.aimDir(),
         holding: () => this.sports.myHold,
         nearRack: () => this.sports.nearRack(this.players.local.mover.x, this.players.local.mover.z),
+        team: () => this.sports.myTeam,
       },
       setStat: (key, label, value) => {
         if (value === null) this.stats.delete(key)

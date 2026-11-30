@@ -38,13 +38,23 @@ fn near(value: f64, expected: &Value, name: &str) {
 
 #[test]
 fn football_matches_shared_scripts() {
-    replay(include_str!("../../tests/football-script.json"), false);
+    replay(include_str!("../../tests/football-script.json"), || {
+        Sport::Football(Football::default())
+    });
 }
 #[test]
 fn badminton_matches_shared_scripts() {
-    replay(include_str!("../../tests/badminton-script.json"), true);
+    replay(include_str!("../../tests/badminton-script.json"), || {
+        Sport::Badminton(Badminton::default())
+    });
 }
-fn replay(data: &str, badminton: bool) {
+#[test]
+fn volleyball_matches_shared_scripts() {
+    replay(include_str!("../../tests/volleyball-script.json"), || {
+        Sport::Volleyball(Volleyball::default())
+    });
+}
+fn replay(data: &str, create: impl Fn() -> Sport) {
     #[derive(Deserialize)]
     struct Fixture<'a> {
         #[serde(borrow)]
@@ -60,11 +70,7 @@ fn replay(data: &str, badminton: bool) {
         expected,
     } in file.cases
     {
-        let mut sport = if badminton {
-            Sport::Badminton(Badminton::default())
-        } else {
-            Sport::Football(Football::default())
-        };
+        let mut sport = create();
         let mut acks = Vec::new();
         let mut outcomes = Vec::new();
         let mut samples = expected["samples"].as_array().unwrap().iter();
@@ -92,7 +98,7 @@ fn replay(data: &str, badminton: bool) {
                 let value = match outcome {
                     Outcome::Score(goal) => {
                         let mut value = json!({"step": step, "side": goal.side, "by": goal.by, "reason": goal.reason});
-                        if badminton {
+                        if !matches!(sport, Sport::Football(_)) {
                             value["t"] = json!("score");
                         }
                         value
