@@ -88,3 +88,8 @@ export const BASKETBALL_COURT: Court = {
   rings: [1, -1].map((s) => ({ x: s * 12.425, y: 3.05, z: 0, R: 0.225, r: 0.02, restitution: 0.55 })),
   boxes: [1, -1].map((s) => ({ minX: s * 12.8 - 0.025, maxX: s * 12.8 + 0.025, minY: 2.975, maxY: 4.025, minZ: -0.9, maxZ: 0.9, restitution: 0.55 })),
 }
+
+/** 躲避球：內場 12×8（防守方在裡面躲），之外到牆為止是外場；兩顆球的起始位置在內場兩端外面 (±ballX, 半徑, 0)。 */
+export const DODGEBALL = { halfLength: 6, halfWidth: 4, ballX: 7.5 } as const
+
+export const DODGEBALL_COURT: Court = { bounds: ARENA_BOUNDS, ceiling: 8, posts: [], bars: [], nets: [], planes: [] }

@@ -91,6 +91,9 @@ export const TEAM_COUNT = 3
 export const isTeam = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < TEAM_COUNT
 /** 下行的小整數欄位（team、layout、比分）：0～255 的整數都收，之後擴充時舊分頁不會整則解不出來。 */
 const isByte = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 255
+/** 非負整數（毫秒、次數）。 */
+const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
+const isPairOrNull = (v: unknown): boolean => Array.isArray(v) && v.length === 2 && v.every((n) => n === null || isCount(n))
 const isScore = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && isByte(v[0]) && isByte(v[1])
 
 /**
@@ -228,11 +231,29 @@ export type ServerMessage =
   | { t: 'team'; id: string; team: number }
   /** 某玩家手上的東西變了（同房所有人、不分場景）。離開演武場、斷線、比賽結束時伺服器清成 0 並廣播。 */
   | { t: 'hold'; id: string; item: number }
+  /**
+   * 輪流進攻的運動（躲避球）一輪的狀態（同房所有人；每次狀態改變時送，比賽進行中 welcome 之後接在 match 後面補送一則）。
+   * no 第幾輪（1、2）、attack 進攻方（0 龍、1 虎）；at 是伺服器送出的 Unix 毫秒，live 時顯示的計時 = elapsedMs + (現在的伺服器時間 − at)；
+   * countdownEndsAt 只在 countdown 時不是 null；goal 還沒決定時為 0；times／goals 的索引是進攻方，還沒打完的是 null。
+   */
+  | {
+      t: 'round'
+      no: number
+      attack: number
+      phase: 'countdown' | 'live' | 'waiting'
+      at: number
+      countdownEndsAt: number | null
+      hits: number
+      goal: number
+      elapsedMs: number
+      times: [number | null, number | null]
+      goals: [number | null, number | null]
+    }
   /** 球的狀態（二進位幀，只送給在演武場的人）。at 是伺服器 Unix 毫秒（由 DecodeContext 還原）。 */
   | { t: 'balls'; at: number; balls: BallWireState[] }
 
-/** 演武場佈置數量（空場、足球、羽球、籃球、排球）：編號 0..ARENA_LAYOUT_COUNT-1，與 Rust 的 ARENA_LAYOUT_COUNT 由固定資料鎖住。 */
-export const ARENA_LAYOUT_COUNT = 5
+/** 演武場佈置數量（空場、足球、羽球、籃球、排球、躲避球）：編號 0..ARENA_LAYOUT_COUNT-1，與 Rust 的 ARENA_LAYOUT_COUNT 由固定資料鎖住。 */
+export const ARENA_LAYOUT_COUNT = 6
 
 /** 上行（arena）只送這種值，伺服器同樣嚴格驗證。 */
 export const isArenaLayout = (v: unknown): v is number =>
@@ -477,6 +498,19 @@ export function decode(raw: unknown, ctx?: DecodeContext): ServerMessage | null 
       return isStr(m.id) && isByte(m.team) ? (m as ServerMessage) : null
     case 'hold':
       return isStr(m.id) && isByte(m.item) ? (m as ServerMessage) : null
+    case 'round':
+      return (m.no === 1 || m.no === 2) &&
+        (m.attack === 0 || m.attack === 1) &&
+        (m.phase === 'countdown' || m.phase === 'live' || m.phase === 'waiting') &&
+        isCount(m.at) &&
+        (m.countdownEndsAt === null || isCount(m.countdownEndsAt)) &&
+        isByte(m.hits) &&
+        isByte(m.goal) &&
+        isCount(m.elapsedMs) &&
+        isPairOrNull(m.times) &&
+        isPairOrNull(m.goals)
+        ? (m as ServerMessage)
+        : null
     case 'knock':
       return isStr(m.id) &&
         isNum(m.x) &&

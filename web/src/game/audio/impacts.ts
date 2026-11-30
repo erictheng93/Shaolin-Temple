@@ -204,3 +204,24 @@ export function synthesizeDribble(ctx: BaseAudioContext, random: () => number = 
     1.3 * skin()[0] * Math.exp(-t / 0.005),
   )
 }
+
+/** 丟躲避球出手：短的「咻」，帶通雜訊的中心頻率由高往下掃，0.03 秒漲起、很快收掉。 */
+export function synthesizeWhoosh(ctx: BaseAudioContext, random: () => number = Math.random): AudioBuffer {
+  let low = 0
+  let lower = 0
+  return render(ctx, 0.25, (t) => {
+    // 兩級單極點濾波：一級的截止頻率隨時間下降、減掉更低的一級，得到往下掃的帶通
+    const k = 0.05 + 0.3 * Math.exp(-t / 0.08)
+    low += k * (random() * 2 - 1 - low)
+    lower += 0.03 * (low - lower)
+    const env = (1 - Math.exp(-t / 0.03)) * Math.exp(-t / 0.06)
+    return env * (low - lower)
+  })
+}
+
+/** 躲避球打到人：軟球的「噗」，比踢足球更悶、更短，沒有皮面的啪聲。 */
+export function synthesizeThud(ctx: BaseAudioContext, random: () => number = Math.random): AudioBuffer {
+  const thump = sweep(ctx.sampleRate, 160, 70, 0.02)
+  const soft = noise(random, 0.1)
+  return render(ctx, 0.2, (t) => thump(t) * Math.exp(-t / 0.04) + 1.5 * soft()[0] * Math.exp(-t / 0.012))
+}

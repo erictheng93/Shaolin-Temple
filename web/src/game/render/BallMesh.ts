@@ -168,6 +168,26 @@ function basketballTexture(): HTMLCanvasElement {
   return canvas
 }
 
+/** 躲避球貼圖：素面的黃色軟球，沒有接縫；只有很淡的顆粒明暗，滾動時看得出在轉。不用紅色，以免和龍隊的顏色混在一起。 */
+function dodgeballTexture(): HTMLCanvasElement {
+  const W = 64
+  const H = 32
+  const canvas = document.createElement('canvas')
+  canvas.width = W
+  canvas.height = H
+  const ctx = canvas.getContext('2d')!
+  const img = ctx.createImageData(W, H)
+  for (let i = 0; i < W * H; i++) {
+    const grain = 0.94 + 0.06 * (((i * 2654435761) >>> 0) % 1000) / 1000
+    img.data[i * 4] = 240 * grain
+    img.data[i * 4 + 1] = 200 * grain
+    img.data[i * 4 + 2] = 40 * grain
+    img.data[i * 4 + 3] = 255
+  }
+  ctx.putImageData(img, 0, 0)
+  return canvas
+}
+
 /**
  * 羽毛球（實際尺寸，原點在軟木球頭中心、球頭朝 +z）：軟木半球頭、頭後一圈白色裙座，
  * 白色羽毛的開口圓錐裙朝後，裙上兩道細線。全長約 0.085、裙口直徑約 0.065。
@@ -210,6 +230,7 @@ const BALL_KINDS: Record<string, BallKind> = {
   football: { radius: 0.11, roughness: 0.5, texture: footballTexture },
   volleyball: { radius: 0.105, roughness: 0.55, texture: volleyballTexture },
   basketball: { radius: 0.12, roughness: 0.7, texture: basketballTexture },
+  dodgeball: { radius: 0.1, roughness: 0.85, texture: dodgeballTexture },
   // 碰撞半徑只有 0.035；外觀放大 3.4 倍（2.2 倍時在正常鏡頭距離只剩幾個像素的灰點），演武場正常鏡頭距離下才看得出是羽毛球
   badminton: { radius: 0.035, roughness: 0.75, geometry: createShuttleGeometry, scale: 3.4 },
 }

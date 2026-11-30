@@ -4,6 +4,8 @@ import { NO_HOLDER } from '../net/binaryFrame'
 import { JUMP_MS } from '../gameplay/modules/jump'
 import { BADMINTON } from '../world/courts'
 import { BASKETBALL_BALL, HOLD_Y, ITEM_BASKETBALL } from '../world/sports/basketball'
+import { DODGEBALL_BALL, ITEM_DODGEBALL } from '../world/sports/dodgeball'
+import type { RoundMsg } from '../world/sports/match'
 import { FOOTBALL_BALL } from '../world/sports/football'
 import { JUMP_WINDOW_MS, RESULT_MS, Sports, type SportsHost } from './Sports'
 
@@ -15,6 +17,7 @@ function setup(opts: { online?: boolean; layout?: number } = {}) {
   const drawn: Array<{ kind: string | null; balls: Array<{ x: number; y: number; z: number }> }> = []
   const holdLooks: Array<[string | null, number]> = []
   const props: Array<[string | null, number]> = []
+  const dizzies: Array<string | null> = []
   const names = new Map<string, string>([['me', '小明'], ['p2', '阿虎']])
   /** poseOf 的回傳：鍵 'local' 是本機玩家。 */
   const poses = new Map<string, { x: number; z: number; heading: number }>()
@@ -32,10 +35,11 @@ function setup(opts: { online?: boolean; layout?: number } = {}) {
     setHold: (id, item) => holdLooks.push([id, item]),
     balls: { update: (kind, balls) => drawn.push({ kind, balls: balls.map((b) => ({ ...b })) }) },
     props: { update: (kind, left) => props.push([kind, left]) },
+    dizzy: (id) => dizzies.push(id),
     changed: () => {},
   }
   const s = new Sports(host)
-  return { s, clock, toasts, played, looks, drawn, holdLooks, props, poses }
+  return { s, clock, toasts, played, looks, drawn, holdLooks, props, poses, dizzies }
 }
 
 const start = { t: 'match' as const, on: true, layout: 1, score: [0, 0] as [number, number], endsAt: 70_000 }
@@ -77,7 +81,7 @@ describe('Sports：比賽狀態', () => {
     toasts.length = 0
     s.onMatch({ t: 'match', on: false, layout: 1, score: [5, 3], winner: 0 })
     expect(toasts).toEqual([])
-    expect(s.ui(true)!.result).toEqual({ winner: 0, score: [5, 3] })
+    expect(s.ui(true)!.result).toEqual({ winner: 0, score: [5, 3], round: null })
     clock.now += RESULT_MS - 1
     s.update(clock.now, 0.016, 0, 0, false)
     expect(s.ui(true)!.result).not.toBeNull()
@@ -705,5 +709,163 @@ describe('Sports：離線模式的籃球', () => {
     expect(s.score).toEqual([2, 0])
     expect(toasts).toContain(t('score.goalNoName', { side: t('team.dragon') }))
     expect(drawn.at(-1)!.balls[0]).toMatchObject({ x: 0, z: 0 })
+  })
+})
+
+describe('Sports：躲避球', () => {
+  const dodgeStart = { t: 'match' as const, on: true, layout: 5, score: [0, 0] as [number, number] }
+  const round = (o: Partial<RoundMsg> = {}): RoundMsg => ({
+    t: 'round', no: 1, attack: 0, phase: 'live', at: 20_000, countdownEndsAt: null, hits: 0, goal: 10, elapsedMs: 0, times: [null, null], goals: [null, null], ...o,
+  })
+  const free = (id: number, x: number, z: number) => ball({ id, x, z, y: DODGEBALL_BALL.radius })
+  const inMatch = () => {
+    const env = setup({ layout: 5 })
+    env.s.setZone('arena')
+    env.clock.now += 2000
+    env.s.onMatch(dodgeStart)
+    env.toasts.length = 0
+    const run = (n: number, x: number, z: number, heading = 0) => {
+      for (let i = 0; i < n; i++) {
+        env.clock.now += 1000 / 60
+        env.poses.set('local', { x, z, heading })
+        env.s.update(env.clock.now, 1 / 60, x, z, false)
+      }
+    }
+    return { ...env, run }
+  }
+
+  it('沒有獲勝分數（target 0）不顯示「先到」；hold 3 的對照：快照、下行、leave 移除', () => {
+    const { s } = inMatch()
+    expect(s.ui(true)!.target).toBeNull()
+    s.snapshotHold('p2', ITEM_DODGEBALL)
+    expect(s.holds.get('p2')).toBe(ITEM_DODGEBALL)
+    s.remove('p2')
+    s.onHold({ id: 'me', item: ITEM_DODGEBALL })
+    expect(s.myHold).toBe(ITEM_DODGEBALL)
+  })
+
+  it('round：換成 performance.now 的時基；隊員每一輪提示一次進攻／防守；換輪與分出勝負一聲大磬；結果帶最後一則 round', () => {
+    const { s, clock, toasts, played } = inMatch()
+    clock.offset = 1_000_000
+    s.snapshotTeam('me', 2)
+    s.onRound(round({ phase: 'countdown', goal: 0, at: clock.now + 1_000_000, countdownEndsAt: clock.now + 1_003_000 }))
+    expect(s.ui(true)!.round).toMatchObject({ phase: 'countdown', countdownEndsAt: clock.now + 3000, startedAt: null })
+    expect(toasts).toEqual([t('round.defend')])
+    s.onRound(round({ at: clock.now + 1_003_000, elapsedMs: 0 }))
+    s.onRound(round({ at: clock.now + 1_010_000, elapsedMs: 7000, hits: 4 }))
+    expect(s.ui(true)!.round).toMatchObject({ phase: 'live', startedAt: clock.now + 3000, hits: 4, goal: 10 })
+    expect(toasts).toHaveLength(1)
+    expect(played).not.toContain('daqing')
+    s.onRound(round({ no: 2, attack: 1, phase: 'countdown', goal: 0, countdownEndsAt: 1, times: [60_000, null], goals: [10, null] }))
+    expect(played.filter((n) => n === 'daqing')).toHaveLength(1)
+    expect(toasts.at(-1)).toBe(t('round.attack'))
+    const last = round({ no: 2, attack: 1, elapsedMs: 50_000, hits: 10, times: [60_000, 50_000], goals: [10, 10] })
+    s.onRound(last)
+    // 兩輪都有時間：計時停住
+    expect(s.ui(true)!.round!.startedAt).toBeNull()
+    s.onMatch({ t: 'match', on: false, layout: 5, score: [10, 10], winner: 1 })
+    expect(played.filter((n) => n === 'daqing')).toHaveLength(2)
+    expect(s.ui(true)).toMatchObject({ round: null, result: { winner: 1, round: { times: [60_000, 50_000], goals: [10, 10] } } })
+  })
+
+  it('welcome：round 清掉；補送的 match 與 round 不提示', () => {
+    const { s, toasts } = inMatch()
+    s.snapshotTeam('me', 1)
+    s.onRound(round())
+    s.reset()
+    expect(s.round).toBeNull()
+    s.snapshotTeam('me', 1)
+    s.onMatch(dodgeStart)
+    s.onRound(round({ hits: 3 }))
+    expect(s.ui(true)!.round!.hits).toBe(3)
+    expect(toasts).toEqual([t('round.attack')])
+  })
+
+  it('兩顆球：持球的人的那顆抱在胸前（不照幀），另一顆照幀；剛撿起、幀還沒更新時不多畫一顆', () => {
+    const { s, run, drawn } = inMatch()
+    s.snapshotTeam('me', 1)
+    s.onBalls({ at: 0, balls: [free(0, 7.5, 0), free(1, -7.5, 0)] })
+    run(1, 7, 0)
+    expect(drawn.at(-1)!.balls).toHaveLength(2)
+    // hold 先到、幀還說兩顆都沒人拿：只畫手上的與遠的那顆
+    s.onHold({ id: 'me', item: ITEM_DODGEBALL })
+    run(1, 7, 0)
+    let b = drawn.at(-1)!.balls
+    expect(b).toHaveLength(2)
+    expect(b[0]).toMatchObject({ x: 7, y: 0.9 })
+    expect(b[0]!.z).toBeCloseTo(0.35, 6)
+    expect(b[1]!.x).toBeCloseTo(-7.5, 3)
+    // 幀更新成被持有：一樣兩顆，手上那顆跟著本機走
+    s.onBalls({ at: s['h'].now(), balls: [ball({ id: 0, x: 7, y: 0.9, z: 0, holder: 0 }), free(1, -7.5, 0)] })
+    run(1, 6, 1, Math.PI / 2)
+    b = drawn.at(-1)!.balls
+    expect(b).toHaveLength(2)
+    expect(b[0]!.x).toBeCloseTo(6.35, 6)
+    expect(b[0]!.z).toBeCloseTo(1, 6)
+    // 剛丟出、hold 已經清掉但幀還說被持有：畫在幀的位置
+    s.onHold({ id: 'me', item: 0 })
+    run(1, 6, 1)
+    expect(drawn.at(-1)!.balls).toHaveLength(2)
+    // 遠端的持球者：球在他前方
+    s.onHold({ id: 'p2', item: ITEM_DODGEBALL })
+    s['h'].poseOf = (id) => (id === 'p2' ? { x: -3, z: 2, heading: 0 } : { x: 6, z: 1, heading: 0 })
+    s.onBalls({ at: s['h'].now(), balls: [ball({ id: 0, x: -3, y: 0.9, z: 2, holder: 1 }), free(1, -7.5, 0)] })
+    run(1, 6, 1)
+    expect(drawn.at(-1)!.balls[0]).toMatchObject({ x: -3, y: 0.9 })
+  })
+
+  it('nearBall 只給進攻方、手上沒球、靠近沒人持有的球；主要／次要動作與提示', () => {
+    const { s, run } = inMatch()
+    expect(s.primaryAction()).toBe('shoot')
+    expect(s.secondaryAction()).toBe('grab')
+    expect([s.primaryHint(), s.secondaryHint()]).toEqual(['team.none', 'team.none'])
+    s.onBalls({ at: 0, balls: [free(0, 7.5, 0), free(1, -7.5, 0)] })
+    s.snapshotTeam('me', 2)
+    run(1, 7, 0)
+    // 還沒收到 round：第 1 輪龍隊先攻，虎隊是防守方
+    expect(s.nearBall()).toBe(false)
+    expect([s.primaryHint(), s.secondaryHint()]).toEqual(['dodge.notAttacking', 'dodge.notAttacking'])
+    s.snapshotTeam('me', 1)
+    expect(s.nearBall()).toBe(true)
+    expect([s.primaryHint(), s.secondaryHint()]).toEqual(['hold.noBall', null])
+    run(1, 3, 0)
+    expect(s.nearBall()).toBe(false)
+    s.onRound(round({ no: 2, attack: 1 }))
+    run(1, 7, 0)
+    expect(s.nearBall()).toBe(false)
+    s.snapshotTeam('me', 2)
+    expect(s.nearBall()).toBe(true)
+    s.onHold({ id: 'me', item: ITEM_DODGEBALL })
+    expect(s.nearBall()).toBe(false)
+    expect(s.primaryHint()).toBeNull()
+  })
+
+  it('命中：被打中的人暈一下、一聲「噗」；只有自己丟中或被打中才提示；不播大鼓', () => {
+    const { s, toasts, played, dizzies, poses } = inMatch()
+    poses.set('p2', { x: 1, z: 0, heading: 0 })
+    poses.set('p3', { x: 2, z: 0, heading: 0 })
+    s.onScore({ t: 'score', score: [1, 0], side: 0, by: 'p3', target: 'p2', reason: 'hit' })
+    expect(dizzies).toEqual(['p2'])
+    expect(toasts).toEqual([])
+    expect(played).toEqual(['thud'])
+    s.onScore({ t: 'score', score: [2, 0], side: 0, by: 'me', target: 'p2', reason: 'hit' })
+    expect(toasts).toEqual([t('score.hit', { name: '小明', target: '阿虎' })])
+    s.onScore({ t: 'score', score: [3, 0], side: 0, target: 'me', reason: 'out_of_court' })
+    expect(dizzies.at(-1)).toBeNull()
+    expect(toasts.at(-1)).toBe(t('score.outOfCourt', { target: '小明' }))
+    expect(s.score).toEqual([3, 0])
+    expect(played).not.toContain('drum')
+    // round 只在狀態改變時送：命中數跟著比分
+    s.onRound(round({ hits: 3 }))
+    s.onScore({ t: 'score', score: [4, 0], side: 0, target: 'p2', reason: 'out_of_court' })
+    expect(s.ui(true)!.round!.hits).toBe(4)
+  })
+
+  it('離線：自己一個人不能開始（need_teams），不會開賽', () => {
+    const { s, clock } = setup({ online: false, layout: 5 })
+    s.setZone('arena')
+    s.update(clock.now, 1 / 60, 0, 0, false)
+    expect(s.offlineToggle()).toBe('need_teams')
+    expect(s.on).toBe(false)
   })
 })

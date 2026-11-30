@@ -141,4 +141,17 @@ describe('hit 由羽球與排球共用', () => {
     expect(played.map((p) => p.name)).toEqual(['slap', 'slap', 'racket'])
     expect(played[1]!.gain).toBeCloseTo(0.7)
   })
+
+  it('拿（躲避球）：只看 nearBall（Sports 已經算進攻方、手上沒球）', () => {
+    const { actions, sport } = setup(badmintonModule)
+    const grab = actions.get('grab')!
+    sport.current = 'dodgeball'
+    sport.team = 1
+    expect(grab.shown!()).toBe(false)
+    sport.nearBall = true
+    expect(grab.shown!()).toBe(true)
+    sport.nearRack = true
+    sport.nearBall = false
+    expect(grab.shown!()).toBe(false)
+  })
 })

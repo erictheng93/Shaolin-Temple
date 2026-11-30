@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onUnmounted, ref, watchEffect } from 'vue'
 import type { UiState } from '../game/GameCore'
+import { finishedLines, resultLines, roundStatus } from '../game/sports/roundUi'
 import { t } from '../i18n'
 
 const props = defineProps<{ match: NonNullable<UiState['match']> }>()
@@ -14,28 +15,58 @@ const low = computed(() => props.match.secsLeft !== null && props.match.secsLeft
 const sub = computed(() =>
   [props.match.sport, props.match.target === null ? null : t('match.target', { n: props.match.target }), clock.value].filter(Boolean),
 )
+/** 躲避球的計時與倒數在這裡每 0.1 秒自己走（UiState 是低頻摘要，只帶起算的時刻）。 */
+const now = ref(performance.now())
+let timer: ReturnType<typeof setInterval> | null = null
+const stopTimer = () => {
+  if (timer !== null) clearInterval(timer)
+  timer = null
+}
+watchEffect(() => {
+  const r = props.match.round
+  stopTimer()
+  if (r && (r.startedAt !== null || r.countdownEndsAt !== null)) timer = setInterval(() => (now.value = performance.now()), 100)
+})
+onUnmounted(stopTimer)
+/** 躲避球：第一行是這一輪的狀態，第二行是已經打完的輪。 */
+const round = computed(() => {
+  const r = props.match.round
+  return r ? { status: roundStatus(r, now.value), done: finishedLines(r, props.match.score) } : null
+})
 /** 結果：winner 0 龍、1 虎、2 平手 */
 const banner = computed(() => {
   const r = props.match.result
   if (!r) return null
+  const cls = r.winner === 2 ? 'draw' : r.winner === 0 ? 'dragon' : 'tiger'
+  // 躲避球比平均每次命中的用時，比分大的不一定贏：橫幅顯示兩隊的時間，不顯示比分
+  if (r.round) return { cls, text: '', lines: resultLines(r.winner, r.round, r.score) }
   const [a, b] = r.score
-  if (r.winner === 2) return { cls: 'draw', text: t('match.draw', { a, b }) }
-  const dragon = r.winner === 0
-  return { cls: dragon ? 'dragon' : 'tiger', text: t('match.won', { side: t(dragon ? 'team.dragon' : 'team.tiger'), a, b }) }
+  if (r.winner === 2) return { cls, text: t('match.draw', { a, b }), lines: null }
+  return { cls, text: t('match.won', { side: t(r.winner === 0 ? 'team.dragon' : 'team.tiger'), a, b }), lines: null }
 })
 </script>
 
 <template>
   <!-- 畫面上方中央（頂部列下方）：不擋點擊 -->
   <div v-if="show" class="board" role="status" aria-live="polite">
-    <p v-if="banner" class="banner" :class="banner.cls">{{ banner.text }}</p>
+    <template v-if="banner && banner.lines">
+      <p class="banner" :class="banner.cls">{{ banner.lines[0] }}</p>
+      <p v-for="(l, i) in banner.lines.slice(1)" :key="i" class="sub">{{ l }}</p>
+    </template>
+    <p v-else-if="banner" class="banner" :class="banner.cls">{{ banner.text }}</p>
     <template v-else>
       <p class="score">
         <span class="side" :class="{ mine: match.myTeam === 1 }"><i class="chip dragon" aria-hidden="true"></i>{{ t('team.short.dragon') }}</span>
         <b>{{ match.score[0] }}</b><span class="colon">:</span><b>{{ match.score[1] }}</b>
         <span class="side" :class="{ mine: match.myTeam === 2 }">{{ t('team.short.tiger') }}<i class="chip tiger" aria-hidden="true"></i></span>
       </p>
-      <p class="sub">
+      <template v-if="round">
+        <p class="sub">
+          <template v-for="(s, i) in round.status" :key="i"><span v-if="i" aria-hidden="true"> · </span><span>{{ s }}</span></template>
+        </p>
+        <p v-for="(l, i) in round.done" :key="i" class="sub">{{ l }}</p>
+      </template>
+      <p v-else class="sub">
         <template v-for="(s, i) in sub" :key="i"><span v-if="i" aria-hidden="true"> · </span><span :class="{ low: low && s === clock }">{{ s }}</span></template>
       </p>
     </template>

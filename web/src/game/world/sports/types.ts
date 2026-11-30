@@ -33,8 +33,29 @@ export interface SportBall extends Ball {
 export type Outcome =
   /** points 省略為 1 分（籃球是 2 或 3）。 */
   | { t: 'score'; side: number; by?: string; target?: string; reason: string; points?: number }
-  /** 某位玩家手上的東西變了（0 沒有、1 羽球拍）。主機記到玩家身上並廣播 hold。 */
+  /** 某位玩家手上的東西變了（0 沒有、1 羽球拍、2 籃球、3 躲避球）。主機記到玩家身上並廣播 hold。 */
   | { t: 'hold'; id: string; item: number }
+  /** 輪次的狀態變了（躲避球）。主機加上時間後廣播 round。 */
+  | ({ t: 'round' } & RoundState)
+  /** 規則自己決定比賽結束（躲避球兩輪打完）。winner：0 龍、1 虎、2 平手。 */
+  | { t: 'end'; winner: number }
+
+/** 輪流進攻的運動（躲避球）一輪的狀態。時間是毫秒；times／goals 的索引是進攻方，還沒打完的是 null。 */
+export interface RoundState {
+  /** 第幾輪（1、2）。 */
+  no: number
+  /** 進攻方：0 龍、1 虎。 */
+  attack: number
+  phase: 'countdown' | 'live' | 'waiting'
+  /** 倒數還剩多久；不是 countdown 時為 0。 */
+  countdownMs: number
+  hits: number
+  /** 這一輪的目標次數；還沒開始計時為 0。 */
+  goal: number
+  elapsedMs: number
+  times: [number | null, number | null]
+  goals: [number | null, number | null]
+}
 
 /** 一種運動的規則。每場比賽建立一個新的。 */
 export interface Sport {
@@ -43,6 +64,8 @@ export interface Sport {
   step(players: ReadonlyArray<PlayerView>): Outcome[]
   /** 運動動作（kick／hit／shoot／grab）。dir 是出手方向（弧度，與 heading 同定義）。接受回傳 null，拒絕回傳原因代碼。 */
   action(who: PlayerView, action: string, dir: number): string | null
+  /** 輪流進攻的運動才有：目前這一輪的狀態（welcome 之後補送用）。 */
+  round?(): RoundState
 }
 
 /** 玩家的 team 對應的 side（team = side + 1）；觀戰為 -1。 */

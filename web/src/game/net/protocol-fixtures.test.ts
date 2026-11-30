@@ -197,6 +197,65 @@ it('固定資料涵蓋 hold（server）與帶 hold 的快照；hold 的 action �
   expect(fixtures.invalid.server.filter((v) => v.message.t === 'hold' || ('player' in v.message && 'hold' in (v.message.player as object))).length).toBeGreaterThanOrEqual(3)
 })
 
+it('固定資料涵蓋 round：三種階段、countdownEndsAt 有與無、times／goals 含 null 與數字；無效的 round 全部被拒絕', () => {
+  const rounds = fixtures.server.filter((m) => m.t === 'round') as Array<Record<string, unknown>>
+  expect(new Set(rounds.map((m) => m.phase))).toEqual(new Set(['countdown', 'live', 'waiting']))
+  expect(new Set(rounds.map((m) => m.no))).toEqual(new Set([1, 2]))
+  expect(rounds.some((m) => m.countdownEndsAt === null)).toBe(true)
+  expect(rounds.some((m) => typeof m.countdownEndsAt === 'number')).toBe(true)
+  expect(rounds.some((m) => (m.times as unknown[]).includes(null))).toBe(true)
+  expect(rounds.some((m) => (m.times as unknown[]).every((t) => typeof t === 'number'))).toBe(true)
+  const bad = fixtures.invalid.server.filter((v) => v.message.t === 'round')
+  expect(bad.length).toBeGreaterThanOrEqual(12)
+  for (const v of bad) expect(decode(JSON.stringify(v.message)), v.name).toBeNull()
+  expect(fixtures.arenaLayoutCount).toBe(6)
+  expect(fixtures.client.some((m) => m.t === 'arena' && 'layout' in m && m.layout === 5)).toBe(true)
+  expect(fixtures.invalid.client.some((v) => v.message.t === 'arena' && 'layout' in v.message && v.message.layout === 6)).toBe(true)
+})
+
+describe('round 訊息的 decode', () => {
+  const base = {
+    t: 'round',
+    no: 1,
+    attack: 0,
+    phase: 'live',
+    at: 1_764_400_000_000,
+    countdownEndsAt: null,
+    hits: 3,
+    goal: 20,
+    elapsedMs: 12_345,
+    times: [null, null],
+    goals: [null, null],
+  }
+  const dec = (patch: Record<string, unknown>) => decode(JSON.stringify({ ...base, ...patch }))
+  it('合法的訊息原樣收下（含倒數時的 countdownEndsAt、第 2 輪帶第 1 輪的結果）', () => {
+    expect(dec({})).toEqual(base)
+    expect(dec({ phase: 'countdown', countdownEndsAt: base.at + 3000, hits: 0, goal: 0, elapsedMs: 0 })).toMatchObject({ phase: 'countdown', countdownEndsAt: base.at + 3000 })
+    expect(dec({ no: 2, attack: 1, phase: 'waiting', times: [102_300, null], goals: [20, null] })).toMatchObject({ no: 2, attack: 1, phase: 'waiting' })
+  })
+  it('欄位的邊界：no 只有 1、2；attack 只有 0、1；hits／goal 0～255；毫秒與 times／goals 的元素是非負整數或 null', () => {
+    for (const ok of [{ no: 2 }, { attack: 1 }, { hits: 0 }, { hits: 255 }, { goal: 255 }, { at: 0 }, { elapsedMs: 0 }, { times: [0, 600_000] }, { goals: [30, 30] }]) expect(dec(ok), JSON.stringify(ok)).not.toBeNull()
+    for (const bad of [{ no: 0 }, { no: 3 }, { no: '1' }, { attack: 2 }, { attack: -1 }, { hits: 256 }, { hits: -1 }, { hits: 1.5 }, { goal: 256 }, { at: -1 }, { at: 1.5 }, { at: '1' }, { elapsedMs: -1 }, { elapsedMs: 0.5 }]) {
+      expect(dec(bad), JSON.stringify(bad)).toBeNull()
+    }
+  })
+  it('phase 只有 countdown、live、waiting；countdownEndsAt 是非負整數或 null', () => {
+    for (const phase of ['done', 'LIVE', '', null, 1]) expect(dec({ phase }), String(phase)).toBeNull()
+    for (const countdownEndsAt of [-1, 1.5, '3000', undefined]) expect(dec({ countdownEndsAt }), String(countdownEndsAt)).toBeNull()
+  })
+  it('times／goals 必須剛好兩個元素，元素是非負整數或 null', () => {
+    for (const times of [[], [1], [1, 2, 3], [-1, null], [1.5, null], ['1', null], 'x', null, undefined]) expect(dec({ times }), JSON.stringify(times)).toBeNull()
+    for (const goals of [[], [10], [null, null, null], [null, -1], [null, 0.5], {}]) expect(dec({ goals }), JSON.stringify(goals)).toBeNull()
+  })
+  it('缺少任何必要欄位都整則拒絕', () => {
+    for (const key of ['no', 'attack', 'phase', 'at', 'countdownEndsAt', 'hits', 'goal', 'elapsedMs', 'times', 'goals']) {
+      const m: Record<string, unknown> = { ...base }
+      delete m[key]
+      expect(decode(JSON.stringify(m)), key).toBeNull()
+    }
+  })
+})
+
 describe('balls 二進位幀（與 Rust 共用的測試向量）', () => {
   const { balls } = fixtures.binary
 
