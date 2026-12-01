@@ -49,11 +49,12 @@ export const jumpModule: GameplayModule = {
         rig.motion = id
         rig.motionProgress = progress
       }, true))
-      off.push(api.actions.register({
-        id, label: `action.${id}`, glyph: id === 'flash_step_left' ? '↶' : '↷',
-        animation: id, durationMs: 600, cooldownMs: 800, locksMovement: true,
-      }))
     }
+    off.push(api.actions.register({
+      id: 'flash_step', label: 'action.flashStep', glyph: '閃',
+      animation: FLASH_STEPS[0], variants: FLASH_STEPS,
+      durationMs: 600, cooldownMs: 800, locksMovement: true,
+    }))
     return () => off.forEach((fn) => fn())
   },
 }

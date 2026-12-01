@@ -15,6 +15,8 @@ export interface GameActionDef {
   cooldownMs: number
   /** 動畫片段名稱，對應 AnimationSystem 的片段表。 */
   animation: string
+  /** 施放時隨機選取，片段名稱同時是多人協定的動作 id。 */
+  variants?: readonly [string, string]
   /** 動畫持續時間（毫秒）。 */
   durationMs: number
   /** 執行期間是否鎖住移動。 */
@@ -77,6 +79,14 @@ export class ActionRegistry {
     return this.defs.get(id)
   }
 
+  playback(id: string): GameActionDef | undefined {
+    const direct = this.get(id)
+    if (direct) return direct
+    for (const def of this.defs.values()) {
+      if (def.variants?.includes(id)) return { ...def, id, animation: id }
+    }
+  }
+
   list(): GameActionDef[] {
     return [...this.defs.values()]
   }
@@ -101,6 +111,10 @@ export class ActionRegistry {
     const def = this.defs.get(id)
     if (!def || this.cooldownLeft(id, now) > 0) return null
     this.lastPerformed.set(id, now)
+    if (def.variants) {
+      const variant = def.variants[Math.random() < 0.5 ? 0 : 1]
+      return { ...def, id: variant, animation: variant }
+    }
     return def
   }
 

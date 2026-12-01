@@ -1,5 +1,5 @@
 import type { MessageKey } from '../../i18n'
-import { CENSER, HALL, OBSTACLES, PLAYER_RADIUS, SPAWN, WORLD_BOUNDS, type Rect } from './layout'
+import { CENSER, HALL, OBSTACLES, PLAYER_RADIUS, SPAWN, WORLD_BOUNDS, type Rect } from './layout.ts'
 
 /**
  * 場景（zone）定義：每個場景有自己的可走範圍、障礙物、出生點、鏡頭範圍與出入口。

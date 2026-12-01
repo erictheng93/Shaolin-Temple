@@ -41,7 +41,8 @@ import { createSimWorld } from '../src/game/vehicles/simCore.ts'
 import { dequantizeDrive } from '../src/game/vehicles/drive.ts'
 import { MIN_DIST, TOLERANCE, resolveMove, separate } from '../src/game/world/collide.ts'
 import { OBSTACLES } from '../src/game/world/layout.ts'
-import { VEHICLES, sessionState } from '../src/game/world/vehicles.ts'
+import { ZONES as zoneDefs } from '../src/game/world/zones.ts'
+import { VEHICLES, knockLanding, sessionState } from '../src/game/world/vehicles.ts'
 import { BELL_STATIONS, SOLIDS, TREE_SOLIDS, WORLD_BOUNDS } from '../src/game/world/layout.ts'
 import { randomTempleName } from '../src/game/core/names.ts'
 import { ACTION_CODES, MAX_CARS, MAX_MOVES_PER_MESSAGE, MAX_SHORT_ID, decodeBalls, encodeAction, encodeBatch, encodeCars } from '../src/game/net/binaryFrame.ts'
@@ -181,7 +182,7 @@ const queueMove = (p, moving) => {
 const VIEW_DELAY_TICKS = 2
 /** 鎖定移動的動作長度（毫秒）：期間推不動。抄自前端動作定義的 durationMs（worship.ts、chant.ts、world/bell.ts），改那邊時一起改。 */
 const ROOT_MS = { bow: 2200, prostrate: 8000, chant: 24000, incense: 6000, bell: 3400 }
-const collides = (p) => !p.riding && p.riding !== 0 && players.get(p.id) === p
+const collides = (p) => p.riding == null && (p.ws || p.bot) && !(now() < p.knockedUntil) && players.get(p.id) === p
 const rooted = (p) => (p.rootedUntil ?? 0) > Date.now()
 /** 庭院的 bell 在廣播當下呼叫：加入目前這一聲（定點結束＝開啟者開始＋時長）或另開一聲。 */
 const rootBell = (p) => {
@@ -363,12 +364,33 @@ function distanceToCar(car, px, pz) {
   return Math.hypot(qx, qz)
 }
 
-function knockLanding(fromX, fromZ, dirX, dirZ, dist) {
-  let targetX = fromX + dirX * dist
-  let targetZ = fromZ + dirZ * dist
-  targetX = Math.max(WORLD_BOUNDS.minX, Math.min(WORLD_BOUNDS.maxX, targetX))
-  targetZ = Math.max(WORLD_BOUNDS.minZ, Math.min(WORLD_BOUNDS.maxZ, targetZ))
-  return { x: targetX, z: targetZ }
+function knockPlayer(p, dx, dz, distance, t) {
+  const landing = knockLanding(zoneDefs[p.zone], p.x, p.z, dx, dz, distance)
+  const toX = Math.round(landing.x * 100) / 100
+  const toZ = Math.round(landing.z * 100) / 100
+  const msg = { t: 'knock', id: p.id, x: p.x, z: p.z, toX, toZ, at: t }
+  p.knockedUntil = t + VEHICLES.knock.flightMs + VEHICLES.knock.recoverMs
+  p.immuneUntil = p.knockedUntil + VEHICLES.knock.immuneMs
+  Object.assign(p, { x: toX, z: toZ, moving: false, rootedUntil: 0, trail: [] })
+  resetVel(p)
+  dirty.delete(p)
+  for (const viewer of players.values()) if (viewer.ws && viewer.zone === p.zone) send(viewer.ws, msg)
+}
+
+function kickForward(from, t) {
+  let target, nearest = Infinity
+  for (const p of players.values()) {
+    if (p === from || p.zone !== from.zone || !collides(p) || t < p.immuneUntil) continue
+    const dx = p.x - from.x, dz = p.z - from.z
+    const d = Math.hypot(dx, dz)
+    if (d < 0.001 || d > 1.5 || d > nearest || (d === nearest && p.n > target.n)) continue
+    if (dx * Math.sin(from.heading) + dz * Math.cos(from.heading) < d * Math.SQRT1_2) continue
+    const end = knockLanding(zoneDefs[from.zone], from.x, from.z, dx / d, dz / d, d)
+    if (Math.hypot(end.x - p.x, end.z - p.z) > 0.001) continue
+    nearest = d
+    target = p
+  }
+  if (target) knockPlayer(target, (target.x - from.x) / nearest, (target.z - from.z) / nearest, 1.5, t)
 }
 
 const mountCar = (p, c) => {
@@ -536,44 +558,20 @@ const physicsStep = () => {
     const st = sim.state(car.c)
     if (!st) continue
     const speed = Math.hypot(st.vx ?? 0, st.vz ?? 0)
-    if (speed < VEHICLES.knock.minSpeed) continue
+    if (car.driver == null || speed < VEHICLES.knock.minSpeed) continue
     const dirX = (st.vx ?? 0) / speed
     const dirZ = (st.vz ?? 0) / speed
 
     for (const pl of players.values()) {
       if (pl.zone !== 'courtyard' || (pl.riding !== null && pl.riding !== undefined)) continue
-      if (pl.immuneUntil && t < pl.immuneUntil) continue
+      if (!collides(pl) || t < pl.immuneUntil || t < pl.flashAt + 600) continue
       if (inBoothZone(pl)) continue
       if (distanceToCar(st, pl.x, pl.z) <= VEHICLES.knock.hitRadius) {
         const dist = Math.min(
           VEHICLES.knock.maxDistance,
           Math.max(VEHICLES.knock.minDistance, speed * VEHICLES.knock.distancePerSpeed),
         )
-        const landing = knockLanding(pl.x, pl.z, dirX, dirZ, dist)
-        const flightDur = VEHICLES.knock.flightMs
-        const recoverDur = VEHICLES.knock.recoverMs
-        const immuneDur = VEHICLES.knock.immuneMs
-
-        pl.knockedUntil = t + flightDur + recoverDur
-        pl.immuneUntil = pl.knockedUntil + immuneDur
-        const toX = Math.round(landing.x * 100) / 100
-        const toZ = Math.round(landing.z * 100) / 100
-
-        const msg = {
-          t: 'knock',
-          id: pl.id,
-          x: Math.round(pl.x * 100) / 100,
-          z: Math.round(pl.z * 100) / 100,
-          toX,
-          toZ,
-          at: t,
-        }
-        pl.x = toX
-        pl.z = toZ
-        pl.moving = false
-        dirty.delete(pl)
-
-        broadcast(msg)
+        knockPlayer(pl, dirX, dirZ, dist, t)
       }
     }
   }
@@ -1155,7 +1153,7 @@ const tickBellCrew = () => {
 setInterval(() => {
   const dt = 0.1
   for (const p of players.values()) {
-    if (!p.bot) continue
+    if (!p.bot || now() < p.knockedUntil) continue
     const b = p.bot
     // 每 40～90 秒說一句（首句較早，方便測試）
     if ((b.chatIn -= dt) <= 0) {
@@ -1370,6 +1368,7 @@ wss.on('connection', (ws) => {
     switch (m.t) {
       case 'move':
       case 'stop':
+        if (now() < me.knockedUntil) break
         if (me.riding !== null && me.riding !== undefined) break
         Object.assign(me, { heading: m.heading, lastPosAt: now() })
         moveWithCollision(me, m.x, m.z, TOLERANCE, true)
@@ -1408,6 +1407,16 @@ wss.on('connection', (ws) => {
         }
         // 順序同正式伺服器：data 先於未知動作
         if (!actionDataOk(m.id, m.data)) return reject('unsupported_data')
+        const t = now()
+        const flash = m.id === 'flash_step_left' || m.id === 'flash_step_right'
+        const kick = m.id === 'wanderer_kick_left' || m.id === 'wanderer_kick_right'
+        if (t < me.knockedUntil) return reject('knocked')
+        if (flash || kick) {
+          if (me.riding != null) return reject('riding')
+          if (t < me.kickAt + 850 || t < me.flashAt + (flash ? 800 : 600)) return reject('rate_limited')
+          if (flash) me.flashAt = t
+          if (kick) me.kickAt = t
+        }
         if (SPORT_ACTIONS.includes(m.id)) {
           // 被規則拒絕的也算進額度
           const reason = takeSportToken(me) ? sportAction(me, m.id, m.data?.dir ?? 0) : 'rate_limited'
@@ -1425,6 +1434,7 @@ wss.on('connection', (ws) => {
         else if (ack.ok && ROOT_MS[m.id]) me.rootedUntil = now() + ROOT_MS[m.id]
         if (ack.ok && m.id === 'chant_end') me.rootedUntil = 0
         if (ack.ok) broadcastAction(me, m.id)
+        if (ack.ok && kick) kickForward(me, t)
         break
       }
       case 'chat':

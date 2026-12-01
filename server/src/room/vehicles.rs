@@ -33,6 +33,43 @@ pub(crate) fn pick_kind(stock: &[u32], mut roll: u32) -> Option<u8> {
         .map(|i| i as u8)
 }
 
+pub(super) fn knock_player(
+    pl: &mut Player,
+    dx: f64,
+    dz: f64,
+    distance: f64,
+    now: Instant,
+) -> ServerMessage {
+    let k = &params().knock;
+    let to = crate::vehicles::knock_landing(pl.zone, pl.x, pl.z, dx, dz, distance);
+    let knocked_until = now + Duration::from_millis(k.flight_ms + k.recover_ms);
+    let immune_until = knocked_until + Duration::from_millis(k.immune_ms);
+    let to_x = round2(to.0);
+    let to_z = round2(to.1);
+    let msg = ServerMessage::Knock {
+        id: pl.id.clone(),
+        x: round2(pl.x),
+        z: round2(pl.z),
+        to_x,
+        to_z,
+        at: now_ms(),
+    };
+    pl.knocked_until = Some(knocked_until);
+    pl.immune_until = Some(immune_until);
+    pl.x = to_x;
+    pl.z = to_z;
+    pl.action = None;
+    pl.rooted_action = None;
+    pl.correction_pending = false;
+    pl.trail = [(to_x, to_z); 4];
+    pl.trail_len = 1;
+    pl.moving = false;
+    pl.dirty = false;
+    pl.velocity = (0.0, 0.0);
+    pl.sport_position = None;
+    msg
+}
+
 impl Room {
     /// 抽這次領到的車種：已達 count 的車種不參與。全部額滿時回 0，由 claim 回 car_unavailable。
     pub(crate) fn roll_kind(&self) -> u8 {
@@ -481,7 +518,7 @@ impl Room {
 
     pub(crate) fn should_physics_step(&self) -> bool {
         if self.cars.is_empty() {
-            return false;
+            return self.players.values().any(|p| p.knocked_until.is_some());
         }
         let has_rider = self.cars.values().any(|c| c.driver.is_some());
         let has_knocked = self.players.values().any(|p| p.knocked_until.is_some());
@@ -547,6 +584,10 @@ impl Room {
             self.send_to(&id, msg, now);
         }
 
+        if self.cars.is_empty() {
+            return;
+        }
+
         // 1. 超過 inputTimeoutMs 沒有 drive 的車輸入歸零
         let timeout = Duration::from_millis(p_params.physics.input_timeout_ms);
         for (&c, car) in &self.cars {
@@ -589,7 +630,8 @@ impl Room {
                 && pl.riding.is_none()
                 && pl.grace_until.is_none()
                 && pl.knocked_until.is_none_or(|t| now >= t)
-                && pl.immune_until.is_none_or(|t| now >= t);
+                && pl.immune_until.is_none_or(|t| now >= t)
+                && !pl.dodging(now);
             if is_walker {
                 self.vehicles
                     .set_walker(pl.n, Some((pl.x as f32, pl.z as f32)));
@@ -605,10 +647,6 @@ impl Room {
         // 5.5. 撞飛判定：
         // 每個物理步，對每台有人開且速率 ≥ minSpeed 的車、每位庭院在線且未騎乘、
         // now ≥ knocked_until、now ≥ immune_until 的玩家：distance_to_car ≤ hitRadius 即撞飛。
-        let flight_dur = Duration::from_millis(p_params.knock.flight_ms);
-        let recover_dur = Duration::from_millis(p_params.knock.recover_ms);
-        let immune_dur = Duration::from_millis(p_params.knock.immune_ms);
-
         let mut knocks = Vec::new();
         let game_zone = &p_params.booth.zone;
 
@@ -633,6 +671,7 @@ impl Room {
                     || pl.riding.is_some()
                     || pl.knocked_until.is_some_and(|t| now < t)
                     || pl.immune_until.is_some_and(|t| now < t)
+                    || pl.dodging(now)
                     || game_zone.contains(pl.x, pl.z)
                 {
                     continue;
@@ -644,38 +683,7 @@ impl Room {
                     .is_some_and(|d| d <= p_params.knock.hit_radius)
                 {
                     let dist = crate::vehicles::knock_distance(speed, &p_params.knock);
-                    let to = crate::vehicles::knock_landing(
-                        &world::COURTYARD,
-                        pl.x,
-                        pl.z,
-                        dx,
-                        dz,
-                        dist as f64,
-                    );
-                    let knocked_until = now + flight_dur + recover_dur;
-                    let immune_until = knocked_until + immune_dur;
-                    let to_x = round2(to.0);
-                    let to_z = round2(to.1);
-                    let msg = ServerMessage::Knock {
-                        id: pl.id.clone(),
-                        x: round2(pl.x),
-                        z: round2(pl.z),
-                        to_x,
-                        to_z,
-                        at: now_ms(),
-                    };
-                    pl.knocked_until = Some(knocked_until);
-                    pl.immune_until = Some(immune_until);
-                    pl.x = to_x;
-                    pl.z = to_z;
-                    pl.action = None;
-                    pl.rooted_action = None;
-                    pl.correction_pending = false;
-                    pl.trail = [(to_x, to_z); 4];
-                    pl.trail_len = 1;
-                    pl.moving = false;
-                    pl.dirty = false;
-                    knocks.push(msg);
+                    knocks.push(knock_player(pl, dx, dz, dist as f64, now));
                 }
             }
         }

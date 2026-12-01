@@ -448,7 +448,7 @@ export class GameCore {
           // 開車時不跳，也不提示「先下車」
           this.performAction('jump')
         } else if ((code === 'KeyQ' || code === 'KeyR') && this.vehicles.riding === null) {
-          this.performAction(code === 'KeyQ' ? 'flash_step_left' : 'flash_step_right')
+          this.performAction('flash_step')
         } else if (code === 'KeyF') {
           // 目前運動的主要動作（足球是踢、羽球是擊）；不在演武場或沒有比賽時不做事。
           // 羽球沒拿拍時「擊」不顯示（shown），按了不會執行，所以在這裡先提示
@@ -739,11 +739,12 @@ export class GameCore {
   }
 
   /** 開始執行動作（已在定點或不需要定點）：冷卻、鎖定移動、動畫、音效、事件與送出。 */
-  private beginAction(id: string, pose: Pose | null): void {
+  private beginAction(actionId: string, pose: Pose | null): void {
     const now = performance.now()
     const local = this.players.local
-    const def = this.actions.tryBegin(id, now)
+    const def = this.actions.tryBegin(actionId, now)
     if (!def) return
+    const id = def.id
     if (pose) this.standAt(pose)
     this.flashDistance = 0
     if (def.locksMovement) {
@@ -1417,7 +1418,7 @@ export class GameCore {
             this.sports.snapshotTeam(p.id, p.team ?? 0)
             this.sports.snapshotHold(p.id, p.hold ?? 0)
             if (p.action) {
-              const def = this.actions.get(p.action.id)
+              const def = this.actions.playback(p.action.id)
               if (def) {
                 const startedAt = p.action.startedAt - this.serverOffset
                 if (def.locksMovement) r.lockedUntil = startedAt + def.durationMs
@@ -1612,7 +1613,7 @@ export class GameCore {
   private onRemoteAction(m: Extract<ServerMessage, { t: 'action' }>): void {
     if (m.playerId === this.selfId) return
     const r = this.players.remotes.get(m.playerId)
-    const def = this.actions.get(m.id)
+    const def = this.actions.playback(m.id)
     if (!r || !def) return
     const now = performance.now()
     const startedAt = m.startedAt - this.serverOffset

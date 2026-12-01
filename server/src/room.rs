@@ -206,6 +206,8 @@ pub(crate) struct Player {
     team: u8,
     hold: u8,
     jumped_at: Option<Instant>,
+    flash_at: Option<Instant>,
+    kick_at: Option<Instant>,
     sport_bucket: crate::rate_limit::Bucket,
     // 上一筆接受的位置與推得的速度；碰撞修正不覆蓋這筆樣本。
     sport_position: Option<(f64, f64)>,
@@ -264,6 +266,11 @@ struct RootedAction {
 }
 
 impl Player {
+    fn dodging(&self, now: Instant) -> bool {
+        self.flash_at
+            .is_some_and(|at| now - at < Duration::from_millis(600))
+    }
+
     fn connected_as(&self, who: &Who) -> bool {
         self.link.as_ref().is_some_and(|link| link.conn == who.conn)
     }
@@ -734,6 +741,8 @@ impl Room {
             team: 0,
             hold: 0,
             jumped_at: None,
+            flash_at: None,
+            kick_at: None,
             velocity: (0., 0.),
             sport_position: None,
             sport_bucket: crate::rate_limit::Bucket::sport(now),
@@ -1116,9 +1125,28 @@ impl Room {
         }
         let known = world::action(&action);
         let sport = world::is_sport_action(&action);
+        let flash = matches!(action.as_str(), "flash_step_left" | "flash_step_right");
+        let kick = matches!(
+            action.as_str(),
+            "wanderer_kick_left" | "wanderer_kick_right"
+        );
         let reason = match direction {
             _ if !sport && p.knocked_until.is_some_and(|t| now < t) => Some("knocked"),
             None => Some("unsupported_data"),
+            _ if (flash || kick) && p.riding.is_some() => Some("riding"),
+            _ if (flash || kick)
+                && (p.dodging(now)
+                    || p.kick_at
+                        .is_some_and(|at| now - at < Duration::from_millis(850))) =>
+            {
+                Some("rate_limited")
+            }
+            _ if flash
+                && p.flash_at
+                    .is_some_and(|at| now - at < Duration::from_millis(800)) =>
+            {
+                Some("rate_limited")
+            }
             Some(_) if sport && !p.sport_bucket.take(now) => {
                 self.metrics.rate_limited();
                 Some("rate_limited")
@@ -1143,6 +1171,12 @@ impl Room {
         }
         p.acks.push_back((req_id, ack.clone()));
         if let (None, Some(id), Some(code)) = (reason, known, world::action_code(&action)) {
+            if flash {
+                p.flash_at = Some(now);
+            }
+            if kick {
+                p.kick_at = Some(now);
+            }
             if id == "jump" {
                 p.jumped_at = Some(now);
             }
@@ -1195,6 +1229,45 @@ impl Room {
             self.broadcast(message, now, |q| {
                 (everywhere || q.zone.id == zone) && q.id != who.id
             });
+            if kick {
+                self.kick_forward(&who.id, now);
+            }
+        }
+    }
+
+    fn kick_forward(&mut self, id: &str, now: Instant) {
+        let from = &self.players[id];
+        let zone = from.zone;
+        let (sx, sz) = from.heading.sin_cos();
+        let target = self
+            .players
+            .values()
+            .filter_map(|p| {
+                if p.id == id
+                    || p.zone.id != zone.id
+                    || !Self::collides(p, now)
+                    || p.immune_until.is_some_and(|t| now < t)
+                {
+                    return None;
+                }
+                let (dx, dz) = (p.x - from.x, p.z - from.z);
+                let distance = dx.hypot(dz);
+                if !(0.001..=1.5).contains(&distance)
+                    || dx * sx + dz * sz < distance * std::f64::consts::FRAC_1_SQRT_2
+                {
+                    return None;
+                }
+                let (dx, dz) = (dx / distance, dz / distance);
+                let end = crate::vehicles::knock_landing(zone, from.x, from.z, dx, dz, distance);
+                if (end.0 - p.x).hypot(end.1 - p.z) > 0.001 {
+                    return None;
+                }
+                Some((distance, p.n, p.id.clone(), dx, dz))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        if let Some((_, _, id, dx, dz)) = target {
+            let msg = vehicles::knock_player(self.players.get_mut(&id).unwrap(), dx, dz, 1.5, now);
+            self.broadcast(msg, now, |p| p.zone.id == zone.id);
         }
     }
 
