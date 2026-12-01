@@ -12,7 +12,6 @@ pub struct Body {
     pub n: u8,
     pub x: f64,
     pub z: f64,
-    pub rooted: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -58,7 +57,7 @@ pub fn resolve_move(
                 (dx / d, dz / d)
             };
 
-            let mut share = if o.rooted { 0.0 } else { 0.5 };
+            let mut share = 0.5;
             if share > 0.0 {
                 let bx = o.x - ux * pen * share;
                 let bz = o.z - uz * pen * share;
@@ -113,9 +112,6 @@ pub fn separate(bodies: &[Body], valid: impl Fn(f64, f64) -> bool) -> Vec<Moved>
             if pen <= 1e-3 {
                 continue;
             }
-            if local[i].rooted && local[j].rooted {
-                continue;
-            }
 
             // 方向由 j 指向 i；d < 1e-9 時取 (-1, 0)，即 n 小的往 −x
             let (ux, uz) = if d < 1e-9 {
@@ -124,13 +120,7 @@ pub fn separate(bodies: &[Body], valid: impl Fn(f64, f64) -> bool) -> Vec<Moved>
                 (dx / d, dz / d)
             };
 
-            let (shift_i, shift_j) = if local[i].rooted {
-                (0.0, pen)
-            } else if local[j].rooted {
-                (pen, 0.0)
-            } else {
-                (pen / 2.0, pen / 2.0)
-            };
+            let (shift_i, shift_j) = (pen / 2.0, pen / 2.0);
 
             deltas[i].0 += ux * shift_i;
             deltas[i].1 += uz * shift_i;
@@ -140,9 +130,6 @@ pub fn separate(bodies: &[Body], valid: impl Fn(f64, f64) -> bool) -> Vec<Moved>
     }
 
     for i in 0..len {
-        if local[i].rooted {
-            continue;
-        }
         let (dx, dz) = deltas[i];
         let mag = (dx * dx + dz * dz).sqrt();
         if mag > 1e-9 {
@@ -189,7 +176,6 @@ mod tests {
             n: 2,
             x: 0.5,
             z: 0.0,
-            rooted: false,
         }];
         let (new_mover, pushed) = resolve_move(mover, prev, &others, 0.0, |_, _| true);
         assert!(
@@ -213,30 +199,6 @@ mod tests {
     }
 
     #[test]
-    fn rooted_body_does_not_move_and_mover_takes_all() {
-        let mover = (0.2, 0.0);
-        let prev = (-1.0, 0.0);
-        let others = [Body {
-            n: 2,
-            x: 0.5,
-            z: 0.0,
-            rooted: true,
-        }];
-        let (new_mover, pushed) = resolve_move(mover, prev, &others, 0.0, |_, _| true);
-        assert!(
-            (new_mover.0 - (-0.1)).abs() < 1e-9,
-            "mover x: {}",
-            new_mover.0
-        );
-        assert!((new_mover.1 - 0.0).abs() < 1e-9, "mover z: {}", new_mover.1);
-        assert!(
-            pushed.is_empty(),
-            "pushed should be empty, got {:?}",
-            pushed
-        );
-    }
-
-    #[test]
     fn pushed_body_blocked_by_a_wall_makes_the_mover_stop() {
         let mover = (0.2, 0.0);
         let prev = (-1.0, 0.0);
@@ -244,7 +206,6 @@ mod tests {
             n: 2,
             x: 0.5,
             z: 0.0,
-            rooted: false,
         }];
         let valid = |x: f64, _z: f64| x <= 0.6;
         let (new_mover, pushed) = resolve_move(mover, prev, &others, 0.0, valid);
@@ -270,7 +231,6 @@ mod tests {
             n: 2,
             x: 0.5,
             z: 0.0,
-            rooted: false,
         }];
         let (new_mover, pushed) = resolve_move(mover, prev, &others, TOLERANCE, |_, _| true);
         assert!((new_mover.0 - 0.0).abs() < 1e-9, "mover x: {}", new_mover.0);
@@ -290,7 +250,6 @@ mod tests {
             n: 2,
             x: 0.0,
             z: 0.0,
-            rooted: false,
         }];
         let (new_mover, pushed) = resolve_move(mover, prev, &others, 0.0, |_, _| true);
         assert!(!new_mover.0.is_nan());
@@ -318,10 +277,9 @@ mod tests {
             n: 2,
             x: 0.5,
             z: 0.0,
-            rooted: true,
         }];
-        // mover would resolve to -0.1, but valid only allows x <= -0.2, so mover must fall back to prev (-0.5)
-        let valid = |x: f64, _z: f64| x <= -0.2;
+        // 對方被推到 0.65 不合法，mover 獨自退到 -0.2，但 valid 只允許 x <= -0.5，所以 mover 退回 prev
+        let valid = |x: f64, _z: f64| x <= -0.5;
         let (new_mover, _pushed) = resolve_move(mover, prev, &others, 0.0, valid);
         assert_eq!(new_mover, prev);
     }
@@ -335,13 +293,11 @@ mod tests {
                 n: 1,
                 x: 0.0,
                 z: 0.0,
-                rooted: false,
             },
             Body {
                 n: 2,
                 x: 0.2,
                 z: 0.0,
-                rooted: false,
             },
         ];
         let moved = separate(&bodies, |_, _| true);
@@ -352,26 +308,6 @@ mod tests {
         // n: 2 moves toward +x by 0.1 -> 0.3
         assert_eq!(moved[1].n, 2);
         assert!((moved[1].x - 0.3).abs() < 1e-9, "n=2 x: {}", moved[1].x);
-    }
-
-    #[test]
-    fn separate_leaves_two_rooted_bodies_alone() {
-        let bodies = [
-            Body {
-                n: 1,
-                x: 0.0,
-                z: 0.0,
-                rooted: true,
-            },
-            Body {
-                n: 2,
-                x: 0.2,
-                z: 0.0,
-                rooted: true,
-            },
-        ];
-        let moved = separate(&bodies, |_, _| true);
-        assert!(moved.is_empty(), "rooted bodies should not move");
     }
 
     // 共用固定資料：前端 `web/src/game/world/collide.test.ts` 讀同一個檔並負責產生 expected，
@@ -468,7 +404,6 @@ mod tests {
             n: 2,
             x: 0.5,
             z: 0.5,
-            rooted: false,
         }];
         let (new_mover, pushed) = resolve_move(mover, prev, &others, 0.0, |_, _| true);
         assert_eq!(pushed.len(), 1);
@@ -496,7 +431,6 @@ mod tests {
             n: 2,
             x: 15.0,
             z: 12.0,
-            rooted: false,
         }];
         let (new_mover, pushed) = resolve_move(mover, prev, &others, 0.0, valid);
         // B 無法往 (+x, +z) 移動，所以 share = 0，B 不動

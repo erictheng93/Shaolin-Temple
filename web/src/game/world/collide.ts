@@ -16,8 +16,6 @@ export interface Body {
   n: number
   x: number
   z: number
-  /** 推不動（正在做定點動作）。 */
-  rooted: boolean
 }
 export interface Moved {
   n: number
@@ -28,8 +26,8 @@ export type Valid = (x: number, z: number) => boolean
 
 /**
  * 處理一個人的移動。mover 是想去的位置（已通過邊界與障礙物檢查），prev 是移動前的位置。
- * 重疊量由兩人各分一半：mover 少走一半、對方被往外推一半；對方推不動，或被推過去的位置不合法時，
- * 全部由 mover 承擔。回傳 mover 的新位置與被推動的人（各自的新位置）。
+ * 重疊量由兩人各分一半：mover 少走一半、對方被往外推一半；對方被推過去的位置不合法時，
+ * 全部由 mover 承擔。不論對方正在做什麼動作都推得動。回傳 mover 的新位置與被推動的人（各自的新位置）。
  */
 export function resolveMove(
   mover: { x: number; z: number },
@@ -62,17 +60,15 @@ export function resolveMove(
         ux = dx / d
         uz = dz / d
       }
-      let share = o.rooted ? 0 : 0.5
-      if (share > 0) {
-        const bx = o.x - ux * pen * share
-        const bz = o.z - uz * pen * share
-        if (valid(bx, bz)) {
-          o.x = bx
-          o.z = bz
-          pushed.add(o.n)
-        } else {
-          share = 0
-        }
+      let share = 0.5
+      const bx = o.x - ux * pen * share
+      const bz = o.z - uz * pen * share
+      if (valid(bx, bz)) {
+        o.x = bx
+        o.z = bz
+        pushed.add(o.n)
+      } else {
+        share = 0
       }
       x += ux * pen * (1 - share)
       z += uz * pen * (1 - share)
@@ -97,7 +93,6 @@ export function separate(bodies: ReadonlyArray<Body>, valid: Valid): Moved[] {
     for (let j = i + 1; j < list.length; j++) {
       const a = list[i]!
       const b = list[j]!
-      if (a.rooted && b.rooted) continue
       const ex = a.x - b.x
       const ez = a.z - b.z
       const d = Math.sqrt(ex * ex + ez * ez)
@@ -106,12 +101,10 @@ export function separate(bodies: ReadonlyArray<Body>, valid: Valid): Moved[] {
       // 方向由 b 指向 a；同一點時短編號小的往 −x
       const ux = d < 1e-9 ? -1 : ex / d
       const uz = d < 1e-9 ? 0 : ez / d
-      const sa = a.rooted ? 0 : b.rooted ? 1 : 0.5
-      const sb = 1 - sa
-      dx[i]! += ux * pen * sa
-      dz[i]! += uz * pen * sa
-      dx[j]! -= ux * pen * sb
-      dz[j]! -= uz * pen * sb
+      dx[i]! += ux * pen * 0.5
+      dz[i]! += uz * pen * 0.5
+      dx[j]! -= ux * pen * 0.5
+      dz[j]! -= uz * pen * 0.5
     }
   }
   const out: Moved[] = []

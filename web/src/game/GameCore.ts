@@ -1298,8 +1298,8 @@ export class GameCore {
     const others: Body[] = []
     for (const r of this.players.remotes.values()) {
       if (r.zone !== this.zone || this.vehicles.riderCar(r.id)) continue
-      // 定點動作中的人推不動；合十之類不鎖定移動的動作不算
-      others.push({ n: r.n, x: r.x, z: r.z, rooted: now < r.lockedUntil && r.anim.clip !== 'flash_step_left' && r.anim.clip !== 'flash_step_right' })
+      // 不論對方在做什麼動作都推得動（與伺服器相同）
+      others.push({ n: r.n, x: r.x, z: r.z })
     }
     if (others.length === 0) return true
     const valid = (x: number, z: number) => {

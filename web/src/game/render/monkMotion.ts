@@ -21,6 +21,9 @@ function bindOffset(index: number) {
     .multiply(new THREE.Matrix4().makeTranslation(-side * .09, -.55, -.08))
 }
 
+/** 右手掌（第 14 號）從角色模型到 GLB 骨架繫結姿勢的修正，骨骼舞蹈模型掛球拍時共用。 */
+export const RIGHT_PALM_BIND = bindOffset(14)
+
 /** 進場時從 GLB 取樣一次。每位玩家每幀只需提供姿勢的列索引。 */
 export function bakeMonkMotion(gltf: GLTF) {
   const scene = gltf.scene

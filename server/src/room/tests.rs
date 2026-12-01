@@ -1559,50 +1559,6 @@ async fn pushed_player_receives_a_sync_and_appears_in_moves() {
     );
 }
 
-#[tokio::test(start_paused = true)]
-async fn player_in_a_station_action_cannot_be_pushed() {
-    let room = spawn_room(RoomConfig::new(50));
-    let mut a = connect(&room).await;
-    let mut b = connect(&room).await;
-    let mut watcher = connect(&room).await;
-    sleep(Duration::from_secs(2)).await;
-
-    watcher.position(0.0, 6.0, 0.0, false).await;
-    b.position(0.0, 8.0, 0.0, false).await;
-    a.position(-1.0, 8.0, 0.0, false).await;
-    sleep(Duration::from_secs(2)).await;
-    a.drain();
-    b.drain();
-    watcher.drain();
-
-    b.action("req-1", "incense", true).await;
-    sleep(TICK).await;
-    b.drain();
-    a.drain();
-    watcher.drain();
-
-    a.position(-0.1, 8.0, 0.0, true).await;
-    sleep(TICK * 2).await;
-
-    let a_syncs = corrections(&mut a);
-    assert!(!a_syncs.is_empty(), "A 被定點動作阻擋應收到 sync 校正");
-    assert!(
-        a_syncs[0].1 <= -0.1,
-        "A 的位置應被推回 <= -0.1，實際為 {}",
-        a_syncs[0].1
-    );
-
-    let w_moves = move_tuples(&watcher.drain());
-    assert!(
-        !w_moves.iter().any(|m| m.0 == b.n),
-        "跪拜中的 B 不能被推動出現在 moves 中"
-    );
-    assert!(
-        corrections(&mut b).is_empty(),
-        "跪拜中的 B 不能收到位置變更 sync"
-    );
-}
-
 #[test]
 fn collision_corrections_coalesce_and_flush_after_the_last_push() {
     let now = Instant::now();
@@ -1656,136 +1612,7 @@ fn collision_corrections_coalesce_and_flush_after_the_last_push() {
     }
 }
 
-#[test]
-fn moving_away_from_a_station_action_or_changing_zones_clears_rooting() {
-    let now = Instant::now();
-    let mut room = Room::new(1, RoomConfig::new(50), Arc::new(Metrics::default()));
-    let (b_tx, _b_rx) = mpsc::channel(16);
-    let b = room
-        .join("B".into(), AuthKind::Guest, 0, b_tx, now)
-        .unwrap();
-    let p = room.live(&b).unwrap();
-    (p.x, p.z) = (0.0, 8.0);
-    p.trail = [(0.0, 8.0); 4];
-    room.action(&b, "incense".into(), "incense".into(), Some(0.), now);
-    assert!(Room::rooted(room.live(&b).unwrap(), now));
-
-    room.position(&b, 0.03, 8.0, 0.0, false, now);
-    assert!(Room::rooted(room.live(&b).unwrap(), now));
-    // 移動中的位置不吃到位寬限，離開站位超過 0.05 就解除
-    room.position(&b, 0.06, 8.0, 0.0, true, now);
-    assert!(!Room::rooted(room.live(&b).unwrap(), now));
-    room.position(&b, 1.0, 8.0, 0.0, false, now);
-    assert_eq!(room.live(&b).unwrap().x, 1.0);
-
-    let (a_tx, _a_rx) = mpsc::channel(16);
-    let a = room
-        .join("A".into(), AuthKind::Guest, 0, a_tx, now)
-        .unwrap();
-    let p = room.live(&a).unwrap();
-    (p.x, p.z) = (0.8, 8.0);
-    room.tick(now);
-    assert!(room.live(&b).unwrap().x > 1.0);
-
-    let p = room.live(&b).unwrap();
-    (p.x, p.z) = (0.0, -4.65);
-    // 距離上次授予超過冷卻時間，才會再授予
-    let later = now + ROOTED_GRANT_GAP;
-    room.action(&b, "bell".into(), "bell".into(), Some(0.), later);
-    assert!(Room::rooted(room.live(&b).unwrap(), later));
-    room.switch_zone(&b, "hall", later);
-    let p = room.live(&b).unwrap();
-    assert_eq!(p.zone.id, "hall");
-    assert!(!Room::rooted(p, later));
-}
-
 /// 單人房：玩家站在庭院 (0, 8)。
-fn rooted_fixture(now: Instant) -> (Room, Who, mpsc::Receiver<ServerMessage>) {
-    let mut room = Room::new(1, RoomConfig::new(50), Arc::new(Metrics::default()));
-    let (tx, rx) = mpsc::channel(64);
-    let who = room.join("B".into(), AuthKind::Guest, 0, tx, now).unwrap();
-    let p = room.live(&who).unwrap();
-    (p.x, p.z) = (0.0, 8.0);
-    p.trail = [(0.0, 8.0); 4];
-    (room, who, rx)
-}
-
-#[test]
-fn late_stop_after_a_station_action_re_anchors_once() {
-    let now = Instant::now();
-    let (mut room, b, _rx) = rooted_fixture(now);
-    let ms = Duration::from_millis;
-    room.action(&b, "r1".into(), "incense".into(), Some(0.), now);
-    assert!(Room::rooted(room.live(&b).unwrap(), now));
-
-    // 最後的 stop 晚到、離原位 0.2 公尺：寬限內重新錨定，仍然免推
-    room.position(&b, 0.2, 8.0, 0.0, false, now + ms(100));
-    assert!(Room::rooted(room.live(&b).unwrap(), now + ms(100)));
-    // 只能重新錨定一次
-    room.position(&b, 0.4, 8.0, 0.0, false, now + ms(200));
-    assert!(!Room::rooted(room.live(&b).unwrap(), now + ms(200)));
-}
-
-#[test]
-fn settle_grace_expires_and_does_not_apply_to_moving_positions() {
-    let now = Instant::now();
-    let ms = Duration::from_millis;
-    let (mut room, b, _rx) = rooted_fixture(now);
-    room.action(&b, "r1".into(), "incense".into(), Some(0.), now);
-    room.position(&b, 0.2, 8.0, 0.0, false, now + ms(600));
-    assert!(!Room::rooted(room.live(&b).unwrap(), now + ms(600)));
-
-    let (mut room, b, _rx) = rooted_fixture(now);
-    room.action(&b, "r1".into(), "incense".into(), Some(0.), now);
-    room.position(&b, 0.2, 8.0, 0.0, true, now + ms(100));
-    assert!(!Room::rooted(room.live(&b).unwrap(), now + ms(100)));
-}
-
-#[test]
-fn station_actions_only_grant_rooting_after_the_grant_gap() {
-    let now = Instant::now();
-    let (mut room, b, _rx) = rooted_fixture(now);
-    room.action(&b, "r1".into(), "incense".into(), Some(0.), now);
-    assert!(Room::rooted(room.live(&b).unwrap(), now));
-    // 1 秒後再送：動作照常接受，但不授予免推
-    let t1 = now + Duration::from_secs(1);
-    room.action(&b, "r2".into(), "incense".into(), Some(0.), t1);
-    assert_eq!(
-        room.live(&b).unwrap().action.as_ref().unwrap().id,
-        "incense"
-    );
-    assert!(!Room::rooted(room.live(&b).unwrap(), t1));
-
-    // 距離上次授予滿 2 秒才再授予
-    let t2 = now + ROOTED_GRANT_GAP;
-    room.action(&b, "r3".into(), "incense".into(), Some(0.), t2);
-    assert!(Room::rooted(room.live(&b).unwrap(), t2));
-}
-
-#[test]
-fn rooting_is_only_granted_for_actions_of_the_current_zone() {
-    let now = Instant::now();
-    let (mut room, b, _rx) = rooted_fixture(now);
-    // 庭院：誦經不授予、上香授予
-    room.action(&b, "r1".into(), "chant".into(), Some(0.), now);
-    assert_eq!(room.live(&b).unwrap().action.as_ref().unwrap().id, "chant");
-    assert!(!Room::rooted(room.live(&b).unwrap(), now));
-    room.action(&b, "r2".into(), "incense".into(), Some(0.), now);
-    assert!(Room::rooted(room.live(&b).unwrap(), now));
-
-    // 殿內：敲鐘不授予、上香授予
-    let t = now + Duration::from_secs(3);
-    let p = room.live(&b).unwrap();
-    (p.x, p.z) = (0.0, -4.65);
-    room.switch_zone(&b, "hall", t);
-    assert_eq!(room.live(&b).unwrap().zone.id, "hall");
-    room.action(&b, "r3".into(), "bell".into(), Some(0.), t);
-    assert_eq!(room.live(&b).unwrap().action.as_ref().unwrap().id, "bell");
-    assert!(!Room::rooted(room.live(&b).unwrap(), t));
-    room.action(&b, "r4".into(), "incense".into(), Some(0.), t);
-    assert!(Room::rooted(room.live(&b).unwrap(), t));
-}
-
 /// `n` 位玩家站在庭院，各自相隔 1 公尺。
 fn bell_crew(now: Instant, n: usize) -> (Room, Vec<Who>, Vec<mpsc::Receiver<ServerMessage>>) {
     let mut room = Room::new(1, RoomConfig::new(50), Arc::new(Metrics::default()));
@@ -1802,29 +1629,6 @@ fn bell_crew(now: Instant, n: usize) -> (Room, Vec<Who>, Vec<mpsc::Receiver<Serv
         rxs.push(rx);
     }
     (room, who, rxs)
-}
-
-fn rooted_until(room: &mut Room, who: &Who) -> Instant {
-    room.live(who)
-        .unwrap()
-        .rooted_action
-        .as_ref()
-        .unwrap()
-        .until
-}
-
-#[test]
-fn bell_joiner_within_the_window_is_rooted_until_the_opener_ends() {
-    let now = Instant::now();
-    let ms = Duration::from_millis;
-    let (mut room, w, _rx) = bell_crew(now, 2);
-    room.action(&w[0], "r1".into(), "bell".into(), Some(0.), now);
-    room.action(&w[1], "r1".into(), "bell".into(), Some(0.), now + ms(500));
-    assert_eq!(rooted_until(&mut room, &w[1]), now + ms(3400));
-    assert_eq!(room.bell_open, Some(now));
-    // 在開啟者結束之前推不動，之後就推得動（不是自己的開始 + 3400 ms）
-    assert!(Room::rooted(room.live(&w[1]).unwrap(), now + ms(3399)));
-    assert!(!Room::rooted(room.live(&w[1]).unwrap(), now + ms(3400)));
 }
 
 #[test]
@@ -1864,10 +1668,7 @@ fn bell_outside_the_window_opens_its_own_ring() {
     let (mut room, w, _rx) = bell_crew(now, 2);
     room.action(&w[0], "r1".into(), "bell".into(), Some(0.), now);
     room.action(&w[1], "r1".into(), "bell".into(), Some(0.), now + ms(900));
-    assert_eq!(rooted_until(&mut room, &w[1]), now + ms(4300));
     assert_eq!(room.bell_open, Some(now + ms(900)));
-    assert!(Room::rooted(room.live(&w[1]).unwrap(), now + ms(4299)));
-    assert!(!Room::rooted(room.live(&w[1]).unwrap(), now + ms(4300)));
 }
 
 #[test]
@@ -1879,12 +1680,8 @@ fn later_joiners_align_to_the_opener_not_to_earlier_joiners() {
     room.action(&w[1], "r1".into(), "bell".into(), Some(0.), now + ms(300));
     room.action(&w[2], "r1".into(), "bell".into(), Some(0.), now + ms(600));
     assert_eq!(room.bell_open, Some(now));
-    for who in &w[..3] {
-        assert_eq!(rooted_until(&mut room, who), now + ms(3400));
-    }
     // 與開啟者相差 1200 ms（雖然只比上一位加入者晚 600 ms）：另開一聲
     room.action(&w[3], "r1".into(), "bell".into(), Some(0.), now + ms(1200));
-    assert_eq!(rooted_until(&mut room, &w[3]), now + ms(4600));
     assert_eq!(room.bell_open, Some(now + ms(1200)));
 }
 
@@ -1908,22 +1705,7 @@ fn bell_sent_from_the_hall_does_not_touch_the_courtyard_ring() {
     assert_eq!(room.bell_open, Some(now));
     // 若殿內那一聲算數，這一位會加入它（相差 200 ms）；實際上與開啟者相差 1000 ms，另開一聲
     room.action(&w[1], "r1".into(), "bell".into(), Some(0.), now + ms(1000));
-    assert_eq!(rooted_until(&mut room, &w[1]), now + ms(4400));
     assert_eq!(room.bell_open, Some(now + ms(1000)));
-}
-
-#[test]
-fn ungranted_bell_still_opens_a_ring() {
-    let now = Instant::now();
-    let ms = Duration::from_millis;
-    let (mut room, w, _rx) = bell_crew(now, 2);
-    // 第一位剛被授予過定點（冷卻中）：這次 bell 不授予，但前端照樣以它開一聲，加入者對齊它
-    room.action(&w[0], "r0".into(), "incense".into(), Some(0.), now);
-    room.action(&w[0], "r1".into(), "bell".into(), Some(0.), now + ms(1000));
-    assert!(!Room::rooted(room.live(&w[0]).unwrap(), now + ms(1000)));
-    assert_eq!(room.bell_open, Some(now + ms(1000)));
-    room.action(&w[1], "r1".into(), "bell".into(), Some(0.), now + ms(1500));
-    assert_eq!(rooted_until(&mut room, &w[1]), now + ms(4400));
 }
 
 #[test]
@@ -2268,29 +2050,24 @@ async fn a_player_can_push_through_a_line_of_idle_players() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn separation_never_moves_a_rooted_player() {
+async fn separation_moves_a_player_doing_a_station_action() {
     let room = spawn_room(RoomConfig::new(50));
     let mut b = connect(&room).await;
     let a = connect(&room).await;
     sleep(Duration::from_secs(2)).await;
 
     b.position(0.0, 8.0, 0.0, false).await;
-    // B 在庭院執行定點動作（上香）
     b.action("r1", "incense", true).await;
     sleep(TICK).await;
     b.drain();
 
-    // A 走到與 B 重疊的位置 (0.1, 8.0)（距離 0.1 < 0.6）
     a.position(0.1, 8.0, 0.0, false).await;
     b.drain();
-
-    // 經歷 5 個 tick 的分離
     sleep(TICK * 5).await;
 
-    let b_syncs = corrections(&mut b);
     assert!(
-        b_syncs.is_empty(),
-        "定點動作中的 B 絕不能被分離機制移動或收到 sync，收到: {b_syncs:?}"
+        !corrections(&mut b).is_empty(),
+        "上香中的 B 也要被分離機制推開"
     );
 }
 

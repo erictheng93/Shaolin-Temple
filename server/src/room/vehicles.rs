@@ -59,7 +59,6 @@ pub(super) fn knock_player(
     pl.x = to_x;
     pl.z = to_z;
     pl.action = None;
-    pl.rooted_action = None;
     pl.correction_pending = false;
     pl.trail = [(to_x, to_z); 4];
     pl.trail_len = 1;
@@ -199,7 +198,6 @@ impl Room {
         p.drive_seq_init = false;
         p.moving = false;
         p.action = None;
-        p.rooted_action = None;
         p.correction_pending = false;
         p.dirty = false;
         p.x = bay.x as f64;
@@ -371,7 +369,6 @@ impl Room {
         p.drive_seq_init = false;
         p.moving = false;
         p.action = None;
-        p.rooted_action = None;
         p.correction_pending = false;
         p.dirty = false;
         p.x = st.x as f64;
