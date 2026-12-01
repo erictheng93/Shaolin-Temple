@@ -419,13 +419,28 @@ describe('NetworkClient 登入權杖', () => {
     client.connect()
     last().open()
     last().receive({ ...welcome, auth: 'guest' })
-    expect(expired).toHaveBeenCalledTimes(1)
+    expect(expired).toHaveBeenCalledExactlyOnceWith('tok')
     last().drop()
     vi.advanceTimersByTime(1000)
     last().open()
     expect('session' in last().sent[0]!).toBe(false)
     last().receive({ ...welcome, auth: 'guest' })
     expect(expired).toHaveBeenCalledTimes(1) // 沒帶 session 的訪客不算失效
+  })
+
+  it('舊 hello 收到 guest 時保留握手期間更新的權杖', () => {
+    const expired = vi.fn()
+    client.events.on('sessionExpired', expired)
+    client.setSession('old')
+    client.connect()
+    last().open()
+    client.setSession('new')
+    last().receive(welcome)
+    expect(expired).not.toHaveBeenCalled()
+    last().drop()
+    vi.advanceTimersByTime(1000)
+    last().open()
+    expect(last().sent[0]).toMatchObject({ session: 'new' })
   })
 
   it('建構時的 session 選項同樣生效', () => {

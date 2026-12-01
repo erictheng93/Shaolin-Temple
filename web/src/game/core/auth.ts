@@ -120,8 +120,9 @@ export function saveAuth(auth: StoredAuth): void {
   }
 }
 
-export function clearAuth(): void {
+export function clearAuth(expiredSession?: string): void {
   try {
+    if (expiredSession !== undefined && loadAuth()?.session !== expiredSession) return
     localStorage.removeItem(KEY)
   } catch {
     // 忽略

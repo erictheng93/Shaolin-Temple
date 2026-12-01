@@ -127,6 +127,14 @@ describe('本機權杖', () => {
     expect(loadAuth()).toBeNull()
   })
 
+  it('舊分頁的過期通知只清除對應的權杖', () => {
+    saveAuth({ session: 'new', provider: 'google' })
+    clearAuth('old')
+    expect(loadAuth()?.session).toBe('new')
+    clearAuth('new')
+    expect(loadAuth()).toBeNull()
+  })
+
   it('壞資料或 localStorage 丟例外時視為未登入', () => {
     store.set('shaolin-temple:auth:v1', '{"session":1,"provider":"google"}')
     expect(loadAuth()).toBeNull()

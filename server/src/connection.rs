@@ -14,10 +14,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::Response,
 };
-use std::{
-    collections::VecDeque,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{collections::VecDeque, time::Duration};
 use tokio::time::{Instant, timeout, timeout_at};
 
 pub async fn upgrade(
@@ -120,24 +117,12 @@ async fn session_inner(
     // 握手後最後一次收到任何資料（含控制幀）的時間；超過 idle_timeout 沒有任何輸入即關閉，
     // 避免對方斷電／斷網而沒有關閉握手時，連線與房間名額永遠被佔用。
     let mut last_inbound = Instant::now();
-    let mut name = None;
     let mut invalid = InvalidMessages::default();
     // 被速率限制丟棄的最新一則位置：位置是可取代的，該丟的是舊的而不是最新的，
     // 所以留著最後一則，等有額度時補送（否則卡頓後停下的玩家會一直停在舊位置）。
     let mut held: Option<(Instant, f64, f64, f64, bool)> = None;
     loop {
-        let received = if name.is_none() {
-            match timeout_at(deadline, ws.recv()).await {
-                Ok(value) => value,
-                Err(_) => {
-                    close(ws, 1008, "hello timeout").await;
-                    return;
-                }
-            }
-        } else {
-            let Some(member) = membership.as_mut() else {
-                return;
-            };
+        let received = if let Some(member) = membership.as_mut() {
             tokio::select! {
                 inbound = ws.recv() => inbound,
                 _ = tokio::time::sleep_until(last_inbound + idle_timeout) => {
@@ -161,6 +146,14 @@ async fn session_inner(
                         None => { close(ws, 1013, "room disconnected").await; return; }
                     }
                     continue;
+                }
+            }
+        } else {
+            match timeout_at(deadline, ws.recv()).await {
+                Ok(value) => value,
+                Err(_) => {
+                    close(ws, 1008, "hello timeout").await;
+                    return;
                 }
             }
         };
@@ -202,7 +195,7 @@ async fn session_inner(
                 resume_token,
                 outfit,
                 session,
-            }) if name.is_none() => {
+            }) if membership.is_none() => {
                 if v != PROTOCOL_VERSION {
                     deliver(
                         ws,
@@ -216,7 +209,6 @@ async fn session_inner(
                     close(ws, 1008, "unsupported version").await;
                     return;
                 }
-                let cleaned = clean_name(&requested);
                 // session 缺少、過期、簽章不符或伺服器沒設定 SESSION_SECRET：當訪客，不拒絕連線。
                 // 恢復連線（resumeToken）時同樣重新驗證，welcome.auth 反映這次的結果。
                 let auth = session
@@ -229,7 +221,7 @@ async fn session_inner(
                 *membership = state
                     .lobby
                     .join(
-                        cleaned.clone(),
+                        clean_name(&requested),
                         auth,
                         resume_token,
                         outfit.as_ref().and_then(parse_outfit),
@@ -239,10 +231,12 @@ async fn session_inner(
                     close(ws, 1013, "server busy").await;
                     return;
                 }
-                name = Some(cleaned);
                 tracing::debug!("hello accepted");
             }
-            Some(message) if name.is_some() && !matches!(message, ClientMessage::Hello { .. }) => {
+            Some(message)
+                if let Some(member) = membership.as_ref()
+                    && !matches!(message, ClientMessage::Hello { .. }) =>
+            {
                 let now = Instant::now();
                 match limiter.admit(&message, now) {
                     Verdict::Pass => {
@@ -280,15 +274,9 @@ async fn session_inner(
                         return;
                     }
                 }
-                let Some(member) = membership.as_ref() else {
-                    return;
-                };
                 match message {
                     ClientMessage::Ping { ts } => {
-                        let server_time = SystemTime::now()
-                            .duration_since(UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_millis() as f64;
+                        let server_time = crate::room::now_ms();
                         if !deliver(ws, &state.metrics, ServerMessage::Pong { ts, server_time })
                             .await
                         {

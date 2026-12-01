@@ -514,9 +514,9 @@ export class GameCore {
       this.rtt = ms
       this.vehicles.onRtt(ms)
     })
-    this.net.events.on('sessionExpired', () => {
+    this.net.events.on('sessionExpired', (session) => {
       // 權杖失效：清掉本機權杖，照常以訪客身份遊玩（權杖本身不出現在提示或 console）
-      clearAuth()
+      clearAuth(session)
       this.toast('auth.expired')
     })
 
