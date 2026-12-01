@@ -1,4 +1,7 @@
 import * as THREE from 'three'
+import { bakeMonkMotion, lateralAt, patchMonkMotion, type MonkMotion, type MonkPoses } from './monkMotion'
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { MonkDance, trackDanceAsset } from './MonkDance'
 import { MALLET_HEAD_Z, WOODFISH_FORWARD, WOODFISH_STRIKE_Y, createChantPropsGeometry, patchChantPropsMaterial } from './chantProps'
 import { createIncenseStickGeometry } from './IncenseSystem'
 import { RACKET_GRIP_Y, createRacketGeometry } from './racket'
@@ -9,6 +12,8 @@ import { OUTFITS, normalizeOutfit } from '../world/outfits'
 
 /** 角色節點結構，動畫片段只操作這些節點。節點本身不含網格，只提供變換。 */
 export interface AvatarRig {
+  motion?: MonkMotion
+  motionProgress?: number
   /** 位置與面向。 */
   root: THREE.Group
   /** 腰部樞紐：鞠躬、呼吸等動作旋轉這裡。 */
@@ -22,6 +27,9 @@ export interface AvatarRig {
   prop: number
   /** 手上道具的抬起角度（弧度，0 為放下；誦經時是木魚槌抬離木魚的角度）。每幀重設為 0。 */
   propAngle: number
+  /** 播放中的 GLB 片段與其 0 至 1 的進度，由動作時間軸控制。 */
+  danceClip?: string
+  danceProgress?: number
 }
 
 /** 平常的臉：豆豆眼。 */
@@ -83,6 +91,7 @@ export interface Avatar extends AvatarRig {
 }
 
 interface AvatarRecord {
+  dance?: MonkDance
   rig: AvatarRig
   shadow: THREE.Object3D
   /** 衣裝編號（OUTFITS 的索引），外觀完全由它決定。 */
@@ -463,7 +472,7 @@ const SHOULDER_HEIGHT = 0.66
  * 模型網址的版本。/models/* 快取一天且檔名固定，程式（檔名有雜湊）卻立即換新：
  * 重跑 npm run build:avatar 後要加一，否則舊快取的模型缺新屬性，角色會停在替代用的圓柱。
  */
-const AVATAR_MODEL_VERSION = 2
+const AVATAR_MODEL_VERSION = 3
 /** 同時繪製的角色上限（含自己）。需大於最高畫質的可見人數。 */
 export const AVATAR_CAPACITY = 160
 
@@ -500,11 +509,21 @@ function makeBubbleTexture(text: string): THREE.CanvasTexture {
  * 所有角色以 InstancedMesh 批次繪製：身體（袍或短褂、鞋）、膚色部分（頭、手與斗笠）與臉各分近、遠兩批，加上影子，不論人數多少都是 7 個 draw call（名牌另計，最近 12 人加上自己最多 13 個，對話泡泡每個正在說話的人 1 個；有人手上拿著香時另加 1 個，有人誦經時木魚與槌另加 1 個，有人拿著羽球拍時另加 1 個）。
  * 臉（五官圖集）近遠都畫，各自貼在該 tier 的頭部曲面上，不投影。
  * 近處用完整模型並投射即時陰影；遠處用低面數模型（monk-lod.glb）且不投影，只留腳下的假影子。
- * 模型是 Q 版小沙彌公仔（public/models/monk.glb，由 scripts/build-avatar.mjs 以程式產生），沒有骨架：
- * 動畫作用在無網格的 rig 節點上，sync() 把 pivot 的旋轉套在腳底、pivot 的升降轉成身體的壓扁與拉長；頭、手與臉不縮放，只隨肩膀升降。
+ * 模型是 Q 版小沙彌公仔（public/models/monk.glb，由 scripts/build-avatar.mjs 產生）。跳躍與閃身共用 GLB 取樣的骨骼姿勢。
+ * 一般公仔動畫作用在無網格的 rig 節點上，sync() 把 pivot 的旋轉套在腳底、pivot 的升降轉成身體的壓扁與拉長；頭、手與臉不縮放，只隨肩膀升降。
  * 模型載入前（或載入失敗時）以簡單的圓柱與球代替。
  */
 export class AvatarFactory {
+  private danceAssets = new Map<string, GLTF>()
+  private disposed = false
+  private poses?: MonkPoses
+  private palette = { value: null as THREE.DataTexture | null }
+
+  lateralMotion(name: MonkMotion, progress: number): number {
+    if (this.poses) return lateralAt(this.poses, name, progress)
+    return (name === 'flash_step_left' ? 1.23 : -1.23) * progress
+  }
+
   private tracker = new ResourceTracker()
   /**
    * [近, 遠]，各含身體、膚色與臉三個批次。
@@ -518,6 +537,7 @@ export class AvatarFactory {
     team: THREE.InstancedBufferAttribute
     skin: THREE.InstancedMesh
     face: THREE.InstancedMesh
+    row: THREE.InstancedBufferAttribute
     faceIndex: THREE.InstancedBufferAttribute
     count: number
   }>
@@ -603,6 +623,7 @@ export class AvatarFactory {
           `#include <uv_vertex>\n vMapUv.x = (vMapUv.x + faceIndex) / ${FACE_COUNT}.0;`,
         )
     }
+    for (const material of [robeMat, skinMat, faceMat, bodyDepthMat, skinDepthMat]) patchMonkMotion(material, this.palette)
     this.tiers = [true, false].map((near) => {
       // 衣裝編號是實例屬性，同一份掛在該 tier 的身體與膚色幾何上，所以替代用的圓柱與球每個 tier 各一份
       const outfit = new THREE.InstancedBufferAttribute(new Float32Array(AVATAR_CAPACITY), 1)
@@ -624,7 +645,12 @@ export class AvatarFactory {
       face.castShadow = false
       const faceIndex = new THREE.InstancedBufferAttribute(new Float32Array(AVATAR_CAPACITY), 1)
       faceIndex.setUsage(THREE.DynamicDrawUsage)
-      return { body, outfit, team, skin, face, faceIndex, count: 0 }
+      const row = new THREE.InstancedBufferAttribute(new Float32Array(AVATAR_CAPACITY), 1).setUsage(THREE.DynamicDrawUsage)
+      for (const geo of [robeGeo, headGeo]) {
+        geo.setAttribute('monkRow', row)
+        geo.setAttribute('monkBind', constantAttribute(geo.getAttribute('position').count, 3, 0))
+      }
+      return { body, outfit, team, skin, face, faceIndex, row, count: 0 }
     })
     this.shadows = make(shadowGeo, shadowMat)
     this.shadows.renderOrder = -1
@@ -651,8 +677,28 @@ export class AvatarFactory {
 
     // 動態載入 GLTFLoader（與 statues.ts 共用同一個延後載入的區塊）
     void import('three/examples/jsm/loaders/GLTFLoader.js').then(({ GLTFLoader }) => {
+      if (this.disposed) return
+      for (const file of ['monk-wanderer-kick.glb', 'monk-bear-shake.glb']) {
+        new GLTFLoader().load(`${import.meta.env.BASE_URL}models/${file}`, asset => {
+          const resources = trackDanceAsset(asset)
+          if (this.disposed) return resources.dispose()
+          t.track(resources)
+          for (const clip of asset.animations) this.danceAssets.set(clip.name, asset)
+        })
+      }
+      new GLTFLoader().load(`${import.meta.env.BASE_URL}models/monk-flash-step.glb`, gltf => {
+        try {
+          if (!this.disposed) {
+            this.poses = bakeMonkMotion(gltf)
+            this.palette.value = t.track(this.poses.texture)
+          }
+        } finally {
+          trackDanceAsset(gltf).dispose()
+        }
+      })
       ;['monk.glb', 'monk-lod.glb'].forEach((file, i) =>
         new GLTFLoader().load(`${import.meta.env.BASE_URL}models/${file}?v=${AVATAR_MODEL_VERSION}`, (gltf) => {
+          if (this.disposed) return
           const geometryOf = (name: string) => (gltf.scene.getObjectByName(name) as THREE.Mesh | undefined)?.geometry
           const body = geometryOf('body')
           const skin = geometryOf('skin')
@@ -660,7 +706,7 @@ export class AvatarFactory {
           // build-avatar.mjs 的自訂屬性 _OUTFIT、_PART（GLTFLoader 轉成小寫）改名為著色器用的 robeField、skinPart
           const field = body.getAttribute('_outfit')
           const skinPart = skin.getAttribute('_part')
-          if (!field || !skinPart || !body.getAttribute('color') || !skin.getAttribute('color')) {
+          if (!field || !skinPart || !body.getAttribute('_bind') || !skin.getAttribute('_bind') || !body.getAttribute('color') || !skin.getAttribute('color')) {
             console.warn(`${file} 缺少衣裝屬性，請重新執行 npm run build:avatar`)
             return
           }
@@ -676,6 +722,12 @@ export class AvatarFactory {
           tier.skin.geometry = t.track(skin)
           // 臉取自該 tier 自己的膚色幾何，才會貼合各自的頭部曲面
           const face = t.track(makeFaceGeometry(skin))
+          for (const geo of [body, skin, face]) geo.setAttribute('monkRow', tier.row)
+          body.setAttribute('monkBind', body.getAttribute('_bind'))
+          skin.setAttribute('monkBind', skin.getAttribute('_bind'))
+          const headBind = constantAttribute(face.getAttribute('position').count, 3, 2)
+          for (let v = 0; v < headBind.count; v++) headBind.setZ(v, 0)
+          face.setAttribute('monkBind', headBind)
           face.setAttribute('faceIndex', tier.faceIndex)
           tier.face.geometry = face
         }),
@@ -768,6 +820,7 @@ export class AvatarFactory {
         record.hold = item === HOLD_RACKET ? HOLD_RACKET : 0
       },
       dispose: () => {
+        record.dance?.dispose()
         this.records.delete(record)
         root.removeFromParent()
         label.dispose()
@@ -790,13 +843,32 @@ export class AvatarFactory {
       const { root, pivot } = r.rig
       if (!root.visible || i >= AVATAR_CAPACITY) continue
       root.updateMatrixWorld(true)
+      const danceAsset = r.rig.danceClip && this.danceAssets.get(r.rig.danceClip)
+      if (danceAsset && r.rig.danceClip) {
+        if (r.dance?.asset !== danceAsset) {
+          r.dance?.dispose()
+          r.dance = new MonkDance(danceAsset)
+          root.add(r.dance.model)
+        }
+        r.dance.pose(r.rig.danceClip, r.rig.danceProgress ?? 0)
+        this.shadows.setMatrixAt(i++, r.shadow.matrixWorld)
+        r.label.setY(FIGURE_HEIGHT + 0.3 + labelLift(r.outfit))
+        const bubble = r.getBubble()
+        if (bubble) bubble.position.y = r.bubbleY()
+        continue
+      }
+      if (r.dance) r.dance.model.visible = false
       // 公仔式動畫：整尊繞腳底傾斜；pivot 下降（蹲坐）時壓扁、上升（走路彈跳、呼吸）時拉長，體積大致不變。
       const stretch = 1 + (pivot.position.y - PIVOT_HEIGHT) / FIGURE_HEIGHT
       const side = 1 / Math.sqrt(stretch)
       const liftY = r.rig.lift ?? 0
       this.pose.compose(this.liftOffset.set(0, liftY, 0), pivot.quaternion, this.poseScale.set(side, stretch, side)).premultiply(root.matrixWorld)
       const tier = this.tiers[(root.position.x - x) ** 2 + (root.position.z - z) ** 2 <= nearRadius * nearRadius ? 0 : 1]!
-      tier.body.setMatrixAt(tier.count, this.pose)
+      const clip = r.rig.motion && this.poses?.clips.get(r.rig.motion)
+      const row = clip ? clip.first + Math.round((clip.lateral.length - 1) * (r.rig.motionProgress ?? 0)) : -1
+      const skeletal = row >= 0 && tier.body.geometry.hasAttribute('_bind')
+      tier.row.setX(tier.count, skeletal ? row + 1 : 0)
+      tier.body.setMatrixAt(tier.count, skeletal ? root.matrixWorld : this.pose)
       tier.outfit.setX(tier.count, r.outfit)
       tier.team.setX(tier.count, r.team)
       // 頭、耳朵、手與臉：同樣的傾斜，但不縮放，只跟著肩膀的高度升降（手比袖口多降約 3 公分，可接受）。
@@ -810,14 +882,19 @@ export class AvatarFactory {
           AvatarFactory.UNIT_SCALE,
         )
         .premultiply(root.matrixWorld)
-      tier.skin.setMatrixAt(tier.count, this.rigidPose)
-      tier.face.setMatrixAt(tier.count, this.rigidPose)
+      tier.skin.setMatrixAt(tier.count, skeletal ? root.matrixWorld : this.rigidPose)
+      tier.face.setMatrixAt(tier.count, skeletal ? root.matrixWorld : this.rigidPose)
       tier.faceIndex.setX(tier.count, r.rig.face)
       tier.count++
       // 片段指定的道具優先；沒有時才畫持續拿著的球拍（AnimationSystem 每幀把 rig.prop 重設為 0）
       const prop = r.rig.prop !== PROP_NONE ? r.rig.prop : r.hold === HOLD_RACKET ? PROP_RACKET : PROP_NONE
       if (prop === PROP_INCENSE) this.props.setMatrixAt(props++, this.propPose.multiplyMatrices(this.rigidPose, HELD_INCENSE))
       if (prop === PROP_CHANT) chant = this.placeChantProps(chant, root.matrixWorld, r.rig.propAngle)
+      if (prop === PROP_RACKET && skeletal && this.poses) {
+        // 第 14 號為右手掌的蒙皮矩陣，道具跟著實際揮動的手。
+        const data = this.poses.texture.image
+        this.rigidPose.fromArray(data.data as Float32Array, row * data.width * 4 + 14 * 16).premultiply(root.matrixWorld)
+      }
       if (prop === PROP_RACKET) this.rackets.setMatrixAt(rackets++, this.placeRacket(r.rig.propAngle))
       this.shadows.setMatrixAt(i, r.shadow.matrixWorld)
       i++
@@ -832,6 +909,7 @@ export class AvatarFactory {
           m.count = tier.count
           setAttributeUpdateRange(m.instanceMatrix, 0, matCount)
         }
+        setAttributeUpdateRange(tier.row, 0, tier.count)
         setAttributeUpdateRange(tier.outfit, 0, tier.count)
         setAttributeUpdateRange(tier.team, 0, tier.count)
 
@@ -895,10 +973,13 @@ export class AvatarFactory {
   }
 
   dispose(): void {
+    this.disposed = true
     for (const m of [...this.tiers.flatMap((tier) => [tier.body, tier.skin, tier.face]), this.shadows, this.props, this.chantProps, this.rackets]) {
       m.removeFromParent()
       m.dispose()
     }
+    this.danceAssets.clear()
+    for (const r of this.records) r.dance?.dispose()
     this.records.clear()
     this.tracker.dispose()
   }

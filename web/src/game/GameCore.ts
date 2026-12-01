@@ -314,6 +314,7 @@ export class GameCore {
   private snapCamera = true
   private paused = false
   private contextLost = false
+  private flashDistance = 0
   private wasMoving = false
   private disposed = false
   private lowBattery = false
@@ -446,6 +447,8 @@ export class GameCore {
         } else if (code === 'Space' && this.vehicles.riding === null) {
           // 開車時不跳，也不提示「先下車」
           this.performAction('jump')
+        } else if ((code === 'KeyQ' || code === 'KeyR') && this.vehicles.riding === null) {
+          this.performAction(code === 'KeyQ' ? 'flash_step_left' : 'flash_step_right')
         } else if (code === 'KeyF') {
           // 目前運動的主要動作（足球是踢、羽球是擊）；不在演武場或沒有比賽時不做事。
           // 羽球沒拿拍時「擊」不顯示（shown），按了不會執行，所以在這裡先提示
@@ -742,6 +745,7 @@ export class GameCore {
     const def = this.actions.tryBegin(id, now)
     if (!def) return
     if (pose) this.standAt(pose)
+    this.flashDistance = 0
     if (def.locksMovement) {
       local.lockedUntil = now + def.durationMs
       this.lockedAction = id
@@ -1025,7 +1029,23 @@ export class GameCore {
         const k = this.moveInput()
         if (k.x !== 0 || k.y !== 0) this.interruptLocal()
       }
-      if (now >= local.lockedUntil) {
+      const clip = local.anim.clip
+      if (clip === 'flash_step_left' || clip === 'flash_step_right') {
+        const progress = Math.min(1, Math.max(0, (now - local.anim.clipStart) / local.anim.clipDuration))
+        const distance = this.players.lateralMotion(clip, progress)
+        const delta = distance - this.flashDistance
+        this.flashDistance = distance
+        const m = local.mover
+        // 分段前進，低幀率或從背景恢復也逐段檢查障礙與其他玩家。
+        const steps = Math.ceil(Math.abs(delta) / 0.04)
+        for (let i = 0; i < steps; i++) {
+          const x = m.x, z = m.z
+          Object.assign(m, resolveCollisions(x + Math.cos(m.heading) * delta / steps, z - Math.sin(m.heading) * delta / steps, this.moveCfg))
+          if (Math.hypot(m.x - x, m.z - z) < 1e-6 || !this.collideLocal(x, z, now)) break
+          moving = true
+        }
+        wantsMove = progress < 1
+      } else if (now >= local.lockedUntil) {
         const k = this.moveInput()
         if (k.x !== 0 || k.y !== 0) {
           // 鍵盤／搖桿操作取消尋路路徑與正在走向定點的動作
@@ -1278,7 +1298,7 @@ export class GameCore {
     for (const r of this.players.remotes.values()) {
       if (r.zone !== this.zone || this.vehicles.riderCar(r.id)) continue
       // 定點動作中的人推不動；合十之類不鎖定移動的動作不算
-      others.push({ n: r.n, x: r.x, z: r.z, rooted: now < r.lockedUntil })
+      others.push({ n: r.n, x: r.x, z: r.z, rooted: now < r.lockedUntil && r.anim.clip !== 'flash_step_left' && r.anim.clip !== 'flash_step_right' })
     }
     if (others.length === 0) return true
     const valid = (x: number, z: number) => {

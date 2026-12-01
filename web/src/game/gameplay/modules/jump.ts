@@ -1,3 +1,4 @@
+import { FLASH_STEPS } from '../../render/monkMotion'
 import type { ClipFn } from '../../anim/AnimationSystem'
 import { FACE_SMILE } from '../../render/AvatarFactory'
 import type { GameplayModule } from '../types'
@@ -9,9 +10,15 @@ const JUMP_HEIGHT = 0.45
 const CROUCH_DROP = 0.08
 
 export const jumpClip: ClipFn = (rig, p) => {
+  rig.motion = 'jump'
+  rig.motionProgress = p
   const air = (p - CROUCH) / (1 - 2 * CROUCH)
   if (air > 0 && air < 1) {
     rig.lift = 4 * JUMP_HEIGHT * air * (1 - air)
+    // 蹬離地面後收身前傾，下降時逐漸伸展，為著地做準備。
+    const tuck = Math.sin(Math.PI * air) ** 2
+    rig.pivot.position.y += 0.055 * Math.sin(2 * Math.PI * air) - 0.075 * tuck
+    rig.pivot.rotation.x = 0.16 * tuck
     rig.face = FACE_SMILE
   } else {
     const q = air <= 0 ? p / CROUCH : (p - (1 - CROUCH)) / CROUCH
@@ -37,6 +44,16 @@ export const jumpModule: GameplayModule = {
         durationMs: JUMP_MS,
       }),
     ]
+    for (const id of FLASH_STEPS) {
+      off.push(api.animations.registerClip(id, (rig, progress) => {
+        rig.motion = id
+        rig.motionProgress = progress
+      }, true))
+      off.push(api.actions.register({
+        id, label: `action.${id}`, glyph: id === 'flash_step_left' ? '↶' : '↷',
+        animation: id, durationMs: 600, cooldownMs: 800, locksMovement: true,
+      }))
+    }
     return () => off.forEach((fn) => fn())
   },
 }

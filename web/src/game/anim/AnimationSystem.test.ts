@@ -93,6 +93,7 @@ describe('jump 片段', () => {
     sys.apply(rig, state, JUMP_MS / 2, 0, 0)
     expect(state.clip).toBe('jump')
     expect(rig.lift).toBeCloseTo(0.45)
+    expect(rig.pivot.rotation.x).toBeGreaterThan(0.1)
     sys.play(state, 'bow', 0, 2200)
     sys.apply(rig, state, 100, 0, 0)
     expect(state.clip).toBeNull()

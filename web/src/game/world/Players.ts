@@ -94,6 +94,10 @@ export class Players {
     this.syncLocalTransform()
   }
 
+  lateralMotion(name: 'flash_step_left' | 'flash_step_right', progress: number): number {
+    return this.factory.lateralMotion(name, progress)
+  }
+
   get count(): number {
     return this.remotes.size + 1
   }

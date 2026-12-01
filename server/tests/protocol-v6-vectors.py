@@ -52,7 +52,7 @@ invalid = [
 ]
 
 # ---- action（0x03，協定版本 3）----
-CODES = ['bow', 'prostrate', 'chant', 'chant_end', 'incense', 'bell', 'jump', 'kick', 'hit', 'shoot', 'grab']
+CODES = ['bow', 'prostrate', 'chant', 'chant_end', 'incense', 'bell', 'jump', 'kick', 'hit', 'shoot', 'grab', 'wanderer_kick_left', 'wanderer_kick_right', 'bear_shake', 'flash_step_left', 'flash_step_right']
 WRAP = 2 ** 32
 def enc_action(n, action, started_at):
     return bytes([3, n, CODES.index(action)]) + struct.pack('<I', int(math.floor(started_at)) % WRAP)
@@ -76,6 +76,11 @@ action_cases = [
     ('擊球（hit）', 6, 'hit', T + 3001),
     ('出手（shoot）', 7, 'shoot', T + 3002),
     ('拿取（grab）', 8, 'grab', T + 3003),
+    ('浪子左踢', 9, 'wanderer_kick_left', T + 4000),
+    ('浪子右踢', 9, 'wanderer_kick_right', T + 5000),
+    ('狗熊哆嗦毛', 10, 'bear_shake', T + 6000),
+    ('左閃身', 11, 'flash_step_left', T + 7000),
+    ('右閃身', 11, 'flash_step_right', T + 8000),
 ]
 action_valid = []
 for name, n, action, started_at in action_cases:

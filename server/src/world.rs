@@ -338,7 +338,7 @@ pub fn zone(id: &str) -> Option<&'static Zone> {
 ///
 /// 索引就是 action 二進位幀的動作編號（協定的一部分）：只能在尾端新增（舊客戶端收到不認得的編號會整則忽略），
 /// 改順序或刪除要升協定版本。
-pub const ACTIONS: [&str; 11] = [
+pub const ACTIONS: [&str; 16] = [
     "bow",
     "prostrate",
     "chant",
@@ -350,6 +350,11 @@ pub const ACTIONS: [&str; 11] = [
     "hit",
     "shoot",
     "grab",
+    "wanderer_kick_left",
+    "wanderer_kick_right",
+    "bear_shake",
+    "flash_step_left",
+    "flash_step_right",
 ];
 const _: () = assert!(ACTIONS.len() <= 256);
 
@@ -387,6 +392,8 @@ pub fn action_duration_ms(id: &str) -> Option<u64> {
         "hit" => Some(450),
         "shoot" => Some(500),
         "grab" => Some(300),
+        "flash_step_left" | "flash_step_right" => Some(600),
+        "wanderer_kick_left" | "wanderer_kick_right" => Some(850),
         _ => None,
     }
 }

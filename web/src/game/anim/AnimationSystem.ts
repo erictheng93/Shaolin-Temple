@@ -29,8 +29,7 @@ export const envelope = (p: number, rise = 0.3, fall = 0.35): number =>
   p < rise ? smooth(p / rise) : p > 1 - fall ? smooth((1 - p) / fall) : 1
 
 /**
- * 程序化角色動畫。沒有骨架動畫，只旋轉／位移少數節點，手機上成本很低。
- * 玩法定案後可用 registerClip() 加入新動作，或改接 glTF 骨架動畫。
+ * 依動作時間套用公仔姿勢，或提供 GLB 片段及播放進度給角色繪製器。
  */
 export class AnimationSystem {
   private clips = new Map<string, ClipFn>([
@@ -91,6 +90,8 @@ export class AnimationSystem {
 
   /** 每幀套用姿勢。now 為毫秒，t 為秒（呼吸用）。 */
   apply(rig: AvatarRig, state: AnimState, now: number, dt: number, t: number): void {
+    rig.danceClip = undefined
+    rig.motion = undefined
     rig.lift = 0
     rig.pivot.rotation.set(0, 0, 0)
     rig.pivot.position.y = PIVOT_HEIGHT
