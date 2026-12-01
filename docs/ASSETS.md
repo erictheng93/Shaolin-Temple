@@ -32,6 +32,7 @@
 - 狗熊哆嗦毛動畫 `web/public/models/monk-bear-shake.glb`（2026-12-01）：沿用專案自有的短褂小沙彌，調整頭身與手臂比例，新增腰部及肩部關節。三段原創骨骼動畫取材自山東鼓子秧歌的同名動作，無外部動捕或模型。
 - 浪子踢球 `web/public/models/monk-wanderer-kick.glb`：沿用上述短褂骨架與網格，依安徽花鼓燈「浪子踢球」的舞步意象原創編排。[舞步背景（中安在線）](https://ah.anhuinews.com/kjyww/202610/t20261009_9644527.html)。從專案根目錄執行 `node web/scripts/build-wanderer-kick.mjs` 可重建。內含 `wanderer_kick_left` 與 `wanderer_kick_right`，各 0.85 秒、60 FPS，根節點固定。入寺後從「動作」選「浪子踢球」，出腳方向隨機。本機及同場景玩家均以 Three.js AnimationMixer 播放一次，動作期間顯示 GLB 的短褂造型，結束後恢復所選衣裝。
 - 碰碰車模型 `web/public/models/cars.glb`：由 `web/scripts/build-cars.mjs` 程式化幾何產生（`npm run build:cars`），包含 4 款車身與輪子（檔口建築由 `TempleScene.ts` 程式化幾何建構），無外部模型或第三方素材。
+- 庭院工具間、竹掃帚與落葉（2026-12-01）由 `web/src/game/render/toolShed.ts` 與 `courtyardLeaves.ts` 以專案自有幾何產生，匾額沿用庭院的文字繪製方式。
 - 庭院烘焙貼圖 `web/assets/lightmaps/` 與 `web/public/lightmaps/`：由 `npm run bake:lightmaps` 以庭院的程序化幾何烘焙。
 - 殿門外景 `web/assets/backdrops/hall_doorway.png` 與 `web/public/backdrops/hall_doorway.ktx2`：由 `npm run capture:doorway` 從遊戲自己的庭院場景擷取（場景中的第三方貼圖是上方 Poly Haven 的 CC0 貼圖），再以 `build-textures.mjs backdrops` 編碼。
 - 殿內景（從庭院看進殿門）`web/assets/backdrops/hall_interior.png` 與 `web/public/backdrops/hall_interior.ktx2`：由 `npm run capture:doorway` 從遊戲自己的殿內場景擷取，畫面中有三尊神像（來源、授權與署名見下方「殿內神像」；觀音與媽祖是 CC BY 4.0，署名已列在設定面板的「素材來源」，這張截圖屬於同一件作品在遊戲中的呈現），再以 `build-textures.mjs backdrops` 編碼。

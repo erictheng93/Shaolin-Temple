@@ -11,6 +11,13 @@ const zhHant = {
   'player.visitor': '訪客',
   'locale.label': '語言',
 
+  'garden.shed': '工具間',
+  'garden.broom': '掃帚',
+  'garden.take': '拿起掃帚',
+  'garden.equipped': '已拿取',
+  'garden.sweep': '掃落葉',
+  'garden.sweeping': '掃落葉 · {stroke}／3',
+
   'entry.eyebrow': '線上靜心空間',
   'entry.lead': '放慢腳步，與其他人安靜地共處片刻。',
   'entry.headphones': '建議戴上耳機。',

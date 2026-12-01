@@ -5,6 +5,7 @@ import { MonkDance, trackDanceAsset } from './MonkDance'
 import { MALLET_HEAD_Z, WOODFISH_FORWARD, WOODFISH_STRIKE_Y, createChantPropsGeometry, patchChantPropsMaterial } from './chantProps'
 import { createIncenseStickGeometry } from './IncenseSystem'
 import { RACKET_GRIP_Y, createRacketGeometry } from './racket'
+import { createBroomGeometry } from './toolShed'
 import { Nameplate } from './Nameplate'
 import { ResourceTracker } from './ResourceTracker'
 import { setAttributeUpdateRange } from './bufferRange'
@@ -86,6 +87,7 @@ export interface Avatar extends AvatarRig {
   setTeam(team: number): void
   /** 持續拿在手上的東西（0 沒有、HOLD_RACKET 羽球拍；其他值當 0）。動作片段沒有指定 prop 時才畫，片段指定的（上香、誦經）優先。 */
   setHold(item: number): void
+  setBroomVisible(visible: boolean): void
   /** 釋放此角色獨有的資源（名牌貼圖）並移出批次繪製。 */
   dispose(): void
 }
@@ -100,6 +102,7 @@ interface AvatarRecord {
   team: number
   /** 持續拿著的東西（0 或 HOLD_RACKET）。 */
   hold: number
+  broomVisible: boolean
   label: Nameplate
   getBubble: () => THREE.Sprite | null
   bubbleY: () => number
@@ -506,7 +509,7 @@ function makeBubbleTexture(text: string): THREE.CanvasTexture {
 
 /**
  * 角色工廠與批次繪製擁有者。
- * 所有角色以 InstancedMesh 批次繪製：身體（袍或短褂、鞋）、膚色部分（頭、手與斗笠）與臉各分近、遠兩批，加上影子，不論人數多少都是 7 個 draw call（名牌另計，最近 12 人加上自己最多 13 個，對話泡泡每個正在說話的人 1 個；有人手上拿著香時另加 1 個，有人誦經時木魚與槌另加 1 個，有人拿著羽球拍時另加 1 個）。
+ * 一般角色以 InstancedMesh 批次繪製：身體（袍或短褂、鞋）、膚色部分（頭、手與斗笠）與臉各分近、遠兩批，加上影子，不論人數多少都是 7 個 draw call（名牌另計，最近 12 人加上自己最多 13 個，對話泡泡每個正在說話的人 1 個；有人手上拿著香時另加 1 個，有人誦經時木魚與槌另加 1 個，羽球拍與掃帚也各在有人持握時另加 1 個）。
  * 臉（五官圖集）近遠都畫，各自貼在該 tier 的頭部曲面上，不投影。
  * 近處用完整模型並投射即時陰影；遠處用低面數模型（monk-lod.glb）且不投影，只留腳下的假影子。
  * 模型是 Q 版小沙彌公仔（public/models/monk.glb，由 scripts/build-avatar.mjs 產生）。跳躍與閃身共用 GLB 取樣的骨骼姿勢。
@@ -547,7 +550,9 @@ export class AvatarFactory {
   /** 誦經的木魚與槌：每人兩個實例（instPart 0 木魚、1 槌），有人誦經時才多 1 個 draw call。 */
   private chantProps: THREE.InstancedMesh
   private chantPart: THREE.InstancedBufferAttribute
-  /** 手上的羽球拍：有人拿著時才多 1 個 draw call（近遠 tier 共用）。 */
+  /** 手上的掃帚、羽球拍各自批次繪製，有人拿著時才顯示。 */
+  private brooms: THREE.InstancedMesh
+  private broomGrip = new THREE.Object3D()
   private rackets: THREE.InstancedMesh
   private racketSwing = new THREE.Quaternion()
   private racketPose = new THREE.Matrix4()
@@ -671,9 +676,14 @@ export class AvatarFactory {
     this.chantProps.castShadow = false
     this.chantProps.visible = false
     parent.add(this.chantProps)
-    this.rackets = make(t.track(createRacketGeometry()), t.trackMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 })))
+    const toolMaterial = t.trackMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 }))
+    this.rackets = make(t.track(createRacketGeometry()), toolMaterial)
     this.rackets.name = 'held-rackets'
     this.rackets.visible = false
+    this.brooms = make(t.track(createBroomGeometry()), toolMaterial)
+    this.brooms.name = 'held-brooms'
+    this.brooms.visible = false
+    this.broomGrip.position.copy(RACKET_GRIP)
 
     // 動態載入 GLTFLoader（與 statues.ts 共用同一個延後載入的區塊）
     void import('three/examples/jsm/loaders/GLTFLoader.js').then(({ GLTFLoader }) => {
@@ -771,6 +781,7 @@ export class AvatarFactory {
       outfit: normalizeOutfit(opts.outfit),
       team: 0,
       hold: 0,
+      broomVisible: false,
       label,
       getBubble: () => bubble,
       bubbleY,
@@ -816,6 +827,7 @@ export class AvatarFactory {
       setTeam: (team: number) => {
         record.team = team === 1 || team === 2 ? team : 0
       },
+      setBroomVisible: (visible: boolean) => { record.broomVisible = visible },
       setHold: (item: number) => {
         record.hold = item === HOLD_RACKET ? HOLD_RACKET : 0
       },
@@ -838,6 +850,7 @@ export class AvatarFactory {
     let props = 0
     let chant = 0
     let rackets = 0
+    let brooms = 0
     for (const tier of this.tiers) tier.count = 0
     for (const r of this.records) {
       const { root, pivot } = r.rig
@@ -890,12 +903,14 @@ export class AvatarFactory {
       const prop = r.rig.prop !== PROP_NONE ? r.rig.prop : r.hold === HOLD_RACKET ? PROP_RACKET : PROP_NONE
       if (prop === PROP_INCENSE) this.props.setMatrixAt(props++, this.propPose.multiplyMatrices(this.rigidPose, HELD_INCENSE))
       if (prop === PROP_CHANT) chant = this.placeChantProps(chant, root.matrixWorld, r.rig.propAngle)
-      if (prop === PROP_RACKET && skeletal && this.poses) {
+      const drawBroom = r.broomVisible && prop === PROP_NONE
+      if ((prop === PROP_RACKET || drawBroom) && skeletal && this.poses) {
         // 第 14 號為右手掌的蒙皮矩陣，道具跟著實際揮動的手。
         const data = this.poses.texture.image
         this.rigidPose.fromArray(data.data as Float32Array, row * data.width * 4 + 14 * 16).premultiply(root.matrixWorld)
       }
       if (prop === PROP_RACKET) this.rackets.setMatrixAt(rackets++, this.placeRacket(r.rig.propAngle))
+      if (drawBroom) this.brooms.setMatrixAt(brooms++, this.placeBroom(r.rig.propAngle))
       this.shadows.setMatrixAt(i, r.shadow.matrixWorld)
       i++
       r.label.setY(FIGURE_HEIGHT + 0.3 + labelLift(r.outfit) + liftY)
@@ -934,6 +949,9 @@ export class AvatarFactory {
     if (props > 0) {
       setAttributeUpdateRange(this.props.instanceMatrix, 0, props * 16)
     }
+    this.brooms.count = brooms
+    this.brooms.visible = brooms > 0
+    if (brooms > 0) setAttributeUpdateRange(this.brooms.instanceMatrix, 0, brooms * 16)
     this.rackets.count = rackets
     this.rackets.visible = rackets > 0
     if (rackets > 0) setAttributeUpdateRange(this.rackets.instanceMatrix, 0, rackets * 16)
@@ -943,6 +961,12 @@ export class AvatarFactory {
       setAttributeUpdateRange(this.chantProps.instanceMatrix, 0, chant * 16)
       setAttributeUpdateRange(this.chantPart, 0, chant)
     }
+  }
+
+  private placeBroom(stroke: number): THREE.Matrix4 {
+    this.broomGrip.rotation.set(-0.92, -0.18 + stroke * 0.65, 0, 'YXZ')
+    this.broomGrip.updateMatrix()
+    return this.propPose.multiplyMatrices(this.rigidPose, this.broomGrip.matrix)
   }
 
   /** 球拍跟著頭與手的剛體姿勢（this.rigidPose）走；angle 繞角色的左右軸往前揮（正值拍頭往前往下）。 */
@@ -974,7 +998,7 @@ export class AvatarFactory {
 
   dispose(): void {
     this.disposed = true
-    for (const m of [...this.tiers.flatMap((tier) => [tier.body, tier.skin, tier.face]), this.shadows, this.props, this.chantProps, this.rackets]) {
+    for (const m of [...this.tiers.flatMap((tier) => [tier.body, tier.skin, tier.face]), this.shadows, this.props, this.chantProps, this.rackets, this.brooms]) {
       m.removeFromParent()
       m.dispose()
     }

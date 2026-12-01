@@ -8,6 +8,13 @@ const en: Record<MessageKey, string> = {
   'player.visitor': 'Visitor',
   'locale.label': 'Language',
 
+  'garden.shed': 'Tool shed',
+  'garden.broom': 'Broom',
+  'garden.take': 'Take broom',
+  'garden.equipped': 'Equipped',
+  'garden.sweep': 'Sweep leaves',
+  'garden.sweeping': 'Sweeping · {stroke}/3',
+
   'entry.eyebrow': 'A quiet space online',
   'entry.lead': 'Slow down and share a quiet moment with others.',
   'entry.headphones': 'Headphones are recommended.',

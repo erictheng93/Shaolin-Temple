@@ -8,6 +8,13 @@ const ja: Record<MessageKey, string> = {
   'player.visitor': '参拝者',
   'locale.label': '言語',
 
+  'garden.shed': '道具小屋',
+  'garden.broom': 'ほうき',
+  'garden.take': 'ほうきを持つ',
+  'garden.equipped': '装備中',
+  'garden.sweep': '落ち葉を掃く',
+  'garden.sweeping': '掃き掃除 · {stroke}/3',
+
   'entry.eyebrow': 'オンラインの静かな場所',
   'entry.lead': '歩みをゆるめ、ほかの人たちと静かなひとときを過ごしましょう。',
   'entry.headphones': 'ヘッドホンをおすすめします。',

@@ -14,6 +14,7 @@ import ChatPanel from './ui/ChatPanel.vue'
 import ArenaPanel from './ui/ArenaPanel.vue'
 import Scoreboard from './ui/Scoreboard.vue'
 import RidePanel from './ui/RidePanel.vue'
+import GardeningPanel from './ui/GardeningPanel.vue'
 import ToastHost from './ui/ToastHost.vue'
 
 const WS_URL: string | undefined = import.meta.env.VITE_WS_URL || undefined
@@ -187,6 +188,14 @@ function toggleMute() {
       >
         <span aria-hidden="true">躍</span>
       </button>
+      <GardeningPanel
+        v-if="!ui.fading && !settingsOpen"
+        :gardening="ui.gardening"
+        @open="core?.setShedOpen(true)"
+        @close="core?.setShedOpen(false)"
+        @equip="core?.equipBroom()"
+        @sweep="core?.startSweeping()"
+      />
       <RidePanel
         v-if="ui.ride"
         :ride="ui.ride"

@@ -34,6 +34,7 @@ import { ARENA_LAYOUTS, normalizeArenaLayout } from './world/arena'
 import { SPORT_ACTIONS } from './world/sports/match'
 import { HALL_ENV, OUTDOOR_ENV, SceneRenderer } from './render/SceneRenderer'
 import { buildTempleScene, type TempleScene } from './render/TempleScene'
+import { poseHeldBroom, TOOL_SHED_ENTRANCE } from './render/toolShed'
 import { CarFleet } from './render/CarFleet'
 import { resolveMove, type Body } from './world/collide'
 import { BOOTH_NPC, sessionState } from './world/vehicles'
@@ -114,6 +115,7 @@ export interface UiState {
   actions: UiAction[]
   chat: ChatEntry[]
   stats: Array<{ key: string; label: string; value: string | number }>
+  gardening: { nearShed: boolean; shedOpen: boolean; hasBroom: boolean; canSweep: boolean; stroke: number }
   ride: RideUi
   /** 演武場的佈置與可選清單；只在演武場時非 null。 */
   arena: { layout: number; layouts: Array<{ id: number; label: string }> } | null
@@ -165,6 +167,8 @@ interface BatteryManagerLike extends EventTarget {
   level: number
 }
 
+const SWEEP_STROKE_MS = 740
+const SWEEP_MS = 3 * SWEEP_STROKE_MS
 const MOVE_SPEED = 3.2
 const SFX_HEARING_RANGE = 28
 const UI_PUSH_MS = 250
@@ -360,6 +364,12 @@ export class GameCore {
   private lastUiPerfRtt: number | null = null
   private lastUiPerfPosKey = ''
   private lastUiPerfCorrectionP95: number | null | undefined = undefined
+  private shedOpen = false
+  private hasBroom = false
+  private sweepStart: number | null = null
+  private gardeningPrompt = false
+  private readonly promptPoint = new THREE.Vector3()
+  private lastGardeningKey = ''
   private lastUiRideKey = ''
   private lastUiMatchKey = ''
   private frames = 0
@@ -386,6 +396,7 @@ export class GameCore {
       preset,
       {
         onContextLost: () => {
+          this.cancelSweep()
           this.contextLost = true
           this.stopLoop()
           this.pushUi(true)
@@ -437,7 +448,12 @@ export class GameCore {
         this.wake()
       },
       onKey: (code) => {
+        if (this.shedOpen) return
         if (code === 'KeyE') {
+          if (this.nearToolShed()) {
+            this.setShedOpen(true)
+            return
+          }
           // 演武場有器材的比賽是拿／放球拍（羽球）、撿球與抄球（籃球、躲避球），其他時候是庭院上下車
           const id = this.zone === 'arena' ? this.sports.secondaryAction() : null
           const hint = id ? this.sports.secondaryHint() : null
@@ -524,6 +540,7 @@ export class GameCore {
     })
 
     this.audio.setVolumes(this.volumes())
+    this.uninstallers.push(this.anim.registerClip('sweep', poseHeldBroom))
     this.installGameplay()
     this.actions.subscribe(() => this.pushUi(true))
 
@@ -614,6 +631,64 @@ export class GameCore {
   /** 開始渲染場景（進場前就先顯示背景畫面）。 */
   start(): void {
     this.wake()
+  }
+
+  private canGarden(): boolean {
+    return this.zone === 'courtyard' && !this.fading && this.vehicles.riding === null &&
+      this.knockFlight === null && this.sweepStart === null && !this.players.local.anim.clip &&
+      performance.now() >= this.players.local.lockedUntil
+  }
+
+  private nearToolShed(): boolean {
+    const { x, z } = this.players.local.mover
+    return this.canGarden() && Math.hypot(x - TOOL_SHED_ENTRANCE.x, z - TOOL_SHED_ENTRANCE.z) <= 2
+  }
+
+  setShedOpen(open: boolean): void {
+    if (open && !this.nearToolShed()) return
+    if (open) {
+      this.approach.cancel('move')
+      this.path = []
+      this.players.local.mover.target = null
+      this.input.clearKeys()
+      this.stickX = this.stickY = 0
+    }
+    this.shedOpen = open
+    this.pushUi(true)
+  }
+
+  equipBroom(): void {
+    if (!this.shedOpen || !this.nearToolShed()) return
+    this.hasBroom = true
+    this.setShedOpen(false)
+    this.wake()
+  }
+
+  startSweeping(): void {
+    if (!this.hasBroom || this.shedOpen || !this.canGarden()) return
+    const local = this.players.local
+    const { x, z } = local.mover
+    const target = this.temple.leafField.beginSweep(x, z)
+    if (!target) return
+    this.approach.cancel('move')
+    this.standAt({ x, z, heading: Math.atan2(target.x - x, target.z - z) })
+    const now = performance.now()
+    this.sweepStart = now
+    local.lockedUntil = now + SWEEP_MS
+    this.lockedAction = null
+    this.anim.play(local.anim, 'sweep', now, SWEEP_MS)
+    this.pushUi(true)
+    this.wake()
+  }
+
+  private cancelSweep(): void {
+    if (this.sweepStart === null) return
+    this.sweepStart = null
+    this.temple.leafField.cancelSweep()
+    if (this.players.local.anim.clip === 'sweep') {
+      this.players.local.anim.clip = null
+      this.players.local.lockedUntil = 0
+    }
   }
 
   /** E 鍵與上下車按鈕：騎乘中下車；旁邊有空車就上車；否則在領車 NPC 前開關領車視窗。 */
@@ -966,6 +1041,15 @@ export class GameCore {
 
     this.update(time, dt, t)
     this.renderer.render()
+    if (this.gardeningPrompt) {
+      const { x, z } = this.players.local.mover
+      const p = this.promptPoint.set(x, 1.95, z).project(this.renderer.camera)
+      const stage = this.opts.canvas.parentElement
+      if (stage) {
+        stage.style.setProperty('--gardening-x', p.z < -1 || p.z > 1 ? '-9999px' : `${(p.x + 1) * 50}%`)
+        stage.style.setProperty('--gardening-y', `${(1 - p.y) * 50}%`)
+      }
+    }
     // 依實際幀間隔動態調整：變慢時降低解析度、縮小完整模型與投影的範圍，順暢一段時間後再升回。
     if (this.lastRender && this.adaptive.sample(time, time - this.lastRender, 1000 / fps)) {
       const level = ADAPTIVE_LEVELS[this.adaptive.level]!
@@ -983,6 +1067,10 @@ export class GameCore {
 
   private update(now: number, dt: number, t: number): boolean {
     const local = this.players.local
+    if (this.sweepStart !== null && now - this.sweepStart >= SWEEP_MS) {
+      this.temple.leafField.finishSweep()
+      this.sweepStart = null
+    }
     let moving = false
     // 有移動意圖就保持迴圈運作；喚醒後第一幀 dt=0 不會位移，不能只看本幀是否移動。
     let wantsMove = false
@@ -1127,6 +1215,8 @@ export class GameCore {
       local.mover.heading = rider.heading
       local.mover.target = null
     }
+    local.avatar.setBroomVisible(this.hasBroom && this.zone === 'courtyard' && !riding &&
+      (local.anim.clip === null || local.anim.clip === 'sweep'))
     const playersActive = this.players.update(now, dt, t, (id) => this.vehicles.riderCar(id))
     this.sports.update(now, dt, local.mover.x, local.mover.z, riding)
     // 比賽進行中（人在演武場）球在動：照「有操作」處理，不降到閒置幀率（背景分頁不會跑到這裡）
@@ -1134,7 +1224,7 @@ export class GameCore {
     this.incense.update(now, t)
     const striking = this.zone === 'courtyard' && this.striker.update(now)
     if (this.zone === 'hall') this.hall?.update(t, dt)
-    else this.temple.update(t, dt)
+    else if (this.zone === 'courtyard') this.temple.update(t, dt)
     // 殿內越靠近神龕（z 從 1 到 -3.5），鏡頭注視點越往上抬，像抬頭仰望神像。
     const lookUp = this.zone === 'hall' ? Math.min(1, Math.max(0, (1 - local.mover.z) / 4.5)) : 0
     const cameraMoving = this.renderer.follow(local.mover.x, local.mover.z, dt, this.snapCamera, 1.1 + lookUp * 1.6)
@@ -1244,6 +1334,8 @@ export class GameCore {
     if (this.vehicles.riding !== null) {
       this.net.sendRide(null)
     }
+    this.cancelSweep()
+    this.shedOpen = false
     this.vehicles.setLocalZone(zone)
     const view = this.zoneViews[zone]
     this.builtViews[zone] = view.ensure()
@@ -1355,6 +1447,7 @@ export class GameCore {
     const pos = resolveCollisions(x, z, this.moveCfg)
     Object.assign(this.players.local.mover, { ...pos, target: null })
     this.path = []
+    this.cancelSweep()
     this.approach.cancel('correction')
     this.marker.visible = false
     this.snapCamera = true
@@ -1366,6 +1459,7 @@ export class GameCore {
   private onVisibility = (): void => {
     this.vehicles.onVisibilityChange(document.hidden)
     if (document.hidden) {
+      this.cancelSweep()
       if (this.vehicles.riding !== null) {
         this.net.sendRide(null)
       }
@@ -1571,6 +1665,7 @@ export class GameCore {
 
   private onKnock(m: Extract<ServerMessage, { t: 'knock' }>): void {
     const now = performance.now()
+    if (m.id === this.selfId) this.cancelSweep()
     handleKnock(
       {
         selfId: this.selfId,
@@ -1728,6 +1823,14 @@ export class GameCore {
       const ss = sessionState(now + this.serverOffset)
       curRide.session = this.fairOverride === null ? { open: ss.open, secs: Math.ceil(ss.msToChange / 1000) } : { open: this.fairOverride, secs: 0, manual: true }
     }
+    const { x, z } = this.players.local.mover
+    const nearShed = this.nearToolShed()
+    if (!nearShed) this.shedOpen = false
+    const canSweep = this.hasBroom && !this.shedOpen && this.canGarden() && this.temple.leafField.nearest(x, z) !== null
+    const stroke = this.sweepStart === null ? 0 : Math.min(3, 1 + Math.floor((now - this.sweepStart) / SWEEP_STROKE_MS))
+    const gardening = { nearShed, shedOpen: this.shedOpen, hasBroom: this.hasBroom, canSweep, stroke }
+    this.gardeningPrompt = nearShed || canSweep || stroke > 0
+    const gardeningKey = `${nearShed}/${this.shedOpen}/${this.hasBroom}/${canSweep}/${stroke}`
     const curMatch = this.sports.ui(curZone === 'arena')
     const curMatchKey = this.sports.uiKey(curZone === 'arena')
     const curRideKey = `${curRide.session ? `${curRide.session.open}/${curRide.session.secs}/${curRide.session.manual}` : ''}:${curRide.riding}:${curRide.nearCar}:${curRide.booth ? curRide.booth.left.join(',') : ''}:${this.claimUi.open}:${this.claimUi.pending}:${this.claimUi.result}:${this.claimUi.error}`
@@ -1749,6 +1852,7 @@ export class GameCore {
         curChatLen !== this.lastUiChatLen ||
         curStatsSize !== this.lastUiStatsSize ||
         activeCooldowns !== this.lastUiPendingCooldowns ||
+        gardeningKey !== this.lastGardeningKey ||
         curRideKey !== this.lastUiRideKey ||
         curMatchKey !== this.lastUiMatchKey
       ) {
@@ -1798,6 +1902,7 @@ export class GameCore {
     this.lastUiChatLen = curChatLen
     this.lastUiStatsSize = curStatsSize
     this.lastUiPendingCooldowns = activeCooldowns
+    this.lastGardeningKey = gardeningKey
     this.lastUiRideKey = curRideKey
     this.lastUiMatchKey = curMatchKey
     this.lastUiPerfFps = curFps
@@ -1833,6 +1938,7 @@ export class GameCore {
       }),
       chat: this.chatLog,
       stats: [...this.stats].map(([key, s]) => ({ key, label: t(s.label), value: s.value })),
+      gardening,
       ride: curRide,
       arena: curZone === 'arena' ? { layout: this.arenaState.layout, layouts: ARENA_LAYOUTS.map((l) => ({ id: l.id, label: t(l.label) })) } : null,
       match: curMatch,

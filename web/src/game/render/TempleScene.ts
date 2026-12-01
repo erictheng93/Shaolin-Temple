@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { createCourtyardLeaves, createLeafGeometry } from './courtyardLeaves'
+import { createToolShed } from './toolShed'
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { QualityPreset } from '../core/settings'
@@ -459,13 +461,14 @@ export function buildCourtyard(m: CourtyardSurfaces, tracker: ResourceTracker, i
   ])
   const canopyMesh = instanced(geo(canopyGeometry()), m.canopy.material, canopyItems)
 
-  // 落葉：一個 InstancedMesh，位置是時間的純函式（不保存狀態）。不參與烘焙。
+  // 落葉：一個 InstancedMesh，共用樹冠、地面停留與清掃的實例。不參與烘焙。
   const LEAF_COUNT = 28
-  const leaves = new THREE.InstancedMesh(
-    geo(new THREE.PlaneGeometry(0.2, 0.11)),
+  const leaves = tracker.track(new THREE.InstancedMesh(
+    geo(createLeafGeometry()),
     std({ color: '#ffffff', roughness: 0.9, side: THREE.DoubleSide }),
     LEAF_COUNT,
-  )
+  ))
+  leaves.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
   for (let i = 0; i < LEAF_COUNT; i++) leaves.setColorAt(i, new THREE.Color(i % 3 ? PALETTE.leafGold : '#7da355'))
   leaves.frustumCulled = false // 葉子散布整個庭院，不值得每幀重算包圍球
   root.add(leaves)
@@ -628,6 +631,7 @@ export function buildPlainCourtyard(tracker: ResourceTracker): Courtyard {
 }
 
 export interface TempleScene {
+  leafField: ReturnType<typeof createCourtyardLeaves>
   root: THREE.Group
   /** 可點擊行走的地面，供射線檢測使用。 */
   walkSurface: THREE.Object3D
@@ -782,7 +786,8 @@ export function buildTempleScene(
   }
 
   const tmp = new THREE.Object3D()
-  const LEAF_COUNT = leaves.count
+  const leafField = createCourtyardLeaves(leaves)
+  root.add(createToolShed(tracker, tracker.track(plaqueTexture('工具間'))))
 
   // 鐘擺：阻尼簡諧運動
   let bellAngle = 0
@@ -791,6 +796,7 @@ export function buildTempleScene(
   return {
     root,
     walkSurface: ground,
+    leafField,
     update(t, dt) {
       m.lantern.material.emissiveIntensity = 0.85 + Math.sin(t * 7.3) * 0.05 + Math.sin(t * 3.1) * 0.05
       for (const s of smoke) {
@@ -812,20 +818,7 @@ export function buildTempleScene(
       }
       setAttributeUpdateRange(canopyMesh.instanceMatrix, 0, canopyItems.length * 16)
 
-      for (let i = 0; i < LEAF_COUNT; i++) {
-        const tree = TREES[i % TREES.length]!
-        const p = (t * (0.04 + (i % 5) * 0.004) + i * 0.618) % 1
-        tmp.position.set(
-          tree.x - p * 2.4 + Math.sin(t * 1.3 + i) * 0.35 + Math.sin(i * 12.9) * 1.2,
-          3.2 * tree.scale * (1 - p) + 0.08,
-          tree.z - p * 1.8 + Math.cos(t * 1.1 + i * 2) * 0.35 + Math.cos(i * 7.3) * 1.2,
-        )
-        tmp.rotation.set(t * 1.7 + i, t * 0.9 + i * 2, Math.sin(t * 2.1 + i) * 0.8)
-        tmp.scale.setScalar(Math.min(1, p * 12, (1 - p) * 12)) // 出現與落地時縮放淡入淡出
-        tmp.updateMatrix()
-        leaves.setMatrixAt(i, tmp.matrix)
-      }
-      setAttributeUpdateRange(leaves.instanceMatrix, 0, LEAF_COUNT * 16)
+      leafField.update(dt)
 
       for (let i = 0; i < robeItems.length; i++) {
         const it = robeItems[i]!
