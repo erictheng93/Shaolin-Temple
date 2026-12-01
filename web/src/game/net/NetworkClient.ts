@@ -57,7 +57,7 @@ interface NetworkEvents extends Record<string, unknown> {
   message: ServerMessage
   rtt: number
   /** 帶了 session 卻收到 auth 'guest'：權杖已失效，之後的 hello 不再帶它。 */
-  sessionExpired: undefined
+  sessionExpired: string
 }
 
 export interface NetworkOptions {
@@ -115,9 +115,9 @@ export class NetworkClient {
   private reqCounter = 0
   private resumeToken = loadResumeToken()
   private session: string | undefined
-  /** 這條連線的 hello 帶的名字與有沒有帶 session（收到 welcome 時用來補送改名、判斷權杖是否失效）。 */
+  /** 這條連線的 hello 帶的名字與權杖（收到 welcome 時用來補送改名、判斷權杖是否失效）。 */
   private helloName = ''
-  private helloHadSession = false
+  private helloSession: string | undefined
   private background = false
   /**
    * 這條連線已處理過 welcome。之前不送佇列（位置、場景、改名）也不送 zone：伺服器以 hello 當下的狀態建 welcome，
@@ -186,7 +186,7 @@ export class NetworkClient {
     ws.onopen = () => {
       this.welcomed = false
       this.helloName = this.opts.name
-      this.helloHadSession = !!this.session
+      this.helloSession = this.session
       this.sendNow({
         t: 'hello',
         v: PROTOCOL_VERSION,
@@ -411,10 +411,8 @@ export class NetworkClient {
       // 只丟過期的位置（與場景）；還沒送出的 rename 留著，否則同一條連線上改名要等到重連才生效。
       const rename = this.queue.drain().find((m) => m.t === 'rename')
       if (rename) this.queue.push(rename)
-    } else if (this.enabled && !this.ws && !this.disposed && !this.versionRejected) {
-      // 回前景時若已斷線，不等退避計時直接重連。
-      this.clearReconnectTimer()
-      this.connect()
+    } else {
+      this.onBrowserOnline()
     }
   }
 
@@ -463,9 +461,10 @@ export class NetworkClient {
         this.welcomed = true
         // 馬上量一次來回延遲，不等第一次心跳（20 秒後）：開車的預測要用它估計伺服器狀態晚了多久。
         this.sendNow({ t: 'ping', ts: performance.now() })
-        if (this.helloHadSession && msg.auth === 'guest') {
+        if (this.session && this.session === this.helloSession && msg.auth === 'guest') {
+          const expired = this.session
           this.session = undefined
-          this.events.emit('sessionExpired', undefined)
+          this.events.emit('sessionExpired', expired)
         }
         break
       case 'ack': {

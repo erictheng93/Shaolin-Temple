@@ -1330,7 +1330,7 @@ impl Room {
                 p.needs_cars_sync = false;
             }
         }
-        let states = self.states();
+        let states = self.states(true);
         self.send_batch(&who.id, &states, true, now);
     }
 
@@ -1367,10 +1367,10 @@ impl Room {
         }
     }
 
-    fn states(&self) -> Vec<TickState> {
+    fn states(&self, full: bool) -> Vec<TickState> {
         self.players
             .values()
-            .filter(|p| p.riding.is_none())
+            .filter(|p| p.riding.is_none() && (full || p.dirty))
             .map(|p| TickState {
                 n: p.n,
                 zone: p.zone.id,
@@ -1456,18 +1456,24 @@ impl Room {
             self.send_correction(&id, correction, now);
         }
 
-        let states = self.states();
+        let full = self
+            .players
+            .values()
+            .any(|p| p.link.is_some() && p.needs_sync);
+        let states = self.states(full);
         for p in self.players.values_mut() {
             p.dirty = false;
         }
-        let recipients: Vec<(String, bool)> = self
-            .players
-            .values()
-            .filter(|p| p.link.is_some())
-            .map(|p| (p.id.clone(), p.needs_sync))
-            .collect();
-        for (id, sync) in recipients {
-            self.send_batch(&id, &states, sync, now);
+        if full || !states.is_empty() {
+            let recipients: Vec<_> = self
+                .players
+                .values()
+                .filter(|p| p.link.is_some())
+                .map(|p| (p.id.clone(), p.needs_sync))
+                .collect();
+            for (id, sync) in recipients {
+                self.send_batch(&id, &states, sync, now);
+            }
         }
         for p in self.players.values_mut() {
             p.push_trail();
