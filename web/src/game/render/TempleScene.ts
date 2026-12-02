@@ -1,5 +1,7 @@
 import * as THREE from 'three'
 import { createCourtyardLeaves, createLeafGeometry } from './courtyardLeaves'
+import { nightExposure } from '../core/skyClock'
+import { SEASON_LOOKS, seasonTint, WHITE } from './seasonLook'
 import { createToolShed } from './toolShed'
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -637,6 +639,8 @@ export interface TempleScene {
   walkSurface: THREE.Object3D
   /** 環境動畫（燈籠、香煙、樹冠、落葉、晾衣、鐘擺）。t 為秒。 */
   update(t: number, dt: number): void
+  /** 季節（0 春～3 冬，換樹冠、落葉與草地的顏色）與夜色（0～1，夜裡燈籠補亮）。可以每幀呼叫。 */
+  setSky(season: number, night: number): void
   /** 觸發鐘的擺動；strength 是強度倍率（預設 1，合力敲鐘時略大）。 */
   swingBell(strength?: number): void
   /** 是否有需要持續重繪的短暫動態（例如鐘擺尚未停止）。 */
@@ -789,6 +793,12 @@ export function buildTempleScene(
   const leafField = createCourtyardLeaves(leaves)
   root.add(createToolShed(tracker, tracker.track(plaqueTexture('工具間'))))
 
+  const tintGrass = seasonTint(m.grass.material)
+  const tintCanopy = seasonTint(m.canopy.material)
+  const color = new THREE.Color()
+  let season = 1 // 建構時的顏色就是夏天
+  let lanternBoost = 1
+
   // 鐘擺：阻尼簡諧運動
   let bellAngle = 0
   let bellVel = 0
@@ -798,7 +808,7 @@ export function buildTempleScene(
     walkSurface: ground,
     leafField,
     update(t, dt) {
-      m.lantern.material.emissiveIntensity = 0.85 + Math.sin(t * 7.3) * 0.05 + Math.sin(t * 3.1) * 0.05
+      m.lantern.material.emissiveIntensity = (0.85 + Math.sin(t * 7.3) * 0.05 + Math.sin(t * 3.1) * 0.05) * lanternBoost
       for (const s of smoke) {
         const p = (t * 0.12 + s.phase) % 1
         s.sprite.position.set(CENSER.x + Math.sin(t * 0.6 + s.phase * 6) * 0.25 * p, 1.9 + p * 2.6, CENSER.z)
@@ -837,6 +847,19 @@ export function buildTempleScene(
         if (Math.abs(bellAngle) < 0.0005 && Math.abs(bellVel) < 0.002) bellAngle = bellVel = 0
         bellPivot.rotation.x = bellAngle
       }
+    },
+    setSky(s, night) {
+      // 夜裡整體曝光壓低（SceneRenderer.setDaylight），燈籠反向補回來，看起來才是亮的
+      lanternBoost = 1 / nightExposure(night)
+      const look = SEASON_LOOKS[s]!
+      tintGrass(s, look.grass, look.plainGrass)
+      tintCanopy(s, WHITE, look.plainCanopy) // 樹冠的顏色在實例色，材質只管要不要套貼圖
+      if (s === season) return
+      season = s
+      for (let i = 0; i < canopyMesh.count; i++) canopyMesh.setColorAt(i, color.set(look.canopy[i % 2]!))
+      for (let i = 0; i < leaves.count; i++) leaves.setColorAt(i, color.set(look.leaf[i % 3 ? 0 : 1]!))
+      canopyMesh.instanceColor!.needsUpdate = true
+      leaves.instanceColor!.needsUpdate = true
     },
     swingBell(strength = 1) {
       bellVel += 1.2 * strength

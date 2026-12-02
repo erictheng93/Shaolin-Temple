@@ -280,6 +280,23 @@ export function synthesizeBirdCall(ctx: BaseAudioContext, random: () => number =
   return buffer
 }
 
+/** 夜曲用的一聲撥弦（像古琴的散音，A3）：幾個泛音各自衰減，高的收得快。旋律靠播放速率移到五聲音階上。 */
+export function synthesizePluck(ctx: BaseAudioContext): AudioBuffer {
+  const sr = ctx.sampleRate
+  const buffer = ctx.createBuffer(1, Math.floor(sr * 5), sr)
+  const data = buffer.getChannelData(0)
+  for (let i = 0; i < data.length; i++) {
+    const t = i / sr
+    let v = 0
+    for (let k = 1; k <= 6; k++) v += Math.sin(2 * Math.PI * 220 * k * t) * Math.exp(-t * (0.5 + 0.6 * k)) / k ** 1.5
+    data[i] = v * Math.min(1, t / 0.006) * Math.min(1, (5 - t) / 0.3) * 0.6
+  }
+  return buffer
+}
+
+/** 夜曲的音階：宮商角徵羽，兩個八度（相對於撥弦原音的頻率比）。 */
+export const NIGHT_SCALE = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3].flatMap((r) => [r / 2, r]).sort((a, b) => a - b)
+
 const BIRD_VARIANTS = 5
 
 /** 下一聲遠鐘的等待時間（毫秒）；random 可注入。 */
@@ -335,6 +352,10 @@ export class AudioManager {
   private pendingSynths = new Map<string, (ctx: BaseAudioContext) => AudioBuffer>()
   private voices = 0
   private birdBuffers: AudioBuffer[] = []
+  private pluckBuffer: AudioBuffer | null = null
+  private night = false
+  /** 夜曲目前在音階上的位置（隨機遊走）。 */
+  private nightStep = 4
   private birdTimer: ReturnType<typeof setTimeout> | null = null
   private bowlTimer: ReturnType<typeof setTimeout> | null = null
   private farBellTimer: ReturnType<typeof setTimeout> | null = null
@@ -385,6 +406,7 @@ export class AudioManager {
       this.buffers.set('wood', synthesizeMuyu(ctx))
       this.birdBuffers = Array.from({ length: BIRD_VARIANTS }, () => synthesizeBirdCall(ctx))
       this.windBuffer = synthesizeWindNoise(ctx)
+      this.pluckBuffer = synthesizePluck(ctx)
       for (const [name, url] of this.pendingUrls) void this.loadSfx(name, url)
       this.pendingUrls.clear()
       for (const [name, synth] of this.pendingSynths) this.buffers.set(name, synth(ctx))
@@ -477,6 +499,11 @@ export class AudioManager {
     this.stopWind()
   }
 
+  /** 夜裡鳥不叫，改成一段緩慢的五聲音階撥弦（走環境音軌，同樣由「環境與音樂」音量控制）。 */
+  setNight(night: boolean): void {
+    this.night = night
+  }
+
   setIndoor(indoor: boolean): void {
     this.indoor = indoor
   }
@@ -498,7 +525,7 @@ export class AudioManager {
     const ctx = this.ctx
     this.ctx = null
     this.buffers.clear()
-    this.windBuffer = null
+    this.windBuffer = this.pluckBuffer = null
     if (ctx) await ctx.close().catch(() => {})
   }
 
@@ -624,23 +651,34 @@ export class AudioManager {
   /** 每隔數秒隨機一聲鳥叫，偶爾有另一隻鳥回應。 */
   private scheduleBirds(): void {
     this.birdTimer = setTimeout(() => {
-      this.playBird()
-      if (Math.random() < 0.35) setTimeout(() => this.playBird(), 600 + Math.random() * 1200)
+      if (this.night) {
+        // 在音階上一次走一兩步，偶爾停一拍，聽起來像信手撥的曲子而不是亂數
+        this.nightStep = Math.min(NIGHT_SCALE.length - 1, Math.max(0, this.nightStep + Math.floor(Math.random() * 5) - 2))
+        if (this.pluckBuffer && Math.random() < 0.85) this.playVoice(this.pluckBuffer, NIGHT_SCALE[this.nightStep]!, 0.16 * (this.indoor ? 0.5 : 1))
+      } else {
+        this.playBird()
+        if (Math.random() < 0.35) setTimeout(() => this.playBird(), 600 + Math.random() * 1200)
+      }
       this.scheduleBirds()
-    }, 4_000 + Math.random() * 10_000)
+    }, this.night ? 1_800 + Math.random() * 2_400 : 4_000 + Math.random() * 10_000)
   }
 
   /** 鳥叫走環境音軌（musicBus），由「環境與音樂」音量控制；左右位置與音高隨機。 */
   private playBird(): void {
-    const ctx = this.ctx
     const buffer = this.birdBuffers[Math.floor(Math.random() * this.birdBuffers.length)]
-    if (!ctx || !buffer || !this.musicBus || ctx.state !== 'running' || this.voices >= MAX_VOICES) return
+    if (buffer) this.playVoice(buffer, 0.9 + Math.random() * 0.2, (0.05 + Math.random() * 0.1) * (this.indoor ? 0.3 : 1))
+  }
+
+  /** 在環境音軌播一聲，左右位置隨機。 */
+  private playVoice(buffer: AudioBuffer, rate: number, volume: number): void {
+    const ctx = this.ctx
+    if (!ctx || !this.musicBus || ctx.state !== 'running' || this.voices >= MAX_VOICES) return
     if (this.volumes.music <= 0) return
     const src = ctx.createBufferSource()
     src.buffer = buffer
-    src.playbackRate.value = 0.9 + Math.random() * 0.2
+    src.playbackRate.value = rate
     const gain = ctx.createGain()
-    gain.gain.value = (0.05 + Math.random() * 0.1) * (this.indoor ? 0.3 : 1)
+    gain.gain.value = volume
     const nodes: AudioNode[] = [src, gain]
     let tail: AudioNode = src.connect(gain)
     if (typeof ctx.createStereoPanner === 'function') {

@@ -9,6 +9,7 @@ import { collectBakeSetup, lightmapUrl, patchBakedSun, prepareLightmapUvs, type 
 import type { PlanarBounds } from './lightmapUv'
 import { mergeStatic } from './mergeStatic'
 import type { ResourceTracker } from './ResourceTracker'
+import { SEASON_LOOKS, seasonTint } from './seasonLook'
 import { hipRoof, SURFACE_SPECS, texBox, type Surface, type SurfaceSpec } from './TempleScene'
 
 /**
@@ -23,6 +24,8 @@ export interface ArenaScene {
   root: THREE.Group
   walkSurface: THREE.Object3D
   setLayout(n: number): void
+  /** 季節（0 春～3 冬）：換草地與樹的顏色。可以每幀呼叫。 */
+  setSeason(season: number): void
   dispose(): void
 }
 
@@ -53,6 +56,8 @@ export interface Arena {
   /** 牆內的鋪石地面（可點擊行走）。 */
   ground: THREE.Mesh
   bake: CourtyardBakeSetup
+  /** 隨季節換色的材質（草地、樹）。 */
+  seasonal: { grass: THREE.MeshStandardMaterial; forest: THREE.MeshStandardMaterial }
 }
 
 /** 遠景裡山門後面的主殿：與庭院的主殿同一個位置（演武場的 z = 庭院的 z − 35，山門牆是同一道牆）。 */
@@ -137,7 +142,7 @@ export function buildArena(m: ArenaSurfaces, tracker: ResourceTracker): Arena {
   const bake = collectBakeSetup(root, groundMaterials, atlas, [nearTrees], groundMeshes, ARENA_GROUND_BOUNDS)
 
   addBackdrop(root, tracker, tree)
-  return { root, ground, bake }
+  return { root, ground, bake, seasonal: { grass: m.grass.material, forest: tree.material } }
 }
 
 /** 以素色材質建構演武場（不載入貼圖），供烘焙匯出腳本與測試使用。 */
@@ -154,7 +159,7 @@ export function buildPlainArena(tracker: ResourceTracker): Arena {
 
 interface ForestTree {
   geometry: THREE.BufferGeometry
-  material: THREE.Material
+  material: THREE.MeshStandardMaterial
 }
 
 /** 樹幹與樹冠合成一個頂點色的幾何（低面數、平面著色）；牆邊的樹與外圈樹林共用，材質不與烘焙接收者共用。 */
@@ -365,7 +370,7 @@ export function buildArenaScene(
     const spec = SURFACE_SPECS[key] as Extract<SurfaceSpec, { tex: unknown }>
     return surface(tint ? { ...spec, tint } : spec)
   }
-  const { root, ground, bake } = buildArena(
+  const { root, ground, bake, seasonal } = buildArena(
     { paving: tex('paving'), grass: tex('grass'), stone: tex('stone'), plaster: tex('plaster'), roof: tex('roof') },
     tracker,
   )
@@ -393,6 +398,9 @@ export function buildArenaScene(
     lightmap('ground', bake.groundMaterials)
   }
 
+  const tintGrass = seasonTint(seasonal.grass)
+  const tintForest = seasonTint(seasonal.forest)
+
   /** 各佈置的群組（empty 為 null），屬於佈置的東西都在群組裡，地面上沒有任何固定的線；動態物件，不進烘焙。 */
   const layouts = new Map<number, THREE.Group | null>()
 
@@ -409,6 +417,11 @@ export function buildArenaScene(
       }
       for (const [k, g] of layouts) if (g) g.visible = k === id
       onChange()
+    },
+    setSeason(season) {
+      const look = SEASON_LOOKS[season]!
+      tintGrass(season, look.grass, look.plainGrass)
+      tintForest(season, look.forest)
     },
     dispose() {
       disposed = true

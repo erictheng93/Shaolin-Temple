@@ -35,6 +35,7 @@ import { DIZZY_MS } from './gameplay/modules/dodgeball'
 import { ARENA_LAYOUTS, normalizeArenaLayout } from './world/arena'
 import { SPORT_ACTIONS } from './world/sports/match'
 import { HALL_ENV, OUTDOOR_ENV, SceneRenderer } from './render/SceneRenderer'
+import { DAY_MS, skyClock } from './core/skyClock'
 import { buildTempleScene, type TempleScene } from './render/TempleScene'
 import { canHoldBroom, poseHeldBroom } from './render/toolShed'
 import { TOOL_SHED_ENTRANCE } from './world/layout'
@@ -192,6 +193,11 @@ interface ZoneView {
   env: typeof HALL_ENV | typeof OUTDOOR_ENV
   indoor: boolean
 }
+
+/** 開發用：網址加 ?sky=<天數> 固定天色與季節（整數部分 0 春～3 冬，小數部分 0 午夜、0.5 正午），例如 ?sky=2.5 是秋天正午。 */
+const SKY_DEBUG = import.meta.env.DEV && new URLSearchParams(location.search).has('sky')
+  ? Number(new URLSearchParams(location.search).get('sky')) * DAY_MS
+  : null
 
 const moveConfigFor = (zone: ZoneId): MoveConfig => ({ speed: MOVE_SPEED, bounds: ZONES[zone].bounds, obstacles: ZONES[zone].obstacles })
 
@@ -1261,6 +1267,12 @@ export class GameCore {
     if (this.sports.active) this.lastInputAt = now
     this.incense.update(now, t)
     const striking = this.zone === 'courtyard' && this.striker.update(now)
+    // 天色與季節：連線時照伺服器時間（全房一致），還沒有伺服器時間時照本機時鐘
+    const sky = skyClock(SKY_DEBUG ?? (this.serverOffset ? now + this.serverOffset : Date.now()))
+    this.renderer.setDaylight(sky.night, sky.glow)
+    this.temple.setSky(sky.season, sky.night)
+    this.arena?.setSeason(sky.season)
+    this.audio.setNight(sky.night > 0.5)
     if (this.zone === 'hall') this.hall?.update(t, dt)
     else if (this.zone === 'courtyard') this.temple.update(t, dt)
     // 殿內越靠近神龕（z 從 1 到 -3.5），鏡頭注視點越往上抬，像抬頭仰望神像。
