@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { bakeMonkMotion, lateralAt, patchMonkMotion, trackDanceAsset, type MonkMotion, type MonkPoses } from './monkMotion'
+import { bakeMonkMotion, lateralAt, patchMonkMotion, disposeMotionGltf, type MonkMotion, type MonkPoses } from './monkMotion'
 import { MALLET_HEAD_Z, WOODFISH_FORWARD, WOODFISH_STRIKE_Y, createChantPropsGeometry, patchChantPropsMaterial } from './chantProps'
 import { createIncenseStickGeometry } from './IncenseSystem'
 import { RACKET_GRIP_Y, createRacketGeometry } from './racket'
@@ -682,17 +682,22 @@ export class AvatarFactory {
     void import('three/examples/jsm/loaders/GLTFLoader.js').then(({ GLTFLoader }) => {
       if (this.disposed) return
       const loader = new GLTFLoader()
-      const files = ['monk-flash-step.glb', 'monk-wanderer-kick.glb', 'monk-bear-shake.glb']
-      void Promise.allSettled(files.map(file => loader.loadAsync(`${import.meta.env.BASE_URL}models/${file}`))).then(results => {
+      const loadMotions = async (files: string[]) => {
+        const results = await Promise.allSettled(files.map(file => loader.loadAsync(`${import.meta.env.BASE_URL}models/${file}`)))
         const assets = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
         try {
           const [first, ...others] = assets
           if (this.disposed || !first) return
-          this.poses = bakeMonkMotion(first, ...others)
-          this.palette.value = t.track(this.poses.texture)
+          const poses = bakeMonkMotion([first, ...others], this.poses)
+          this.palette.value = poses.texture
+          this.poses?.texture.dispose()
+          this.poses = poses
         } finally {
-          for (const asset of assets) trackDanceAsset(asset).dispose()
+          for (const asset of assets) disposeMotionGltf(asset)
         }
+      }
+      void loadMotions(['monk-flash-step.glb']).then(() => {
+        if (!this.disposed) return loadMotions(['monk-wanderer-kick.glb', 'monk-bear-shake.glb'])
       })
       ;['monk.glb', 'monk-lod.glb'].forEach((file, i) =>
         new GLTFLoader().load(`${import.meta.env.BASE_URL}models/${file}?v=${AVATAR_MODEL_VERSION}`, (gltf) => {
@@ -851,7 +856,11 @@ export class AvatarFactory {
       this.pose.compose(this.liftOffset.set(0, liftY, 0), pivot.quaternion, this.poseScale.set(side, stretch, side)).premultiply(root.matrixWorld)
       const tier = this.tiers[near ? 0 : 1]!
       const clip = r.rig.motion && this.poses?.clips.get(r.rig.motion)
-      const row = clip ? clip.first + Math.round((clip.lateral.length - 1) * (r.rig.motionProgress ?? 0)) : -1
+      let row = -1
+      if (clip) {
+        const first = OUTFITS[r.outfit]?.hat ? clip.hatFirst ?? clip.first : clip.first
+        row = first + Math.round((clip.lateral.length - 1) * (r.rig.motionProgress ?? 0))
+      }
       const skeletal = row >= 0 && tier.body.geometry.hasAttribute('_bind')
       tier.row.setX(tier.count, skeletal ? row + 1 : 0)
       tier.body.setMatrixAt(tier.count, skeletal ? root.matrixWorld : this.pose)
@@ -975,6 +984,7 @@ export class AvatarFactory {
       m.removeFromParent()
       m.dispose()
     }
+    this.poses?.texture.dispose()
     this.records.clear()
     this.tracker.dispose()
   }

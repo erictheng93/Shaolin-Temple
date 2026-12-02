@@ -24,26 +24,47 @@ function bindOffset(index: number) {
     .multiply(new THREE.Matrix4().makeTranslation(-side * .09, -.55, -.08))
 }
 
-export function trackDanceAsset(asset: GLTF): ResourceTracker {
+export function disposeMotionGltf(asset: GLTF): void {
   const tracker = new ResourceTracker()
   asset.scene.traverse(o => {
-    if (!(o instanceof THREE.SkinnedMesh)) return
-    tracker.track(o.skeleton)
+    if (!(o instanceof THREE.Mesh)) return
+    if (o instanceof THREE.SkinnedMesh) tracker.track(o.skeleton)
     tracker.track(o.geometry)
     for (const m of Array.isArray(o.material) ? o.material : [o.material]) tracker.trackMaterial(m)
   })
-  return tracker
+  tracker.dispose()
 }
 
-/** 進場時從 GLB 取樣一次。每位玩家每幀只需提供姿勢的列索引。 */
-export function bakeMonkMotion(first: GLTF, ...others: GLTF[]) {
+type MotionClip = { first: number; lateral: number[]; hatFirst?: number }
+export interface MonkPoses {
+  texture: THREE.DataTexture
+  clips: Map<MonkMotion, MotionClip>
+}
+
+// 戴斗笠時把雙手收在帽沿下。只調上臂，前臂、手掌與手持工具沿同一條骨鏈移動。
+function bearShakeWithHat(clip: THREE.AnimationClip) {
+  const adapted = clip.clone()
+  const identity = new THREE.Quaternion()
+  const rotation = new THREE.Quaternion()
+  for (const track of adapted.tracks) {
+    if (track.name !== 'Arm_L.quaternion' && track.name !== 'Arm_R.quaternion') continue
+    for (let i = 0; i < track.values.length; i += 4) {
+      rotation.fromArray(track.values, i).slerp(identity, 0.72).toArray(track.values, i)
+    }
+  }
+  return adapted
+}
+
+/** 把新載入的片段接在既有列之後，保留已可用的姿勢和列索引。 */
+export function bakeMonkMotion([first, ...others]: [GLTF, ...GLTF[]], previous?: MonkPoses): MonkPoses {
   const mesh = first.scene.getObjectByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh
   const binds = bones.map((name, index) => {
     const bone = mesh.skeleton.getBoneByName(name)!
     return mesh.skeleton.boneInverses[mesh.skeleton.bones.indexOf(bone)]!.clone().multiply(bindOffset(index))
   })
   const rows: number[] = []
-  const clips = new Map<MonkMotion, { first: number; lateral: number[] }>()
+  const clips = new Map(previous?.clips)
+  const previousRows = previous?.texture.image.height ?? 0
   const matrix = new THREE.Matrix4()
   const rootPosition = new THREE.Vector3()
   for (const gltf of [first, ...others]) {
@@ -51,14 +72,12 @@ export function bakeMonkMotion(first: GLTF, ...others: GLTF[]) {
     const root = scene.getObjectByName('Root')!
     const joints = bones.map(name => scene.getObjectByName(name)!)
     const mixer = new THREE.AnimationMixer(scene)
-    for (const name of motions) {
-      const clip = THREE.AnimationClip.findByName(gltf.animations, name)
-      if (!clip) continue
+    function sample(clip: THREE.AnimationClip, name: MonkMotion) {
       const blendStart = name !== 'bear_shake_loop' && name !== 'bear_shake_end'
       const blendEnd = name !== 'bear_shake_loop' && name !== 'bear_shake_start'
       const last = Math.round(clip.duration * 60)
       const lateral: number[] = []
-      clips.set(name, { first: rows.length / (16 * bones.length), lateral })
+      const first = previousRows + rows.length / (16 * bones.length)
       const action = mixer.clipAction(clip).setLoop(THREE.LoopOnce, 1)
       action.clampWhenFinished = true
       action.play()
@@ -76,17 +95,26 @@ export function bakeMonkMotion(first: GLTF, ...others: GLTF[]) {
         }
       }
       mixer.stopAllAction()
+      return { first, lateral }
+    }
+    for (const name of motions) {
+      const clip = THREE.AnimationClip.findByName(gltf.animations, name)
+      if (!clip) continue
+      const sampled: MotionClip = sample(clip, name)
+      if (name.startsWith('bear_shake_')) sampled.hatFirst = sample(bearShakeWithHat(clip), name).first
+      clips.set(name, sampled)
     }
     mixer.uncacheRoot(scene)
   }
   const width = bones.length * 4
-  const data = rows.length ? new Float32Array(rows) : new Float32Array(width * 4)
+  const offset = previousRows * width * 4
+  const data = new Float32Array(Math.max(width * 4, offset + rows.length))
+  if (previous) data.set(previous.texture.image.data as Float32Array)
+  data.set(rows, offset)
   const texture = new THREE.DataTexture(data, width, data.length / (width * 4), THREE.RGBAFormat, THREE.FloatType)
   texture.needsUpdate = true
   return { texture, clips }
 }
-
-export type MonkPoses = ReturnType<typeof bakeMonkMotion>
 
 export function lateralAt(poses: MonkPoses, name: MonkMotion, progress: number): number {
   const samples = poses.clips.get(name)!.lateral
