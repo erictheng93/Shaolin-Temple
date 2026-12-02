@@ -46,14 +46,6 @@ const BUDGET_START: f64 = 1.0;
 /// 回傳位置校正給本人的最短間隔。
 const CORRECTION_GAP: Duration = Duration::from_millis(300);
 const MOVER_CORRECTION_DISTANCE: f64 = 0.05;
-const ROOTED_MOVE_DISTANCE: f64 = 0.05;
-/// 定點動作的「到位寬限」：已部署的客戶端先送 action、下一次送出佇列才送最後的 stop，
-/// 所以動作開始後這段時間內的第一個 stop 可以重新錨定站位（只一次）。
-const ROOTED_SETTLE: Duration = Duration::from_millis(500);
-/// 寬限內允許重新錨定的最大距離（公尺）：抵達時的 0.3 公尺吸附加上約一個送出間隔的步行。
-const ROOTED_SETTLE_DISTANCE: f64 = 0.6;
-/// 兩次授予定點免推的最短間隔，避免連續送動作把寬限串成緩慢的「免推步行」。
-const ROOTED_GRANT_GAP: Duration = Duration::from_secs(2);
 /// 每位玩家快取的 reqId 結果筆數。
 const ACK_CACHE: usize = 64;
 /// 改名額度（每位玩家，`rename` 與帶新名字的斷線恢復共用）：可連續改 2 次，之後平均每 2 秒 1 次。
@@ -250,19 +242,6 @@ pub(crate) struct Player {
     pub(crate) immune_until: Option<Instant>,
     pub(crate) trail: [(f64, f64); 4],
     pub(crate) trail_len: u8,
-    rooted_action: Option<RootedAction>,
-    /// 最近一次授予定點免推的時間（`ROOTED_GRANT_GAP` 冷卻用）。
-    rooted_granted_at: Option<Instant>,
-}
-
-struct RootedAction {
-    until: Instant,
-    /// 動作被接受的時間，到位寬限以它為基準。
-    started: Instant,
-    x: f64,
-    z: f64,
-    /// 已經因到位寬限重新錨定過一次。
-    settled: bool,
 }
 
 impl Player {
@@ -699,13 +678,6 @@ impl Room {
             && p.knocked_until.is_none_or(|t| now >= t)
     }
 
-    /// 定點動作（prostrate、chant、incense、bell）進行中。
-    pub(crate) fn rooted(p: &Player, now: Instant) -> bool {
-        p.rooted_action
-            .as_ref()
-            .is_some_and(|action| now < action.until)
-    }
-
     fn join(
         &mut self,
         name: String,
@@ -775,8 +747,6 @@ impl Room {
             immune_until: None,
             trail: [(sx, sz); 4],
             trail_len: 1,
-            rooted_action: None,
-            rooted_granted_at: None,
         };
         self.players.insert(id.clone(), player);
         if !self.send_welcome(&id, now) {
@@ -985,7 +955,6 @@ impl Room {
                     n: q.n,
                     x: ox,
                     z: oz,
-                    rooted: Self::rooted(q, at),
                 }
             })
             .collect();
@@ -1018,21 +987,6 @@ impl Room {
         }
         p.track_velocity(final_x, final_z, moving, at);
         (p.x, p.z, p.heading, p.moving) = (final_x, final_z, heading, moving);
-        if let Some(action) = p.rooted_action.as_mut() {
-            let dist = (final_x - action.x).hypot(final_z - action.z);
-            if dist > ROOTED_MOVE_DISTANCE {
-                if !moving
-                    && !action.settled
-                    && dist <= ROOTED_SETTLE_DISTANCE
-                    && at.saturating_duration_since(action.started) <= ROOTED_SETTLE
-                {
-                    // 到位寬限：action 先到、最後的 stop 後到，重新錨定一次並保留免推。
-                    (action.x, action.z, action.settled) = (final_x, final_z, true);
-                } else {
-                    p.rooted_action = None;
-                }
-            }
-        }
         let moved_dist = (final_x - p_prev.0).hypot(final_z - p_prev.1);
         p.budget = (budget - moved_dist).max(0.0);
         p.last_at = at;
@@ -1196,22 +1150,6 @@ impl Room {
                 id: id.into(),
                 started_at: started_at - now.saturating_duration_since(base).as_secs_f64() * 1000.0,
             });
-            let cooled = p
-                .rooted_granted_at
-                .is_none_or(|at| now.saturating_duration_since(at) >= ROOTED_GRANT_GAP);
-            if p.riding.is_none() && world::action_rooted_in(id, p.zone.id) && cooled {
-                let ms = world::action_duration_ms(id).unwrap_or(0);
-                p.rooted_granted_at = Some(now);
-                p.rooted_action = Some(RootedAction {
-                    until: base + Duration::from_millis(ms),
-                    started: now,
-                    x: p.x,
-                    z: p.z,
-                    settled: false,
-                });
-            } else {
-                p.rooted_action = None;
-            }
             let everywhere = world::action_heard_everywhere(id, p.zone.id);
             started = Some((p.n, code, started_at, p.zone.id, everywhere));
         }
@@ -1376,7 +1314,6 @@ impl Room {
         p.velocity = (0., 0.);
         p.trail = [(spawn.x, spawn.z); 4];
         p.trail_len = 1;
-        p.rooted_action = None;
         p.correction_pending = false;
         let message = ServerMessage::Zone {
             id: who.id.clone(),
@@ -1496,7 +1433,6 @@ impl Room {
                     n: p.n,
                     x: p.x,
                     z: p.z,
-                    rooted: Self::rooted(p, now),
                 })
                 .collect();
             bodies.sort_by_key(|b| b.n);

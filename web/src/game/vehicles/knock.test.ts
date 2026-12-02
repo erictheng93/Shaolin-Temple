@@ -76,8 +76,8 @@ describe('knock 撞飛處理', () => {
 
     // 2. 1.8 秒內鎖定移動 (lockedUntil = 1000 + 1800 = 2800)
     expect(ctx.local.lockedUntil).toBe(2800)
-    expect(ctx.local.anim.clip).toBe('knocked')
-    expect(playAnim).toHaveBeenCalledWith(ctx.local.anim, 'knocked', now, 1800, 1000)
+    expect(ctx.local.anim.clip).toBe('knockedLong')
+    expect(playAnim).toHaveBeenCalledWith(ctx.local.anim, 'knockedLong', now, 1800, 1000)
 
     // 3. 拋物線航程已建立，前 900ms 內線性移動
     expect(flightState).toMatchObject({
@@ -187,7 +187,7 @@ describe('knock 撞飛處理', () => {
     handleKnock(ctx, m, now)
 
     // 原本的 kneel 片段被取代成 knocked
-    expect(remote.anim.clip).toBe('knocked')
+    expect(remote.anim.clip).toBe('knockedLong')
     expect(remote.lockedUntil).toBe(2800)
     expect(applyRemoteKnock).toHaveBeenCalledWith(remote, 1, 1, 5, 5, 1000, 1900)
   })

@@ -570,7 +570,6 @@ fn sport_actions_accept_only_supported_data() {
     for (id, ms) in [("kick", 400), ("hit", 450), ("shoot", 500), ("grab", 300)] {
         assert!(world::is_sport_action(id));
         assert_eq!(world::action_duration_ms(id), Some(ms));
-        assert!(!world::action_rooted_in(id, "arena"));
     }
 }
 

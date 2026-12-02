@@ -821,6 +821,8 @@ CPU 取樣精度為 0.01 秒，動球數字是短時間觀察值。另有一條�
 
 本機驗證（Windows，rustc 1.95.0）通過 `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 和 `cargo test --locked`。後端共 213 項測試通過（合併 main 後；lib 155、gameplay 18、loadtest 2、logging 1、login 10、metrics 3、protocol 12、websocket 12）。另以本機迴路同時恢復滿房 50 條 WebSocket 連線，所有玩家都保有原本的身分與房間。
 
+> **2026-12-01 更新：定點免推已取消。** 任何動作中的玩家都推得動，`RootedAction`、`ROOTED_*`、`world::action_rooted_in`、`Body.rooted` 與相關測試、固定資料的 rooted 案例都已移除；下面關於免推的規則與測試名稱僅為歷史紀錄。合力敲鐘的分組（`Room::bell_open`）不受影響。
+
 **規則與數值**：
 - 最小距離 `MIN_DIST = 0.60` 公尺，推動步長上限 `SEPARATE_PER_TICK = 0.10` 公尺。
 - 移動碰撞的重疊容許值為 `TOLERANCE = 0.15` 公尺。每 tick 分離的判定容限為 1 mm。

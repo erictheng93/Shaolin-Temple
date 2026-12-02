@@ -398,17 +398,6 @@ pub fn action_duration_ms(id: &str) -> Option<u64> {
     }
 }
 
-/// 定點動作（進行中不可被推動）是否屬於該場景：跪拜與誦經在殿內、敲鐘在庭院、上香兩邊都有。
-/// 其他動作或場景不符時為 false（動作本身仍照常接受與廣播，只是不授予免推）。
-pub fn action_rooted_in(id: &str, zone_id: &str) -> bool {
-    match id {
-        "prostrate" | "chant" => zone_id == "hall",
-        "bell" => zone_id == "courtyard",
-        "incense" => zone_id == "hall" || zone_id == "courtyard",
-        _ => false,
-    }
-}
-
 /// 合力敲鐘的加入窗口（毫秒），抄自前端 `BELL_JOIN_MS`（web/src/game/world/bell.ts:79）：
 /// 開始時間與目前這一聲的開啟時刻相差不超過這個值的 bell 動作算同一聲（前端 `bellRingSlot`），
 /// 加入者的動作時間軸對齊開啟者。

@@ -1,3 +1,4 @@
+import { VEHICLES } from '../world/vehicles'
 import type { AnimState } from '../anim/AnimationSystem'
 import type { RemotePlayer } from '../world/Players'
 
@@ -60,7 +61,11 @@ export function handleKnock(ctx: KnockContext, m: KnockMessage, now: number): vo
   const local = ctx.local
   const isSelf = ctx.selfId !== null && m.id === ctx.selfId
   const localAt = m.at - ctx.serverOffset
-  const expired = now >= localAt + 1800
+  const { flightMs, recoverMs } = VEHICLES.knock
+  const duration = flightMs + recoverMs
+  const expired = now >= localAt + duration
+  // 以實際可飛距離選姿勢，靠牆時沿用短程翻轉。
+  const clip = Math.hypot(m.toX - m.x, m.toZ - m.z) >= 3 ? 'knockedLong' : 'knocked'
 
   ctx.playAudio(m.x, m.z, local.mover.x, local.mover.z)
 
@@ -76,8 +81,8 @@ export function handleKnock(ctx: KnockContext, m: KnockMessage, now: number): vo
 
     ctx.clearLocalActions()
     local.mover.target = null
-    local.lockedUntil = localAt + 1800
-    ctx.playAnim(local.anim, 'knocked', now, 1800, localAt)
+    local.lockedUntil = localAt + duration
+    ctx.playAnim(local.anim, clip, now, duration, localAt)
 
     const flight: KnockFlight = {
       fromX: m.x,
@@ -85,7 +90,7 @@ export function handleKnock(ctx: KnockContext, m: KnockMessage, now: number): vo
       toX: m.toX,
       toZ: m.toZ,
       start: localAt,
-      end: localAt + 900,
+      end: localAt + flightMs,
     }
     ctx.setKnockFlight(flight)
 
@@ -102,9 +107,9 @@ export function handleKnock(ctx: KnockContext, m: KnockMessage, now: number): vo
       ctx.syncRemoteByN(r.n, m.toX, m.toZ, r.heading, false, now)
       return
     }
-    r.lockedUntil = localAt + 1800
+    r.lockedUntil = localAt + duration
     r.anim.clip = null
-    ctx.playAnim(r.anim, 'knocked', now, 1800, localAt)
-    ctx.applyRemoteKnock(r, m.x, m.z, m.toX, m.toZ, localAt, localAt + 900)
+    ctx.playAnim(r.anim, clip, now, duration, localAt)
+    ctx.applyRemoteKnock(r, m.x, m.z, m.toX, m.toZ, localAt, localAt + flightMs)
   }
 }
