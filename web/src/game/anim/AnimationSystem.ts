@@ -100,7 +100,6 @@ export class AnimationSystem {
 
   /** 每幀套用姿勢。now 為毫秒，t 為秒（呼吸用）。 */
   apply(rig: AvatarRig, state: AnimState, now: number, dt: number, t: number): void {
-    rig.danceClip = undefined
     rig.motion = undefined
     rig.lift = 0
     rig.pivot.rotation.set(0, 0, 0)

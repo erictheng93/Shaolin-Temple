@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { WORLD_BOUNDS } from '../world/layout'
 import type { AvatarRig } from './AvatarFactory'
 import { ResourceTracker } from './ResourceTracker'
-import { createToolShed, poseHeldBroom, TOOL_SHED_ENTRANCE } from './toolShed'
+import { canHoldBroom, createToolShed, poseHeldBroom, TOOL_SHED_ENTRANCE } from './toolShed'
 
 it('keeps the timber frame outside the walking area and the entrance within reach', () => {
   const resources = new ResourceTracker()
@@ -29,4 +29,11 @@ it('turns the monk with each of three broom strokes and returns to rest', () => 
   }
   poseHeldBroom(rig, 1)
   expect(Math.abs(rig.propAngle)).toBe(0)
+})
+
+it('持掃帚時可掃地、跳躍、閃身或跳舞，雙手參拜時收起', () => {
+  for (const clip of [null, 'sweep', 'jump', 'flash_step_left', 'flash_step_right', 'wanderer_kick_left', 'wanderer_kick_right', 'bear_shake']) {
+    expect(canHoldBroom(clip)).toBe(true)
+  }
+  for (const clip of ['prostrate', 'incense', 'chant', 'bellStrike', 'unknown']) expect(canHoldBroom(clip)).toBe(false)
 })

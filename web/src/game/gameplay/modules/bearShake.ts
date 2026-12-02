@@ -6,14 +6,14 @@ export const bearShakeModule: GameplayModule = {
     const removeClip = api.animations.registerClip('bear_shake', (rig, progress) => {
       const time = progress * 2
       if (time < 0.4) {
-        rig.danceClip = 'bear_shake_start'
-        rig.danceProgress = time / 0.4
+        rig.motion = 'bear_shake_start'
+        rig.motionProgress = time / 0.4
       } else if (time < 1.6) {
-        rig.danceClip = 'bear_shake_loop'
-        rig.danceProgress = (time - 0.4) / 1.2
+        rig.motion = 'bear_shake_loop'
+        rig.motionProgress = (time - 0.4) / 1.2
       } else {
-        rig.danceClip = 'bear_shake_end'
-        rig.danceProgress = (time - 1.6) / 0.4
+        rig.motion = 'bear_shake_end'
+        rig.motionProgress = (time - 1.6) / 0.4
       }
     })
     const removeAction = api.actions.register({
