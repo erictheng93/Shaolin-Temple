@@ -1221,6 +1221,10 @@ export class GameCore {
     this.path = []
     this.approach.cancel('zone')
     this.lockedAction = null
+    // 閃身由動畫驅動位移，進入出入口後要停在觸發位置。
+    if (local.anim.clip === 'flash_step_left' || local.anim.clip === 'flash_step_right') {
+      local.anim.clip = null
+    }
     local.lockedUntil = performance.now() + FADE_MS * 2 + FADE_HOLD_MS
     this.input.clearKeys()
     this.stickX = this.stickY = 0
