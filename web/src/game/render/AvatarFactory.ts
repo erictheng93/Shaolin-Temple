@@ -856,7 +856,9 @@ export class AvatarFactory {
       const { root, pivot } = r.rig
       if (!root.visible || i >= AVATAR_CAPACITY) continue
       root.updateMatrixWorld(true)
-      const danceAsset = r.rig.danceClip && this.danceAssets.get(r.rig.danceClip)
+      const near = (root.position.x - x) ** 2 + (root.position.z - z) ** 2 <= nearRadius * nearRadius
+      // 骨骼舞蹈模型每人獨立繪製、面數高，只給近處的人；遠處照一般批次畫低面數模型（不跳舞）
+      const danceAsset = near && r.rig.danceClip && this.danceAssets.get(r.rig.danceClip)
       if (danceAsset && r.rig.danceClip) {
         if (r.dance?.asset !== danceAsset) {
           r.dance?.dispose()
@@ -864,6 +866,10 @@ export class AvatarFactory {
           root.add(r.dance.model)
         }
         r.dance.pose(r.rig.danceClip, r.rig.danceProgress ?? 0)
+        if (r.hold === HOLD_RACKET) {
+          r.dance.rightPalm(this.rigidPose)
+          this.rackets.setMatrixAt(rackets++, this.placeRacket(0))
+        }
         this.shadows.setMatrixAt(i++, r.shadow.matrixWorld)
         r.label.setY(FIGURE_HEIGHT + 0.3 + labelLift(r.outfit))
         const bubble = r.getBubble()
@@ -876,7 +882,7 @@ export class AvatarFactory {
       const side = 1 / Math.sqrt(stretch)
       const liftY = r.rig.lift ?? 0
       this.pose.compose(this.liftOffset.set(0, liftY, 0), pivot.quaternion, this.poseScale.set(side, stretch, side)).premultiply(root.matrixWorld)
-      const tier = this.tiers[(root.position.x - x) ** 2 + (root.position.z - z) ** 2 <= nearRadius * nearRadius ? 0 : 1]!
+      const tier = this.tiers[near ? 0 : 1]!
       const clip = r.rig.motion && this.poses?.clips.get(r.rig.motion)
       const row = clip ? clip.first + Math.round((clip.lateral.length - 1) * (r.rig.motionProgress ?? 0)) : -1
       const skeletal = row >= 0 && tier.body.geometry.hasAttribute('_bind')

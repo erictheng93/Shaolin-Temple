@@ -4,18 +4,13 @@ import { describe, expect, it } from 'vitest'
 import { MIN_DIST, SEPARATE_PER_TICK, TOLERANCE, resolveMove, separate, type Body, type Moved } from './collide'
 
 const always = () => true
-const body = (n: number, x: number, z: number, rooted = false): Body => ({ n, x, z, rooted })
+const body = (n: number, x: number, z: number): Body => ({ n, x, z })
 
 describe('resolveMove', () => {
   it('正面重疊由兩人各分一半', () => {
     const r = resolveMove({ x: 0.2, z: 0 }, { x: -1, z: 0 }, [body(1, 0.5, 0)], 0, always)
     expect(r.x).toBeCloseTo(0.05, 12)
     expect(r.moved).toEqual([{ n: 1, x: expect.closeTo(0.65, 12), z: 0 }])
-  })
-  it('推不動的人不動，重疊量全部由走的人承擔', () => {
-    const r = resolveMove({ x: 0.2, z: 0 }, { x: -1, z: 0 }, [body(1, 0.5, 0, true)], 0, always)
-    expect(r.x).toBeCloseTo(-0.1, 12)
-    expect(r.moved).toEqual([])
   })
   it('被推的人背後是牆時不動，走的人被擋住', () => {
     const r = resolveMove({ x: 0.2, z: 0 }, { x: -1, z: 0 }, [body(1, 0.5, 0)], 0, (x) => x <= 0.6)
@@ -33,7 +28,7 @@ describe('resolveMove', () => {
     expect(Number.isFinite(r.x + r.z + r.moved[0]!.x + r.moved[0]!.z)).toBe(true)
   })
   it('結果不合法時退回原位', () => {
-    const r = resolveMove({ x: 0.2, z: 0 }, { x: -1, z: 0 }, [body(1, 0.5, 0, true)], 0, (x) => x > 0 || x === -1)
+    const r = resolveMove({ x: 0.25, z: 0 }, { x: -1, z: 0 }, [body(1, -0.2, 0)], 0, (x) => x <= 0.25)
     expect(r).toMatchObject({ x: -1, z: 0 })
   })
 })
@@ -45,13 +40,6 @@ describe('separate', () => {
       { n: 0, x: expect.closeTo(-SEPARATE_PER_TICK, 12), z: 0 },
       { n: 1, x: expect.closeTo(0.2 + SEPARATE_PER_TICK, 12), z: 0 },
     ])
-  })
-  it('兩個推不動的人都不動', () => {
-    expect(separate([body(0, 0, 0, true), body(1, 0.2, 0, true)], always)).toEqual([])
-  })
-  it('一方推不動時另一方移開', () => {
-    const out = separate([body(0, 0, 0, true), body(1, 0.55, 0)], always)
-    expect(out).toEqual([{ n: 1, x: expect.closeTo(0.6, 12), z: 0 }])
   })
   it('反覆呼叫後所有人互不重疊', () => {
     let bodies = [0, 1, 2, 3, 4].map((n) => body(n, n * 0.01, 0))
