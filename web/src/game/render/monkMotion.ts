@@ -1,6 +1,5 @@
 import * as THREE from 'three'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { ResourceTracker } from './ResourceTracker'
 
 export const FLASH_STEPS = ['flash_step_left', 'flash_step_right'] as const
 export const WANDERER_KICKS = ['wanderer_kick_left', 'wanderer_kick_right'] as const
@@ -22,17 +21,6 @@ function bindOffset(index: number) {
   return new THREE.Matrix4().makeTranslation(side * .183, .512, .015)
     .multiply(new THREE.Matrix4().makeRotationFromQuaternion(rotation))
     .multiply(new THREE.Matrix4().makeTranslation(-side * .09, -.55, -.08))
-}
-
-export function disposeMotionGltf(asset: GLTF): void {
-  const tracker = new ResourceTracker()
-  asset.scene.traverse(o => {
-    if (!(o instanceof THREE.Mesh)) return
-    if (o instanceof THREE.SkinnedMesh) tracker.track(o.skeleton)
-    tracker.track(o.geometry)
-    for (const m of Array.isArray(o.material) ? o.material : [o.material]) tracker.trackMaterial(m)
-  })
-  tracker.dispose()
 }
 
 type MotionClip = { first: number; lateral: number[]; hatFirst?: number }
@@ -57,11 +45,6 @@ function bearShakeWithHat(clip: THREE.AnimationClip) {
 
 /** 把新載入的片段接在既有列之後，保留已可用的姿勢和列索引。 */
 export function bakeMonkMotion([first, ...others]: [GLTF, ...GLTF[]], previous?: MonkPoses): MonkPoses {
-  const mesh = first.scene.getObjectByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh
-  const binds = bones.map((name, index) => {
-    const bone = mesh.skeleton.getBoneByName(name)!
-    return mesh.skeleton.boneInverses[mesh.skeleton.bones.indexOf(bone)]!.clone().multiply(bindOffset(index))
-  })
   const rows: number[] = []
   const clips = new Map(previous?.clips)
   const previousRows = previous?.texture.image.height ?? 0
@@ -71,6 +54,9 @@ export function bakeMonkMotion([first, ...others]: [GLTF, ...GLTF[]], previous?:
     const scene = gltf.scene
     const root = scene.getObjectByName('Root')!
     const joints = bones.map(name => scene.getObjectByName(name)!)
+    // 編舞的起始姿勢可能與繫結姿勢不同，沿用素材儲存的反向繫結矩陣。
+    const binds = joints.map((joint, index) =>
+      new THREE.Matrix4().fromArray(joint.userData.inverseBindMatrix).multiply(bindOffset(index)))
     const mixer = new THREE.AnimationMixer(scene)
     function sample(clip: THREE.AnimationClip, name: MonkMotion) {
       const blendStart = name !== 'bear_shake_loop' && name !== 'bear_shake_end'
