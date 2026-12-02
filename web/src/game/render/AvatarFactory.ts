@@ -511,7 +511,8 @@ function makeBubbleTexture(text: string): THREE.CanvasTexture {
  * 角色工廠與批次繪製擁有者。
  * 一般角色以 InstancedMesh 批次繪製：身體（袍或短褂、鞋）、膚色部分（頭、手與斗笠）與臉各分近、遠兩批，加上影子，不論人數多少都是 7 個 draw call（名牌另計，最近 12 人加上自己最多 13 個，對話泡泡每個正在說話的人 1 個；有人手上拿著香時另加 1 個，有人誦經時木魚與槌另加 1 個，羽球拍與掃帚也各在有人持握時另加 1 個）。
  * 臉（五官圖集）近遠都畫，各自貼在該 tier 的頭部曲面上，不投影。
- * 近處用完整模型並投射即時陰影；遠處用低面數模型（monk-lod.glb）且不投影，只留腳下的假影子。
+ * 浪子踢球與狗熊哆嗦毛各使用獨立的骨骼模型，每位表演者另外繪製一次。
+ * 一般角色近處用完整模型並投射即時陰影；遠處用低面數模型（monk-lod.glb）且不投影，只留腳下的假影子。
  * 模型是 Q 版小沙彌公仔（public/models/monk.glb，由 scripts/build-avatar.mjs 產生）。跳躍與閃身共用 GLB 取樣的骨骼姿勢。
  * 一般公仔動畫作用在無網格的 rig 節點上，sync() 把 pivot 的旋轉套在腳底、pivot 的升降轉成身體的壓扁與拉長；頭、手與臉不縮放，只隨肩膀升降。
  * 模型載入前（或載入失敗時）以簡單的圓柱與球代替。
@@ -869,6 +870,9 @@ export class AvatarFactory {
         if (r.hold === HOLD_RACKET) {
           r.dance.rightPalm(this.rigidPose)
           this.rackets.setMatrixAt(rackets++, this.placeRacket(0))
+        } else if (r.broomVisible) {
+          r.dance.rightPalm(this.rigidPose)
+          this.brooms.setMatrixAt(brooms++, this.placeBroom(0))
         }
         this.shadows.setMatrixAt(i++, r.shadow.matrixWorld)
         r.label.setY(FIGURE_HEIGHT + 0.3 + labelLift(r.outfit))
