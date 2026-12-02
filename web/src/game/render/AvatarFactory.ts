@@ -1,7 +1,5 @@
 import * as THREE from 'three'
-import { bakeMonkMotion, lateralAt, patchMonkMotion, type MonkMotion, type MonkPoses } from './monkMotion'
-import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { MonkDance, trackDanceAsset } from './MonkDance'
+import { bakeMonkMotion, lateralAt, patchMonkMotion, trackDanceAsset, type MonkMotion, type MonkPoses } from './monkMotion'
 import { MALLET_HEAD_Z, WOODFISH_FORWARD, WOODFISH_STRIKE_Y, createChantPropsGeometry, patchChantPropsMaterial } from './chantProps'
 import { createIncenseStickGeometry } from './IncenseSystem'
 import { RACKET_GRIP_Y, createRacketGeometry } from './racket'
@@ -28,9 +26,6 @@ export interface AvatarRig {
   prop: number
   /** 手上道具的抬起角度（弧度，0 為放下；誦經時是木魚槌抬離木魚的角度）。每幀重設為 0。 */
   propAngle: number
-  /** 播放中的 GLB 片段與其 0 至 1 的進度，由動作時間軸控制。 */
-  danceClip?: string
-  danceProgress?: number
 }
 
 /** 平常的臉：豆豆眼。 */
@@ -93,7 +88,6 @@ export interface Avatar extends AvatarRig {
 }
 
 interface AvatarRecord {
-  dance?: MonkDance
   rig: AvatarRig
   shadow: THREE.Object3D
   /** 衣裝編號（OUTFITS 的索引），外觀完全由它決定。 */
@@ -511,20 +505,18 @@ function makeBubbleTexture(text: string): THREE.CanvasTexture {
  * 角色工廠與批次繪製擁有者。
  * 一般角色以 InstancedMesh 批次繪製：身體（袍或短褂、鞋）、膚色部分（頭、手與斗笠）與臉各分近、遠兩批，加上影子，不論人數多少都是 7 個 draw call（名牌另計，最近 12 人加上自己最多 13 個，對話泡泡每個正在說話的人 1 個；有人手上拿著香時另加 1 個，有人誦經時木魚與槌另加 1 個，羽球拍與掃帚也各在有人持握時另加 1 個）。
  * 臉（五官圖集）近遠都畫，各自貼在該 tier 的頭部曲面上，不投影。
- * 浪子踢球與狗熊哆嗦毛各使用獨立的骨骼模型，每位表演者另外繪製一次。
  * 一般角色近處用完整模型並投射即時陰影；遠處用低面數模型（monk-lod.glb）且不投影，只留腳下的假影子。
- * 模型是 Q 版小沙彌公仔（public/models/monk.glb，由 scripts/build-avatar.mjs 產生）。跳躍與閃身共用 GLB 取樣的骨骼姿勢。
+ * 模型是 Q 版小沙彌公仔（public/models/monk.glb，由 scripts/build-avatar.mjs 產生）。跳躍、閃身與舞蹈共用 GLB 取樣的骨骼姿勢。
  * 一般公仔動畫作用在無網格的 rig 節點上，sync() 把 pivot 的旋轉套在腳底、pivot 的升降轉成身體的壓扁與拉長；頭、手與臉不縮放，只隨肩膀升降。
  * 模型載入前（或載入失敗時）以簡單的圓柱與球代替。
  */
 export class AvatarFactory {
-  private danceAssets = new Map<string, GLTF>()
   private disposed = false
   private poses?: MonkPoses
   private palette = { value: null as THREE.DataTexture | null }
 
   lateralMotion(name: MonkMotion, progress: number): number {
-    if (this.poses) return lateralAt(this.poses, name, progress)
+    if (this.poses?.clips.has(name)) return lateralAt(this.poses, name, progress)
     return (name === 'flash_step_left' ? 1.23 : -1.23) * progress
   }
 
@@ -689,22 +681,17 @@ export class AvatarFactory {
     // 動態載入 GLTFLoader（與 statues.ts 共用同一個延後載入的區塊）
     void import('three/examples/jsm/loaders/GLTFLoader.js').then(({ GLTFLoader }) => {
       if (this.disposed) return
-      for (const file of ['monk-wanderer-kick.glb', 'monk-bear-shake.glb']) {
-        new GLTFLoader().load(`${import.meta.env.BASE_URL}models/${file}`, asset => {
-          const resources = trackDanceAsset(asset)
-          if (this.disposed) return resources.dispose()
-          t.track(resources)
-          for (const clip of asset.animations) this.danceAssets.set(clip.name, asset)
-        })
-      }
-      new GLTFLoader().load(`${import.meta.env.BASE_URL}models/monk-flash-step.glb`, gltf => {
+      const loader = new GLTFLoader()
+      const files = ['monk-flash-step.glb', 'monk-wanderer-kick.glb', 'monk-bear-shake.glb']
+      void Promise.allSettled(files.map(file => loader.loadAsync(`${import.meta.env.BASE_URL}models/${file}`))).then(results => {
+        const assets = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
         try {
-          if (!this.disposed) {
-            this.poses = bakeMonkMotion(gltf)
-            this.palette.value = t.track(this.poses.texture)
-          }
+          const [first, ...others] = assets
+          if (this.disposed || !first) return
+          this.poses = bakeMonkMotion(first, ...others)
+          this.palette.value = t.track(this.poses.texture)
         } finally {
-          trackDanceAsset(gltf).dispose()
+          for (const asset of assets) trackDanceAsset(asset).dispose()
         }
       })
       ;['monk.glb', 'monk-lod.glb'].forEach((file, i) =>
@@ -833,7 +820,6 @@ export class AvatarFactory {
         record.hold = item === HOLD_RACKET ? HOLD_RACKET : 0
       },
       dispose: () => {
-        record.dance?.dispose()
         this.records.delete(record)
         root.removeFromParent()
         label.dispose()
@@ -858,29 +844,6 @@ export class AvatarFactory {
       if (!root.visible || i >= AVATAR_CAPACITY) continue
       root.updateMatrixWorld(true)
       const near = (root.position.x - x) ** 2 + (root.position.z - z) ** 2 <= nearRadius * nearRadius
-      // 骨骼舞蹈模型每人獨立繪製、面數高，只給近處的人；遠處照一般批次畫低面數模型（不跳舞）
-      const danceAsset = near && r.rig.danceClip && this.danceAssets.get(r.rig.danceClip)
-      if (danceAsset && r.rig.danceClip) {
-        if (r.dance?.asset !== danceAsset) {
-          r.dance?.dispose()
-          r.dance = new MonkDance(danceAsset)
-          root.add(r.dance.model)
-        }
-        r.dance.pose(r.rig.danceClip, r.rig.danceProgress ?? 0)
-        if (r.hold === HOLD_RACKET) {
-          r.dance.rightPalm(this.rigidPose)
-          this.rackets.setMatrixAt(rackets++, this.placeRacket(0))
-        } else if (r.broomVisible) {
-          r.dance.rightPalm(this.rigidPose)
-          this.brooms.setMatrixAt(brooms++, this.placeBroom(0))
-        }
-        this.shadows.setMatrixAt(i++, r.shadow.matrixWorld)
-        r.label.setY(FIGURE_HEIGHT + 0.3 + labelLift(r.outfit))
-        const bubble = r.getBubble()
-        if (bubble) bubble.position.y = r.bubbleY()
-        continue
-      }
-      if (r.dance) r.dance.model.visible = false
       // 公仔式動畫：整尊繞腳底傾斜；pivot 下降（蹲坐）時壓扁、上升（走路彈跳、呼吸）時拉長，體積大致不變。
       const stretch = 1 + (pivot.position.y - PIVOT_HEIGHT) / FIGURE_HEIGHT
       const side = 1 / Math.sqrt(stretch)
@@ -1012,8 +975,6 @@ export class AvatarFactory {
       m.removeFromParent()
       m.dispose()
     }
-    this.danceAssets.clear()
-    for (const r of this.records) r.dance?.dispose()
     this.records.clear()
     this.tracker.dispose()
   }

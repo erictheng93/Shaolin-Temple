@@ -2,11 +2,15 @@ import { readFileSync } from 'node:fs'
 import { AnimationMixer, LoopOnce, Matrix4, Vector3 } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { expect, it } from 'vitest'
-import { bakeMonkMotion, lateralAt } from '../render/monkMotion'
+import { bakeMonkMotion, lateralAt, type MonkMotion } from '../render/monkMotion'
+
+async function loadMotion(file: string) {
+  const bytes = readFileSync(new URL(`../../../public/models/${file}.glb`, import.meta.url))
+  return new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, '')
+}
 
 it('骨骼片段以 60 FPS 播放，閃身時支撐腳著地，跳躍後回到原位', async () => {
-  const bytes = readFileSync(new URL('../../../public/models/monk-flash-step.glb', import.meta.url))
-  const gltf = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, '')
+  const gltf = await loadMotion('monk-flash-step')
   const { scene, animations } = gltf
   const poses = bakeMonkMotion(gltf)
   expect(lateralAt(poses, 'flash_step_left', 1)).toBeCloseTo(1.23)
@@ -54,4 +58,24 @@ it('骨骼片段以 60 FPS 播放，閃身時支撐腳著地，跳躍後回到�
     mixer.stopAllAction()
   }
   poses.texture.dispose()
+})
+
+it('兩個舞蹈 GLB 可單獨合併取樣，狗熊哆嗦毛只在整支舞的起訖回到合十', async () => {
+  const [kick, bear] = await Promise.all([loadMotion('monk-wanderer-kick'), loadMotion('monk-bear-shake')])
+  const { clips, texture } = bakeMonkMotion(kick, bear)
+  expect([...clips.keys()]).toEqual(['wanderer_kick_left', 'wanderer_kick_right', 'bear_shake_start', 'bear_shake_loop', 'bear_shake_end'])
+  const palm = (name: MonkMotion, last = false) => {
+    const clip = clips.get(name)!
+    const row = clip.first + (last ? clip.lateral.length - 1 : 0)
+    return new Matrix4().fromArray(texture.image.data as Float32Array, row * texture.image.width * 4 + 14 * 16)
+  }
+  const rest = new Matrix4()
+  expect(palm('bear_shake_start')).toEqual(rest)
+  expect(palm('bear_shake_end', true)).toEqual(rest)
+  for (const [a, b] of [['bear_shake_start', 'bear_shake_loop'], ['bear_shake_loop', 'bear_shake_end']] as const) {
+    const seam = palm(a, true)
+    expect(seam).not.toEqual(rest)
+    seam.elements.forEach((v, i) => expect(v).toBeCloseTo(palm(b).elements[i]!, 5))
+  }
+  texture.dispose()
 })

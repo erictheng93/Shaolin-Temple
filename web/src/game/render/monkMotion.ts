@@ -1,8 +1,11 @@
 import * as THREE from 'three'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { ResourceTracker } from './ResourceTracker'
 
 export const FLASH_STEPS = ['flash_step_left', 'flash_step_right'] as const
-export type MonkMotion = 'jump' | typeof FLASH_STEPS[number]
+export const WANDERER_KICKS = ['wanderer_kick_left', 'wanderer_kick_right'] as const
+const motions = ['jump', ...FLASH_STEPS, ...WANDERER_KICKS, 'bear_shake_start', 'bear_shake_loop', 'bear_shake_end'] as const
+export type MonkMotion = typeof motions[number]
 
 // 索引與 build-avatar.mjs 的 _BIND 屬性一致。手掌和袖子共用前臂骨，繫結姿勢不同。
 const bones = ['Pelvis', 'Chest', 'Head', 'Thigh_L', 'Shin_L', 'Foot_L', 'Arm_L', 'Forearm_L', 'Forearm_L',
@@ -21,53 +24,64 @@ function bindOffset(index: number) {
     .multiply(new THREE.Matrix4().makeTranslation(-side * .09, -.55, -.08))
 }
 
-/** 右手掌（第 14 號）從角色模型到 GLB 骨架繫結姿勢的修正，骨骼舞蹈模型掛球拍時共用。 */
-export const RIGHT_PALM_BIND = bindOffset(14)
+export function trackDanceAsset(asset: GLTF): ResourceTracker {
+  const tracker = new ResourceTracker()
+  asset.scene.traverse(o => {
+    if (!(o instanceof THREE.SkinnedMesh)) return
+    tracker.track(o.skeleton)
+    tracker.track(o.geometry)
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) tracker.trackMaterial(m)
+  })
+  return tracker
+}
 
 /** 進場時從 GLB 取樣一次。每位玩家每幀只需提供姿勢的列索引。 */
-export function bakeMonkMotion(gltf: GLTF) {
-  const scene = gltf.scene
-  scene.updateMatrixWorld(true)
-  const mesh = scene.getObjectByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh
-  const root = scene.getObjectByName('Root')!
-  const joints = bones.map((name, index) => {
+export function bakeMonkMotion(first: GLTF, ...others: GLTF[]) {
+  const mesh = first.scene.getObjectByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh
+  const binds = bones.map((name, index) => {
     const bone = mesh.skeleton.getBoneByName(name)!
-    const inverse = mesh.skeleton.boneInverses[mesh.skeleton.bones.indexOf(bone)]!
-    return { bone, bind: inverse.clone().multiply(bindOffset(index)) }
+    return mesh.skeleton.boneInverses[mesh.skeleton.bones.indexOf(bone)]!.clone().multiply(bindOffset(index))
   })
-  const mixer = new THREE.AnimationMixer(scene)
   const rows: number[] = []
   const clips = new Map<MonkMotion, { first: number; lateral: number[] }>()
   const matrix = new THREE.Matrix4()
   const rootPosition = new THREE.Vector3()
-  for (const name of ['jump', ...FLASH_STEPS] as const) {
-    const clip = THREE.AnimationClip.findByName(gltf.animations, name)
-    if (!clip) throw new Error(`缺少角色動畫 ${name}`)
-    const last = Math.round(clip.duration * 60)
-    const lateral: number[] = []
-    clips.set(name, { first: rows.length / (16 * joints.length), lateral })
-    const action = mixer.clipAction(clip).setLoop(THREE.LoopOnce, 1)
-    action.clampWhenFinished = true
-    action.play()
-    for (let f = 0; f <= last; f++) {
-      mixer.setTime(Math.min(clip.duration, f / 60))
-      scene.updateMatrixWorld(true)
-      const x = root.getWorldPosition(rootPosition).x
-      lateral.push(x)
-      for (const { bone, bind } of joints) {
-        matrix.multiplyMatrices(bone.matrixWorld, bind)
-        // 側移由角色移動器套用，跳躍的垂直位移保留在骨架。
-        matrix.elements[12] -= x
-        // 起訖各三幀由合十姿勢過渡，手臂不會瞬間切換位置。
-        const blend = Math.min(1, f / 3, (last - f) / 3)
-        matrix.elements.forEach((value, i) => rows.push(THREE.MathUtils.lerp(i % 5 === 0 ? 1 : 0, value, blend)))
+  for (const gltf of [first, ...others]) {
+    const scene = gltf.scene
+    const root = scene.getObjectByName('Root')!
+    const joints = bones.map(name => scene.getObjectByName(name)!)
+    const mixer = new THREE.AnimationMixer(scene)
+    for (const name of motions) {
+      const clip = THREE.AnimationClip.findByName(gltf.animations, name)
+      if (!clip) continue
+      const blendStart = name !== 'bear_shake_loop' && name !== 'bear_shake_end'
+      const blendEnd = name !== 'bear_shake_loop' && name !== 'bear_shake_start'
+      const last = Math.round(clip.duration * 60)
+      const lateral: number[] = []
+      clips.set(name, { first: rows.length / (16 * bones.length), lateral })
+      const action = mixer.clipAction(clip).setLoop(THREE.LoopOnce, 1)
+      action.clampWhenFinished = true
+      action.play()
+      for (let f = 0; f <= last; f++) {
+        mixer.setTime(Math.min(clip.duration, f / 60))
+        scene.updateMatrixWorld(true)
+        const x = root.getWorldPosition(rootPosition).x
+        lateral.push(x)
+        const blend = Math.min(1, blendStart ? f / 3 : 1, blendEnd ? (last - f) / 3 : 1)
+        for (const [i, bone] of joints.entries()) {
+          matrix.multiplyMatrices(bone.matrixWorld, binds[i]!)
+          // 側移由角色移動器套用，跳躍的垂直位移保留在骨架。
+          matrix.elements[12] -= x
+          matrix.elements.forEach((value, i) => rows.push(THREE.MathUtils.lerp(i % 5 === 0 ? 1 : 0, value, blend)))
+        }
       }
+      mixer.stopAllAction()
     }
-    mixer.stopAllAction()
+    mixer.uncacheRoot(scene)
   }
-  mixer.uncacheRoot(scene)
   const width = bones.length * 4
-  const texture = new THREE.DataTexture(new Float32Array(rows), width, rows.length / (width * 4), THREE.RGBAFormat, THREE.FloatType)
+  const data = rows.length ? new Float32Array(rows) : new Float32Array(width * 4)
+  const texture = new THREE.DataTexture(data, width, data.length / (width * 4), THREE.RGBAFormat, THREE.FloatType)
   texture.needsUpdate = true
   return { texture, clips }
 }

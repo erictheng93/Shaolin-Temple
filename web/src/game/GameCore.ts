@@ -34,7 +34,7 @@ import { ARENA_LAYOUTS, normalizeArenaLayout } from './world/arena'
 import { SPORT_ACTIONS } from './world/sports/match'
 import { HALL_ENV, OUTDOOR_ENV, SceneRenderer } from './render/SceneRenderer'
 import { buildTempleScene, type TempleScene } from './render/TempleScene'
-import { poseHeldBroom, TOOL_SHED_ENTRANCE } from './render/toolShed'
+import { canHoldBroom, poseHeldBroom, TOOL_SHED_ENTRANCE } from './render/toolShed'
 import { CarFleet } from './render/CarFleet'
 import { resolveMove, type Body } from './world/collide'
 import { BOOTH_NPC, sessionState } from './world/vehicles'
@@ -1216,7 +1216,7 @@ export class GameCore {
       local.mover.target = null
     }
     local.avatar.setBroomVisible(this.hasBroom && this.zone === 'courtyard' && !riding &&
-      (local.anim.clip === null || local.anim.clip === 'sweep'))
+      canHoldBroom(local.anim.clip))
     const playersActive = this.players.update(now, dt, t, (id) => this.vehicles.riderCar(id))
     this.sports.update(now, dt, local.mover.x, local.mover.z, riding)
     // 比賽進行中（人在演武場）球在動：照「有操作」處理，不降到閒置幀率（背景分頁不會跑到這裡）
