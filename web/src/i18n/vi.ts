@@ -8,6 +8,13 @@ const vi: Record<MessageKey, string> = {
   'player.visitor': 'Khách',
   'locale.label': 'Ngôn ngữ',
 
+  'garden.shed': 'Nhà dụng cụ',
+  'garden.broom': 'Chổi',
+  'garden.take': 'Lấy chổi',
+  'garden.equipped': 'Đang cầm',
+  'garden.sweep': 'Quét lá',
+  'garden.sweeping': 'Đang quét · {stroke}/3',
+
   'entry.eyebrow': 'Không gian tĩnh tâm trực tuyến',
   'entry.lead': 'Hãy chậm lại, cùng mọi người lặng yên trong giây lát.',
   'entry.headphones': 'Nên đeo tai nghe.',

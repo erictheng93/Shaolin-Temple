@@ -10,6 +10,7 @@
 - `server/`：後端使用 Rust 與 Axum，進度與驗收標準見 [docs/BACKEND_TASKS.md](docs/BACKEND_TASKS.md)。
 - 前端開發時也可以用 `web/scripts/mock-server.mjs` 測試多人功能。它實作與正式伺服器相同的協定，不需要安裝 Rust。
 - 玩法：參拜——合十、跪拜與誦經（殿內蒲團）、上香（香爐）、敲鐘（庭院鐘亭，自動走到站位拉撞木撞鐘）。細節以 [docs/TECH_STACK.md](docs/TECH_STACK.md) 的「參拜」各節為準。
+- 庭院掃地：走到東牆旁的工具間，按 E 或點頭上的「工具間」領取掃帚。走到樹下的落葉旁，點「掃落葉」，小沙彌會自動掃三下。每位玩家各自清理自己畫面中的落葉。
 
 ## 環境需求
 
