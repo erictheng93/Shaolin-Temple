@@ -4345,7 +4345,12 @@
         "kick",
         "hit",
         "shoot",
-        "grab"
+        "grab",
+        "wanderer_kick_left",
+        "wanderer_kick_right",
+        "bear_shake",
+        "flash_step_left",
+        "flash_step_right"
       ],
       "valid": [
         {
@@ -4501,6 +4506,76 @@
             "id": "grab",
             "startedAtLow": 3785840571
           }
+        },
+        {
+          "name": "浪子左踢",
+          "input": {
+            "n": 9,
+            "id": "wanderer_kick_left",
+            "startedAt": 1794787204000
+          },
+          "hex": "03090ba05ba7e1",
+          "decoded": {
+            "n": 9,
+            "id": "wanderer_kick_left",
+            "startedAtLow": 3785841568
+          }
+        },
+        {
+          "name": "浪子右踢",
+          "input": {
+            "n": 9,
+            "id": "wanderer_kick_right",
+            "startedAt": 1794787205000
+          },
+          "hex": "03090c885fa7e1",
+          "decoded": {
+            "n": 9,
+            "id": "wanderer_kick_right",
+            "startedAtLow": 3785842568
+          }
+        },
+        {
+          "name": "狗熊哆嗦毛",
+          "input": {
+            "n": 10,
+            "id": "bear_shake",
+            "startedAt": 1794787206000
+          },
+          "hex": "030a0d7063a7e1",
+          "decoded": {
+            "n": 10,
+            "id": "bear_shake",
+            "startedAtLow": 3785843568
+          }
+        },
+        {
+          "name": "左閃身",
+          "input": {
+            "n": 11,
+            "id": "flash_step_left",
+            "startedAt": 1794787207000
+          },
+          "hex": "030b0e5867a7e1",
+          "decoded": {
+            "n": 11,
+            "id": "flash_step_left",
+            "startedAtLow": 3785844568
+          }
+        },
+        {
+          "name": "右閃身",
+          "input": {
+            "n": 11,
+            "id": "flash_step_right",
+            "startedAt": 1794787208000
+          },
+          "hex": "030b0f406ba7e1",
+          "decoded": {
+            "n": 11,
+            "id": "flash_step_right",
+            "startedAtLow": 3785845568
+          }
         }
       ],
       "invalid": [
@@ -4525,8 +4600,8 @@
           "hex": "03ff00004ca7e1"
         },
         {
-          "name": "未知動作編號 11（對照表之外）",
-          "hex": "03000b004ca7e1"
+          "name": "未知動作編號 16（對照表之外）",
+          "hex": "030010004ca7e1"
         },
         {
           "name": "未知動作編號 255",

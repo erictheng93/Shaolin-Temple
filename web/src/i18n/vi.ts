@@ -16,7 +16,7 @@ const vi: Record<MessageKey, string> = {
   'entry.enter': 'Vào chùa',
   'entry.preparing': 'Đang chuẩn bị…',
   'entry.hintPointer': 'Nhấp xuống đất để đi · Kéo để xoay góc nhìn · Chụm hai ngón hoặc cuộn chuột để phóng to, thu nhỏ',
-  'entry.hintKeys': 'Bàn phím: WASD / phím mũi tên, phím cách để nhảy',
+  'entry.hintKeys': 'Bàn phím: WASD / phím mũi tên, phím cách để nhảy, Q hoặc R để bước né',
   'entry.namePlaceholder': 'Để trống để nhận một pháp danh ngẫu nhiên',
   'entry.shuffleName': 'Đổi pháp danh khác',
   'entry.enterAsGuest': 'Vào chùa với tư cách khách',
@@ -52,6 +52,9 @@ const vi: Record<MessageKey, string> = {
   'action.chantEnd': 'Đứng dậy',
   'action.incense': 'Dâng hương',
   'action.bell': 'Thỉnh chuông',
+  'action.wandererKick': 'Lãng tử đá cầu',
+  'action.bearShake': 'Gấu rũ lông',
+  'action.flashStep': 'Bước né',
   'action.jump': 'Nhảy',
   'stat.worship': 'Lượt lễ',
 

@@ -142,7 +142,7 @@ function piece(p, withSash, build) {
 /** skin 的部位屬性 _PART（SCALAR）：0 皮膚（頭、耳朵、手）、1 斗笠。臉只從皮膚取，斗笠不戴時縮到一點。 */
 const SKIN_PART = { skin: 0, hat: 1 }
 
-const mesh = () => ({ p: [], n: [], col: [], out: [], indices: [] })
+const mesh = () => ({ bind: [], p: [], n: [], col: [], out: [], indices: [] })
 const norm = (v) => {
   const l = Math.hypot(...v) || 1
   return [v[0] / l, v[1] / l, v[2] / l]
@@ -159,8 +159,25 @@ function grid(m, base, rings, segs) {
   }
 }
 
+/** 骨索引順序見 monkMotion.ts。權重在建模時依部位建立，合十處重疊的左右手仍各屬自己的前臂。 */
+function bindPiece(m, base, kind, side) {
+  const leg = side > 0 ? 3 : 9
+  const clamp = (w) => Math.min(1, Math.max(0, w))
+  for (let i = base; i < m.p.length / 3; i++) {
+    const x = m.p[i * 3], y = m.p[i * 3 + 1]
+    if (kind === 'head') m.bind.push(2, 2, 0)
+    else if (kind === 'hand') m.bind.push(leg + 5, leg + 5, 0)
+    else if (kind === 'sleeve') m.bind.push(leg + 3, leg + 4, clamp((.56 - y) / .06))
+    else if (kind === 'shoe') m.bind.push(leg + 2, leg + 2, 0)
+    else if (kind === 'leg' && y < .224) m.bind.push(leg, leg + 1, clamp((.213 - y) / .046))
+    else if (kind === 'leg') m.bind.push(leg, 0, clamp((y - .224) / .065))
+    else if (kind === 'robe' && y < .31) m.bind.push(0, x > 0 ? 4 : 10, clamp((.31 - y) / .25) * clamp(Math.abs(x) / .12))
+    else m.bind.push(0, 1, clamp((y - .39) / .14))
+  }
+}
+
 /** 橢球。axis 有值時，橢球的 y 軸（r[1]）對準這個方向。 */
-function ellipsoid(m, c, r, color, segs, axis = [0, 1, 0], ringCount = Math.max(6, Math.round(segs * 0.66))) {
+function ellipsoid(m, c, r, color, segs, axis = [0, 1, 0], ringCount = Math.max(6, Math.round(segs * 0.66)), binding) {
   const y = norm(axis)
   const x = norm(cross(Math.abs(y[1]) > 0.9 ? [0, 0, 1] : [0, 1, 0], y))
   const z = cross(x, y)
@@ -180,6 +197,8 @@ function ellipsoid(m, c, r, color, segs, axis = [0, 1, 0], ringCount = Math.max(
       m.col.push(...color)
     }
   }
+  const kind = binding ?? (m === body ? 'torso' : 'head')
+  bindPiece(m, base, kind, Math.sign(c[0]))
   grid(m, base, rings, segs)
 }
 
@@ -208,6 +227,7 @@ function revolve(m, curve, color, segs, depth, opts = {}) {
       m.col.push(...colorAt(i))
     }
   })
+  bindPiece(m, base, m !== body ? 'head' : opts.center ? 'leg' : part === BODY_PART.robe ? 'robe' : 'torso', Math.sign(cx))
   grid(m, base, curve.length - 1, segs)
 }
 
@@ -238,13 +258,13 @@ lathe(body, ROBE_PROFILE, ROBE, seg(24, 11), ROBE_DEPTH)
 for (const side of [-1, 1]) {
   // 袖子：從肩膀垂到胸前合十處，袍與短褂共用（肩膀與手的位置相同）
   piece(BODY_PART.shared, true, () =>
-    ellipsoid(body, [side * 0.09, 0.55, 0.08], [0.062, 0.13, 0.066], ROBE, seg(16, 8), sleeveAxis(side), rg(10)),
+    ellipsoid(body, [side * 0.09, 0.55, 0.08], [0.062, 0.13, 0.066], ROBE, seg(16, 8), sleeveAxis(side), rg(10), 'sleeve'),
   )
   // 袍的袖口
-  ellipsoid(body, [side * 0.04, 0.505, 0.158], [0.05, 0.022, 0.052], TRIM, seg(12, 8), sleeveAxis(side), rg(6))
+  ellipsoid(body, [side * 0.04, 0.505, 0.158], [0.05, 0.022, 0.052], TRIM, seg(12, 8), sleeveAxis(side), rg(6), 'sleeve')
   // 鞋：從下襬前緣露出鞋尖，兩種輪廓共用
   piece(BODY_PART.shared, false, () =>
-    ellipsoid(body, [side * 0.075, 0.036, 0.135], [0.058, 0.036, 0.09], SHOE, seg(12, 8), undefined, rg(6)),
+    ellipsoid(body, [side * 0.075, 0.036, 0.135], [0.058, 0.036, 0.09], SHOE, seg(12, 8), undefined, rg(6), 'shoe'),
   )
 }
 
@@ -275,7 +295,7 @@ piece(BODY_PART.belt, false, () => {
     ellipsoid(body, [0.055, 0.418, 0.142], [0.026, 0.021, 0.016], ROBE, 8, undefined, 5)
     for (const side of [-1, 1]) {
       // 束袖口：寬袖的末端紮起來的一圈
-      ellipsoid(body, [side * 0.034, 0.499, 0.167], [0.043, 0.02, 0.045], ROBE, 12, sleeveAxis(side), 6)
+      ellipsoid(body, [side * 0.034, 0.499, 0.167], [0.043, 0.02, 0.045], ROBE, 12, sleeveAxis(side), 6, 'sleeve')
     }
   }
 })
@@ -293,7 +313,7 @@ ellipsoid(skin, HEAD.c, HEAD.r, ROBE, seg(32, 13), undefined, rg(21))
 for (const side of [-1, 1]) {
   ellipsoid(skin, [side * 0.245, 0.82, -0.02], [0.035, 0.062, 0.046], ROBE, seg(10, 8), undefined, rg(7))
   // 合十的手：兩片手掌貼在一起，指尖朝上略往前
-  ellipsoid(skin, [side * 0.014, 0.535, 0.19], [0.02, 0.06, 0.034], ROBE, seg(10, 8), [0, 1, -0.25], rg(7))
+  ellipsoid(skin, [side * 0.014, 0.535, 0.19], [0.02, 0.06, 0.034], ROBE, seg(10, 8), [0, 1, -0.25], rg(7), 'hand')
 }
 
 // 斗笠：上面是竹編的圓錐（頂端一顆小頂、往外一圈深一圈淺、帽沿收一道略深的邊），下面是陰暗的內側。
@@ -353,6 +373,7 @@ for (const [name, m] of [['body', body], ['skin', skin]]) {
   const attributes = {
     POSITION: accessor(new Float32Array(m.p), 'VEC3', 34962, true),
     NORMAL: accessor(new Float32Array(m.n), 'VEC3', 34962),
+    _BIND: accessor(new Float32Array(m.bind), 'VEC3', 34962),
     COLOR_0: accessor(new Float32Array(m.col), 'VEC3', 34962),
   }
   // 自訂屬性依 glTF 規定以底線開頭；three 的 GLTFLoader 載入後名稱轉小寫（_outfit、_part）

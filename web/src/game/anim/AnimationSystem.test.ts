@@ -27,15 +27,20 @@ describe('nod 片段', () => {
 })
 
 describe('knocked 片段', () => {
-  it('knocked 片段在一半時離地最高、結束時回到地面且 pivot 旋轉歸零', () => {
+  it.each(['knocked', 'knockedLong'])('%s 飛行中點最高，抵達落點後屈身再站起', (clip) => {
     const sys = new AnimationSystem()
     const state = createAnimState()
     const rig = makeRig()
-    sys.play(state, 'knocked', 0, 1800)
+    sys.play(state, clip, 0, 1800)
 
-    // p = 0.5 (900ms)
+    sys.apply(rig, state, 450, 0, 0)
+    expect(rig.lift).toBeCloseTo(9.81 * 0.45 ** 2 / 2)
+    expect(rig.pivot.rotation.x).toBeCloseTo(clip === 'knockedLong' ? -0.85 : Math.PI)
     sys.apply(rig, state, 900, 0, 0)
-    expect(rig.lift).toBeCloseTo(1.6)
+    expect(rig.lift).toBe(0)
+    const standing = rig.pivot.position.y
+    sys.apply(rig, state, 1050, 0, 0)
+    expect(rig.pivot.position.y).toBeLessThan(standing)
 
     // p = 1.0 (1800ms 結束)
     sys.apply(rig, state, 1800, 0, 0)
@@ -93,6 +98,7 @@ describe('jump 片段', () => {
     sys.apply(rig, state, JUMP_MS / 2, 0, 0)
     expect(state.clip).toBe('jump')
     expect(rig.lift).toBeCloseTo(0.45)
+    expect(rig.pivot.rotation.x).toBeGreaterThan(0.1)
     sys.play(state, 'bow', 0, 2200)
     sys.apply(rig, state, 100, 0, 0)
     expect(state.clip).toBeNull()

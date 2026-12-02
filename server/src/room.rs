@@ -46,14 +46,6 @@ const BUDGET_START: f64 = 1.0;
 /// 回傳位置校正給本人的最短間隔。
 const CORRECTION_GAP: Duration = Duration::from_millis(300);
 const MOVER_CORRECTION_DISTANCE: f64 = 0.05;
-const ROOTED_MOVE_DISTANCE: f64 = 0.05;
-/// 定點動作的「到位寬限」：已部署的客戶端先送 action、下一次送出佇列才送最後的 stop，
-/// 所以動作開始後這段時間內的第一個 stop 可以重新錨定站位（只一次）。
-const ROOTED_SETTLE: Duration = Duration::from_millis(500);
-/// 寬限內允許重新錨定的最大距離（公尺）：抵達時的 0.3 公尺吸附加上約一個送出間隔的步行。
-const ROOTED_SETTLE_DISTANCE: f64 = 0.6;
-/// 兩次授予定點免推的最短間隔，避免連續送動作把寬限串成緩慢的「免推步行」。
-const ROOTED_GRANT_GAP: Duration = Duration::from_secs(2);
 /// 每位玩家快取的 reqId 結果筆數。
 const ACK_CACHE: usize = 64;
 /// 改名額度（每位玩家，`rename` 與帶新名字的斷線恢復共用）：可連續改 2 次，之後平均每 2 秒 1 次。
@@ -206,6 +198,8 @@ pub(crate) struct Player {
     team: u8,
     hold: u8,
     jumped_at: Option<Instant>,
+    flash_at: Option<Instant>,
+    kick_at: Option<Instant>,
     sport_bucket: crate::rate_limit::Bucket,
     // 上一筆接受的位置與推得的速度；碰撞修正不覆蓋這筆樣本。
     sport_position: Option<(f64, f64)>,
@@ -248,22 +242,14 @@ pub(crate) struct Player {
     pub(crate) immune_until: Option<Instant>,
     pub(crate) trail: [(f64, f64); 4],
     pub(crate) trail_len: u8,
-    rooted_action: Option<RootedAction>,
-    /// 最近一次授予定點免推的時間（`ROOTED_GRANT_GAP` 冷卻用）。
-    rooted_granted_at: Option<Instant>,
-}
-
-struct RootedAction {
-    until: Instant,
-    /// 動作被接受的時間，到位寬限以它為基準。
-    started: Instant,
-    x: f64,
-    z: f64,
-    /// 已經因到位寬限重新錨定過一次。
-    settled: bool,
 }
 
 impl Player {
+    fn dodging(&self, now: Instant) -> bool {
+        self.flash_at
+            .is_some_and(|at| now - at < Duration::from_millis(600))
+    }
+
     fn connected_as(&self, who: &Who) -> bool {
         self.link.as_ref().is_some_and(|link| link.conn == who.conn)
     }
@@ -692,13 +678,6 @@ impl Room {
             && p.knocked_until.is_none_or(|t| now >= t)
     }
 
-    /// 定點動作（prostrate、chant、incense、bell）進行中。
-    pub(crate) fn rooted(p: &Player, now: Instant) -> bool {
-        p.rooted_action
-            .as_ref()
-            .is_some_and(|action| now < action.until)
-    }
-
     fn join(
         &mut self,
         name: String,
@@ -734,6 +713,8 @@ impl Room {
             team: 0,
             hold: 0,
             jumped_at: None,
+            flash_at: None,
+            kick_at: None,
             velocity: (0., 0.),
             sport_position: None,
             sport_bucket: crate::rate_limit::Bucket::sport(now),
@@ -766,8 +747,6 @@ impl Room {
             immune_until: None,
             trail: [(sx, sz); 4],
             trail_len: 1,
-            rooted_action: None,
-            rooted_granted_at: None,
         };
         self.players.insert(id.clone(), player);
         if !self.send_welcome(&id, now) {
@@ -976,7 +955,6 @@ impl Room {
                     n: q.n,
                     x: ox,
                     z: oz,
-                    rooted: Self::rooted(q, at),
                 }
             })
             .collect();
@@ -1009,21 +987,6 @@ impl Room {
         }
         p.track_velocity(final_x, final_z, moving, at);
         (p.x, p.z, p.heading, p.moving) = (final_x, final_z, heading, moving);
-        if let Some(action) = p.rooted_action.as_mut() {
-            let dist = (final_x - action.x).hypot(final_z - action.z);
-            if dist > ROOTED_MOVE_DISTANCE {
-                if !moving
-                    && !action.settled
-                    && dist <= ROOTED_SETTLE_DISTANCE
-                    && at.saturating_duration_since(action.started) <= ROOTED_SETTLE
-                {
-                    // 到位寬限：action 先到、最後的 stop 後到，重新錨定一次並保留免推。
-                    (action.x, action.z, action.settled) = (final_x, final_z, true);
-                } else {
-                    p.rooted_action = None;
-                }
-            }
-        }
         let moved_dist = (final_x - p_prev.0).hypot(final_z - p_prev.1);
         p.budget = (budget - moved_dist).max(0.0);
         p.last_at = at;
@@ -1116,9 +1079,28 @@ impl Room {
         }
         let known = world::action(&action);
         let sport = world::is_sport_action(&action);
+        let flash = matches!(action.as_str(), "flash_step_left" | "flash_step_right");
+        let kick = matches!(
+            action.as_str(),
+            "wanderer_kick_left" | "wanderer_kick_right"
+        );
         let reason = match direction {
             _ if !sport && p.knocked_until.is_some_and(|t| now < t) => Some("knocked"),
             None => Some("unsupported_data"),
+            _ if (flash || kick) && p.riding.is_some() => Some("riding"),
+            _ if (flash || kick)
+                && (p.dodging(now)
+                    || p.kick_at
+                        .is_some_and(|at| now - at < Duration::from_millis(850))) =>
+            {
+                Some("rate_limited")
+            }
+            _ if flash
+                && p.flash_at
+                    .is_some_and(|at| now - at < Duration::from_millis(800)) =>
+            {
+                Some("rate_limited")
+            }
             Some(_) if sport && !p.sport_bucket.take(now) => {
                 self.metrics.rate_limited();
                 Some("rate_limited")
@@ -1143,6 +1125,12 @@ impl Room {
         }
         p.acks.push_back((req_id, ack.clone()));
         if let (None, Some(id), Some(code)) = (reason, known, world::action_code(&action)) {
+            if flash {
+                p.flash_at = Some(now);
+            }
+            if kick {
+                p.kick_at = Some(now);
+            }
             if id == "jump" {
                 p.jumped_at = Some(now);
             }
@@ -1162,22 +1150,6 @@ impl Room {
                 id: id.into(),
                 started_at: started_at - now.saturating_duration_since(base).as_secs_f64() * 1000.0,
             });
-            let cooled = p
-                .rooted_granted_at
-                .is_none_or(|at| now.saturating_duration_since(at) >= ROOTED_GRANT_GAP);
-            if p.riding.is_none() && world::action_rooted_in(id, p.zone.id) && cooled {
-                let ms = world::action_duration_ms(id).unwrap_or(0);
-                p.rooted_granted_at = Some(now);
-                p.rooted_action = Some(RootedAction {
-                    until: base + Duration::from_millis(ms),
-                    started: now,
-                    x: p.x,
-                    z: p.z,
-                    settled: false,
-                });
-            } else {
-                p.rooted_action = None;
-            }
             let everywhere = world::action_heard_everywhere(id, p.zone.id);
             started = Some((p.n, code, started_at, p.zone.id, everywhere));
         }
@@ -1195,6 +1167,45 @@ impl Room {
             self.broadcast(message, now, |q| {
                 (everywhere || q.zone.id == zone) && q.id != who.id
             });
+            if kick {
+                self.kick_forward(&who.id, now);
+            }
+        }
+    }
+
+    fn kick_forward(&mut self, id: &str, now: Instant) {
+        let from = &self.players[id];
+        let zone = from.zone;
+        let (sx, sz) = from.heading.sin_cos();
+        let target = self
+            .players
+            .values()
+            .filter_map(|p| {
+                if p.id == id
+                    || p.zone.id != zone.id
+                    || !Self::collides(p, now)
+                    || p.immune_until.is_some_and(|t| now < t)
+                {
+                    return None;
+                }
+                let (dx, dz) = (p.x - from.x, p.z - from.z);
+                let distance = dx.hypot(dz);
+                if !(0.001..=1.5).contains(&distance)
+                    || dx * sx + dz * sz < distance * std::f64::consts::FRAC_1_SQRT_2
+                {
+                    return None;
+                }
+                let (dx, dz) = (dx / distance, dz / distance);
+                let end = crate::vehicles::knock_landing(zone, from.x, from.z, dx, dz, distance);
+                if (end.0 - p.x).hypot(end.1 - p.z) > 0.001 {
+                    return None;
+                }
+                Some((distance, p.n, p.id.clone(), dx, dz))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        if let Some((_, _, id, dx, dz)) = target {
+            let msg = vehicles::knock_player(self.players.get_mut(&id).unwrap(), dx, dz, 1.5, now);
+            self.broadcast(msg, now, |p| p.zone.id == zone.id);
         }
     }
 
@@ -1303,7 +1314,6 @@ impl Room {
         p.velocity = (0., 0.);
         p.trail = [(spawn.x, spawn.z); 4];
         p.trail_len = 1;
-        p.rooted_action = None;
         p.correction_pending = false;
         let message = ServerMessage::Zone {
             id: who.id.clone(),
@@ -1423,7 +1433,6 @@ impl Room {
                     n: p.n,
                     x: p.x,
                     z: p.z,
-                    rooted: Self::rooted(p, now),
                 })
                 .collect();
             bodies.sort_by_key(|b| b.n);

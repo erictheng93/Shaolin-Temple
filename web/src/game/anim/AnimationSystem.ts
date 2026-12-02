@@ -1,3 +1,4 @@
+import { VEHICLES } from '../world/vehicles'
 import type { AvatarRig } from '../render/AvatarFactory'
 import { FACE_CALM, FACE_SMILE, FACE_DIZZY, PIVOT_HEIGHT, PROP_NONE } from '../render/AvatarFactory'
 
@@ -28,9 +29,24 @@ export const smooth = (x: number) => x * x * (3 - 2 * x)
 export const envelope = (p: number, rise = 0.3, fall = 0.35): number =>
   p < rise ? smooth(p / rise) : p > 1 - fall ? smooth((1 - p) / fall) : 1
 
+const { flightMs, recoverMs } = VEHICLES.knock
+
+function knockPose(rig: AvatarRig, progress: number, spin: boolean): void {
+  const elapsed = progress * (flightMs + recoverMs)
+  const t = Math.min(elapsed, flightMs) / 1000
+  // 相同高度起落的等加速度拋體，水平方向由伺服器落點決定。
+  rig.lift = 0.5 * 9.81 * t * (flightMs / 1000 - t)
+  rig.face = FACE_DIZZY
+  const air = t / (flightMs / 1000)
+  rig.pivot.rotation.x = spin ? 2 * Math.PI * smooth(air) : -0.85 * Math.sin(Math.PI * air)
+  if (elapsed > flightMs) {
+    const settle = (elapsed - flightMs) / recoverMs
+    rig.pivot.position.y -= 0.26 * envelope(settle, 0.12, 0.7)
+  }
+}
+
 /**
- * 程序化角色動畫。沒有骨架動畫，只旋轉／位移少數節點，手機上成本很低。
- * 玩法定案後可用 registerClip() 加入新動作，或改接 glTF 骨架動畫。
+ * 依動作時間套用公仔姿勢，或提供 GLB 片段及播放進度給角色繪製器。
  */
 export class AnimationSystem {
   private clips = new Map<string, ClipFn>([
@@ -51,15 +67,8 @@ export class AnimationSystem {
       rig.pivot.position.y = PIVOT_HEIGHT - 0.18
       rig.pivot.rotation.x = 0.2
     }],
-    ['knocked', (rig, p) => {
-      rig.lift = Math.max(0, 4 * 1.6 * p * (1 - p))
-      rig.face = FACE_DIZZY
-      if (p < 0.8) {
-        rig.pivot.rotation.x = Math.sin((p / 0.8) * Math.PI) * Math.PI * 4
-      } else {
-        rig.pivot.rotation.set(0, 0, 0)
-      }
-    }],
+    ['knocked', (rig, p) => knockPose(rig, p, true)],
+    ['knockedLong', (rig, p) => knockPose(rig, p, false)],
   ])
 
   /** 走路時不會被取消的片段（例如跳躍：邊走邊跳）。 */
@@ -91,6 +100,8 @@ export class AnimationSystem {
 
   /** 每幀套用姿勢。now 為毫秒，t 為秒（呼吸用）。 */
   apply(rig: AvatarRig, state: AnimState, now: number, dt: number, t: number): void {
+    rig.danceClip = undefined
+    rig.motion = undefined
     rig.lift = 0
     rig.pivot.rotation.set(0, 0, 0)
     rig.pivot.position.y = PIVOT_HEIGHT
