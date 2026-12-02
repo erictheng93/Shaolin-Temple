@@ -1014,7 +1014,7 @@ export class GameCore {
       this.vehicles.advance(dt, now)
       moving = false
       local.anim.moving = false
-      if (local.anim.clip !== 'ride' && local.anim.clip !== 'knocked') {
+      if (local.anim.clip !== 'ride' && local.anim.clip !== 'knocked' && local.anim.clip !== 'knockedLong') {
         this.anim.play(local.anim, 'ride', now, Infinity)
       }
       if (this.wasMoving) {

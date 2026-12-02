@@ -351,7 +351,7 @@ export class Players {
       if (car) {
         this.snapTo(r, car.x, car.z, car.heading, now)
         r.anim.moving = false
-        if (r.anim.clip !== 'ride' && r.anim.clip !== 'knocked') {
+        if (r.anim.clip !== 'ride' && r.anim.clip !== 'knocked' && r.anim.clip !== 'knockedLong') {
           this.anim.play(r.anim, 'ride', now, Infinity)
         }
       } else {
