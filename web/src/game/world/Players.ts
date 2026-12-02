@@ -2,12 +2,14 @@ import type * as THREE from 'three'
 import { AnimationSystem, createAnimState, type AnimState } from '../anim/AnimationSystem'
 import { AvatarFactory, type Avatar } from '../render/AvatarFactory'
 import type { PlayerSnapshot } from '../net/protocol'
+import { canHoldBroom } from '../render/toolShed'
 import { SPAWN } from './layout'
 import { DEFAULT_OUTFIT, normalizeOutfit } from './outfits'
 import { REMOTE_MOVE_TIMEOUT_MS, REMOTE_SNAP_DISTANCE, sampleBetween, stepDuration, type Sample } from './interp'
 import type { MoverState } from './movement'
 
 export interface RemotePlayer {
+  broom: boolean
   id: string
   name: string
   avatar: Avatar
@@ -113,6 +115,7 @@ export class Players {
         existing.n = p.n
         this.byN.set(p.n, existing)
       }
+      existing.broom = p.broom ?? false
       existing.zone = p.zone ?? 'courtyard'
       // 同一個 id 的快照帶了不同的名字：以快照為準（v4 的改名走 name 訊息，這裡只是保險）。
       if (p.name !== existing.name) {
@@ -134,6 +137,7 @@ export class Players {
     const avatar = this.factory.create({ name: p.name, outfit, local: false })
     this.parent.add(avatar.root)
     const r: RemotePlayer = {
+      broom: p.broom ?? false,
       id: p.id,
       name: p.name,
       avatar,
@@ -274,9 +278,9 @@ export class Players {
 
   /**
    * 加一尊不會走動的 NPC（本機物件，不經網路）。用玩家同一套公仔與批次繪製，不增加 draw call。
-   * y 是腳底高度（站在台子或凳子上時用）。回傳的函式讓它點一次頭。
+   * y 是腳底高度（站在台子或凳子上時用）。回傳控制名牌與點頭的方法。
    */
-  addNpc(o: { name: string; outfit: number; zone: string; x: number; y: number; z: number; heading: number }): () => void {
+  addNpc(o: { name: string; outfit: number; zone: string; x: number; y: number; z: number; heading: number }) {
     const avatar = this.factory.create({ name: o.name, outfit: o.outfit, local: false })
     avatar.root.position.set(o.x, o.y, o.z)
     avatar.root.rotation.y = o.heading
@@ -285,7 +289,7 @@ export class Players {
     this.parent.add(avatar.root)
     const npc = { avatar, anim: createAnimState(), zone: o.zone }
     this.npcs.push(npc)
-    return () => this.anim.play(npc.anim, 'nod', performance.now(), 900)
+    return { setName: avatar.setName, nod: () => this.anim.play(npc.anim, 'nod', performance.now(), 900) }
   }
 
   syncLocalTransform(): void {
@@ -365,6 +369,7 @@ export class Players {
         r.anim.moving = now < r.lockedUntil ? false : r.serverMoving || arriving
       }
       if (!r.avatar.root.visible) continue
+      r.avatar.setBroomVisible(r.broom && r.zone === 'courtyard' && !car && canHoldBroom(r.anim.clip))
       r.avatar.root.position.set(r.x, 0, r.z)
       r.avatar.root.rotation.y = r.heading
       this.anim.apply(r.avatar, r.anim, now, dt, t)

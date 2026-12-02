@@ -103,6 +103,19 @@ fn normalize(value: serde_json::Value) -> serde_json::Value {
         other => other,
     }
 }
+/// 工具間入口與前端 `TOOL_SHED_ENTRANCE` 共用固定資料。
+#[test]
+fn tool_shed_entrance_matches_the_shared_fixture() {
+    let shed = &fixtures()["toolShedEntrance"];
+    assert_eq!(
+        (shed["x"].as_f64(), shed["z"].as_f64()),
+        (
+            Some(world::TOOL_SHED_ENTRANCE.0),
+            Some(world::TOOL_SHED_ENTRANCE.1)
+        )
+    );
+}
+
 /// 演武場佈置數量與前端 `ARENA_LAYOUT_COUNT` 共用固定資料；有效範例的編號都在範圍內。
 #[test]
 fn arena_fixtures_match_the_shared_count() {

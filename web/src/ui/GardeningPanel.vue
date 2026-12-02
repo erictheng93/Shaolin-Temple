@@ -3,8 +3,8 @@ import { ref, watchPostEffect } from 'vue'
 import type { UiState } from '../game/GameCore'
 import { t } from '../i18n'
 
-const props = defineProps<{ gardening: UiState['gardening'] }>()
-const emit = defineEmits<{ open: []; close: []; equip: []; sweep: [] }>()
+const props = defineProps<{ gardening: UiState['gardening']; rideShortcut: boolean }>()
+const emit = defineEmits<{ open: []; close: []; exchange: []; release: []; sweep: [] }>()
 const dialog = ref<HTMLDialogElement | null>(null)
 
 watchPostEffect(() => {
@@ -17,9 +17,12 @@ watchPostEffect(() => {
 </script>
 
 <template>
-  <div v-if="gardening.nearShed || gardening.canSweep || gardening.stroke" class="prompt" @keydown.space.stop @keyup.space.stop>
+  <div v-if="gardening.canRelease || gardening.nearShed || gardening.canSweep || gardening.stroke" class="prompt" @keydown.space.stop @keyup.space.stop>
     <button v-if="gardening.nearShed && !gardening.stroke" class="icon-btn" type="button" @click="emit('open')">
-      <kbd aria-hidden="true">E</kbd>{{ t('garden.shed') }}
+      <kbd v-if="!rideShortcut" aria-hidden="true">E</kbd>{{ t('garden.shed') }}
+    </button>
+    <button v-if="gardening.canRelease" class="icon-btn" type="button" @click="emit('release')">
+      <kbd v-if="!rideShortcut" aria-hidden="true">E</kbd>{{ gardening.recipient ? t('garden.give', { name: gardening.recipient }) : t('garden.drop') }}
     </button>
     <button v-if="gardening.canSweep && !gardening.stroke" class="icon-btn" type="button" @click="emit('sweep')">
       {{ t('garden.sweep') }}
@@ -33,10 +36,10 @@ watchPostEffect(() => {
         <h2 id="shed-title">{{ t('garden.shed') }}</h2>
         <button class="close" type="button" :aria-label="t('ride.modal.close')" @click="emit('close')">×</button>
       </header>
-      <button class="tool" type="button" :disabled="gardening.hasBroom" @click="emit('equip')">
+      <button class="tool" type="button" @click="emit('exchange')">
         <span class="broom" aria-hidden="true">🧹</span>
         <strong>{{ t('garden.broom') }}</strong>
-        <span class="choice">{{ t(gardening.hasBroom ? 'garden.equipped' : 'garden.take') }}</span>
+        <span class="choice">{{ t(gardening.hasBroom ? 'garden.return' : 'garden.take') }}</span>
       </button>
     </section>
   </dialog>

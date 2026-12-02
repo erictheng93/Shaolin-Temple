@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest'
 import * as THREE from 'three'
-import { WORLD_BOUNDS } from '../world/layout'
+import { TOOL_SHED_ENTRANCE, WORLD_BOUNDS } from '../world/layout'
 import type { AvatarRig } from './AvatarFactory'
 import { ResourceTracker } from './ResourceTracker'
-import { canHoldBroom, createToolShed, poseHeldBroom, TOOL_SHED_ENTRANCE } from './toolShed'
+import { canHoldBroom, createToolShed, poseHeldBroom } from './toolShed'
 
 it('keeps the timber frame outside the walking area and the entrance within reach', () => {
   const resources = new ResourceTracker()

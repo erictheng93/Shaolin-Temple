@@ -40,7 +40,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { createSimWorld } from '../src/game/vehicles/simCore.ts'
 import { dequantizeDrive } from '../src/game/vehicles/drive.ts'
 import { MIN_DIST, TOLERANCE, resolveMove, separate } from '../src/game/world/collide.ts'
-import { OBSTACLES } from '../src/game/world/layout.ts'
+import { OBSTACLES, TOOL_SHED_ENTRANCE } from '../src/game/world/layout.ts'
 import { ZONES as zoneDefs } from '../src/game/world/zones.ts'
 import { VEHICLES, knockLanding, sessionState } from '../src/game/world/vehicles.ts'
 import { BELL_STATIONS, SOLIDS, TREE_SOLIDS, WORLD_BOUNDS } from '../src/game/world/layout.ts'
@@ -92,11 +92,11 @@ const sanitizeChat = (text) =>
     .join('')
     .trim()
 // 限速的 token bucket（突發 3 則、每 2 秒補 1 則）；聊天與更換衣裝各自獨立計數。
-const takeToken = (p, key) => {
+const takeToken = (p, key, refillMs = 2000) => {
   const t = now()
   const buckets = (p.buckets ??= {})
   const b = (buckets[key] ??= { tokens: 3, at: t })
-  b.tokens = Math.min(3, b.tokens + (t - b.at) / 2000)
+  b.tokens = Math.min(3, b.tokens + (t - b.at) / refillMs)
   b.at = t
   if (b.tokens < 1) return false
   b.tokens -= 1
@@ -451,8 +451,7 @@ const dismountPlayer = (p) => {
   p.x = landing.x
   p.z = landing.z
   p.heading = ch
-  p.moving = false
-  dirty.delete(p)
+  queueMove(p, false)
 
   if (p.ws && p.ws.readyState === 1) {
     sendTuples(p.ws, 'sync', [tuple(p)])
@@ -626,7 +625,7 @@ const sendTuples = (ws, t, list) => {
     if (frame && ws.readyState === 1) ws.send(frame)
   }
 }
-const snapshot = (p) => ({ id: p.id, n: p.n, name: p.name, x: p.x, z: p.z, heading: p.heading, zone: p.zone, outfit: p.outfit, team: p.team ?? 0, hold: p.hold ?? 0 })
+const snapshot = (p) => ({ id: p.id, n: p.n, name: p.name, x: p.x, z: p.z, heading: p.heading, zone: p.zone, outfit: p.outfit, broom: p.broom || undefined, team: p.team ?? 0, hold: p.hold ?? 0 })
 
 // ---- 演武場比賽 ----
 const match = new Match()
@@ -1459,6 +1458,28 @@ wss.on('connection', (ws) => {
         me.team = m.team
         broadcast({ t: 'team', id: me.id, team: me.team })
         break
+      case 'broom': {
+        if (!takeToken(me, 'broom', 500)) {
+          send(ws, { t: 'error', code: 'rate_limited', message: 'Too many requests, try again shortly' })
+          break
+        }
+        const op = m.op
+        const atShed = Math.hypot(me.x - TOOL_SHED_ENTRANCE.x, me.z - TOOL_SHED_ENTRANCE.z) <= 2
+        const other = players.get(op?.give)
+        const valid = me.zone === 'courtyard' && collides(me) && (
+          (op === 'take' && atShed && !me.broom) ||
+          (me.broom && (op === 'drop' || (op === 'return' && atShed) ||
+            (other && other.zone === me.zone && collides(other) && !other.broom &&
+              Math.hypot(me.x - other.x, me.z - other.z) <= 2))))
+        if (!valid) {
+          send(ws, { t: 'error', code: 'broom_unavailable', message: 'Broom unavailable' })
+          break
+        }
+        me.broom = op === 'take'
+        if (other) other.broom = true
+        broadcast({ t: 'broom', id: me.id, held: me.broom, to: other?.id })
+        break
+      }
       case 'outfit':
         if (!takeToken(me, 'outfit') || !validOutfit(m.outfit) || m.outfit === me.outfit) break
         me.outfit = m.outfit

@@ -2,9 +2,13 @@
   "_comment": "協定版本 6 的共用固定資料。server／client 為有效的 JSON 訊息；invalid.server 是前端 decode() 必須拒絕（回傳 null）的伺服器訊息，invalid.client 是伺服器必須視為無效訊息的上行訊息（每筆的 message 是訊息本身）；binary 為二進位幀（hex）：valid／invalid 是 moves／sync，input 是伺服器編碼前的 tuple、decoded 是解碼後的 tuple；action 是動作廣播（codes 為動作編號對照表，索引即編號；unwrap 為由 32 位元 startedAt 還原絕對時間的案例）；cars 為碰碰車狀態廣播（每台車的 bump 是撞擊種類：0 沒撞、1 wall、2 tree、3 car）。binary 由 server/tests/protocol-v6-vectors.py 產生，見 docs/superpowers/plans/2026-11-21-bumper-cars.md 任務 5。 運動擴充（不升版）：teamCount 鎖住 protocol.ts 與 Rust 的 TEAM_COUNT；binary.balls 是球的幀（0x05）；actionData 是 action 的 data 驗證（accept 回 ack ok 或規則的拒絕原因，reject 一律回 ack { ok: false, reason: \"unsupported_data\" }）。 羽球擴充（不升版）：下行 hold（玩家手上的東西）與 PlayerSnapshot.hold。",
   "outfitCount": 8,
   "arenaLayoutCount": 6,
+  "toolShedEntrance": {"x": 18.3, "z": 9.5},
   "teamCount": 3,
   "kindCount": 4,
   "server": [
+    {"t": "broom", "id": "a", "held": true},
+    {"t": "broom", "id": "a", "held": false},
+    {"t": "broom", "id": "a", "held": false, "to": "b"},
     {
       "t": "chat",
       "id": "a",
@@ -27,7 +31,8 @@
           "z": 0,
           "heading": 0,
           "zone": "courtyard",
-          "outfit": 2
+          "outfit": 2,
+          "broom": true
         }
       ],
       "cars": []
@@ -350,6 +355,10 @@
     }
   ],
   "client": [
+    {"t": "broom", "op": "take"},
+    {"t": "broom", "op": "return"},
+    {"t": "broom", "op": "drop"},
+    {"t": "broom", "op": {"give": "b"}},
     {
       "t": "chat",
       "text": "阿彌陀佛"
@@ -492,6 +501,10 @@
   ],
   "invalid": {
     "server": [
+      {"name": "broom missing id", "message": {"t": "broom", "held": true}},
+      {"name": "broom nonboolean held", "message": {"t": "broom", "id": "a", "held": 1}},
+      {"name": "broom invalid recipient", "message": {"t": "broom", "id": "a", "held": false, "to": 1}},
+      {"name": "snapshot nonboolean broom", "message": {"t": "join", "player": {"id": "a", "n": 0, "name": "n", "x": 0, "z": 0, "heading": 0, "zone": "courtyard", "outfit": 2, "broom": 1}}},
       {
         "name": "welcome.auth 不是 guest／google／line",
         "message": {
@@ -1108,6 +1121,12 @@
       }
     ],
     "client": [
+      {"name": "broom unknown op", "message": {"t": "broom", "op": "give"}},
+      {"name": "broom invalid take", "message": {"t": "broom", "op": {"take": true}}},
+      {"name": "broom invalid return", "message": {"t": "broom", "op": {"return": true}}},
+      {"name": "broom invalid drop", "message": {"t": "broom", "op": {"drop": true}}},
+      {"name": "broom empty recipient", "message": {"t": "broom", "op": {"give": ""}}},
+      {"name": "broom oversize recipient", "message": {"t": "broom", "op": {"give": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}},
       {
         "name": "fair 缺 open",
         "message": {

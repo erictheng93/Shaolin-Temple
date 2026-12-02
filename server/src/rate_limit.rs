@@ -107,9 +107,10 @@ impl RateLimiter {
             // 運動額度由房間在 reqId 去重後扣除。
             ClientMessage::Action { id, .. } if crate::world::is_sport_action(id) => None,
             ClientMessage::Team { .. } => Some(&mut self.team),
-            ClientMessage::Action { .. } | ClientMessage::Claim | ClientMessage::Ride { .. } => {
-                Some(&mut self.action)
-            }
+            ClientMessage::Broom { .. }
+            | ClientMessage::Action { .. }
+            | ClientMessage::Claim
+            | ClientMessage::Ride { .. } => Some(&mut self.action),
             ClientMessage::Drive { .. } => Some(&mut self.drive),
             ClientMessage::Chat { .. } => Some(&mut self.chat),
             // fair、arena 與衣裝共用額度（都是低頻的狀態切換）

@@ -65,6 +65,8 @@ npm run capture:doorway              # 殿門兩側的景：無頭 Chrome 擷取
 
 ### 網路協定
 
+- 庭院掃帚使用 v6 JSON。上行 `broom.op` 為 `"take"`、`"return"`、`"drop"` 或 `{"give":"玩家 ID"}`。下行 `{t:"broom", id, held, to?}` 廣播給全房，交接時同時更新雙方。加入與重連讀取快照的 `broom`，省略代表空手。
+
 - `src/game/net/protocol.ts` 是前後端協定的定義來源（版本 6）。下行的 `moves`／`sync`／`action`／`cars` 是 WebSocket 二進位幀（`net/binaryFrame.ts`，位元組配置見 docs/BACKEND_TASKS.md T8、版本 5 與版本 6），其餘訊息與所有上行（含帶 `reqId` 的 `action` 與 `ack`、車輛控制 `claim`／`ride`／`drive`）都是 JSON。編碼集中在 `encode()`／`decode()`；`decode()` 依收到字串或 `ArrayBuffer` 分流並負責驗證，新增伺服器訊息時同步擴充型別與驗證。改協定時前端、mock 伺服器與後端在同一個 PR 修改，共用固定資料 `server/tests/protocol-v6.json`（有效／無效的 JSON 訊息與二進位測試向量，向量由 `server/tests/protocol-v6-vectors.py` 獨立產生）兩邊的測試都要讀。版本不符時伺服器回 `unsupported_version`。
 - 車輛協定（v5 加入，v6 改 `cars` 旗標）：車輛物理與檔口位置以 `shared/vehicles.json` 為唯一來源。上行 JSON 包含：`claim`（借車，近檔口 2.5m 內；不帶車種，伺服器在還有餘額的車種裡依 `weight` 抽）、`ride`（上下車）、`drive`（駕駛輸入，dir 與 mag，帶 seq 供客戶端預測校正）；下行 JSON 包含：`car`（車輛生成快照）、`carGone`（車輛回收）、`knock`（被撞飛事件）；下行高頻二進位幀 `cars`（幀代碼 0x04，表頭 3 bytes 帶 ack，每台車 12 bytes：旗標 byte 含車號、occupied 與 2 位元的撞擊種類 `bump`（0 沒撞、1 建築與其他靜態物、2 樹、3 另一台車；bit 7 保留為 0），量化座標 x/z、朝向 heading、線速度 vx/vz 與角速度 w，不含 kind 與 driver），15 Hz 僅向庭院在線玩家廣播。
 - `action` 幀（7 bytes）以房內短編號 `n` 指稱執行者、以一個 byte 的動作編號指稱動作、只帶 `startedAt` 的低 32 位元。`NetworkClient` 的 `FrameContext`（由 `welcome`／`join`／`leave` 維護 `n → id`，由 `welcome`／`pong` 估計伺服器時間）在 `decode()` 時還原成 `{ t: 'action', playerId, id, startedAt }`（絕對 Unix 毫秒，與 v2 相同），GameCore 與玩法看不出差別；對照不到的 `n` 或未知動作編號整則忽略。

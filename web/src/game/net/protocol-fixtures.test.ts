@@ -14,6 +14,7 @@ import {
   type BallWireState,
   type CarWireState,
 } from './binaryFrame'
+import { TOOL_SHED_ENTRANCE } from '../world/layout'
 import { FrameContext, KIND_COUNT, PROTOCOL_VERSION, TEAM_COUNT, decode, encode, type ClientMessage, type DecodeContext } from './protocol'
 
 const fromHex = (hex: string): ArrayBuffer => {
@@ -288,4 +289,8 @@ describe('balls 二進位幀（與 Rust 共用的測試向量）', () => {
       expect(decode(fromHex(v.hex), ctx), v.name).toBeNull()
     }
   })
+})
+
+it('工具間入口與伺服器共用固定資料', () => {
+  expect(TOOL_SHED_ENTRANCE).toEqual(fixtures.toolShedEntrance)
 })

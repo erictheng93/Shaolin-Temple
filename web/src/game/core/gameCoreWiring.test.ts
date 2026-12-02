@@ -40,6 +40,20 @@ describe('GameCore 的接線（原始碼檢查）', () => {
       /retimeAction:\s*\(id, actionId, startedAt\)\s*=>\s*\{(?:(?!\n {6}\w+:)[\s\S])*?\bretimePlayerAction\(\s*\w+,\s*id,\s*actionId,\s*startedAt,\s*performance\.now\(\)\s*\)/,
     )
   })
+
+  it('掃帚的 E 鍵順序、挑選收件人與 broom 訊息委派給 core/broom', () => {
+    expect(code).toMatch(/import\s*\{\s*applyBroomMessage,\s*broomInteract,\s*pickBroomRecipient\s*\}\s*from\s*'\.\/core\/broom'/)
+    const interact = code.slice(code.indexOf('private interact()'), code.indexOf('private canGarden()'))
+    expect(interact).toMatch(/broomInteract\(this\.hasBroom,/)
+    expect(code.slice(code.indexOf('private broomRecipient()'), code.indexOf('releaseBroom(): void'))).toMatch(/pickBroomRecipient\(/)
+    const broom = code.slice(code.indexOf("case 'broom':"), code.indexOf("case 'outfit':"))
+    expect(broom).toMatch(/this\.hasBroom = applyBroomMessage\(m, this\.selfId, this\.hasBroom, this\.players\.remotes\)/)
+  })
+
+  it('轉場開始時的鎖定與取消閃身委派給 core/zoneTransition', () => {
+    const begin = code.slice(code.indexOf('private beginZoneTransition('), code.indexOf('private applyZone('))
+    expect(begin).toMatch(/freezeForZoneFade\(local, performance\.now\(\) \+ FADE_MS \* 2 \+ FADE_HOLD_MS\)/)
+  })
 })
 
 describe('GameCore 的接線：演武場比賽（原始碼檢查）', () => {
@@ -69,8 +83,9 @@ describe('GameCore 的接線：演武場比賽（原始碼檢查）', () => {
   })
   it('E 鍵在演武場先問 Sports 的次要動作；F 鍵先看 primaryHint；本機跳記到 Sports；SportsProps 建立、注入與釋放', () => {
     const keyE = code.slice(code.indexOf("code === 'KeyE'"), code.indexOf("code === 'Space'"))
-    expect(keyE).toMatch(/this\.sports\.secondaryAction\(\)/)
-    expect(keyE).toMatch(/this\.toggleRide\(\)/)
+    expect(keyE).toContain('this.interact()')
+    const interact = code.slice(code.indexOf('private interact()'), code.indexOf('private canGarden()'))
+    expect(interact).toContain('this.sports.secondaryAction()')
     const keyF = code.slice(code.indexOf("code === 'KeyF'"), code.indexOf('this.watchBattery()'))
     expect(keyF).toMatch(/this\.sports\.primaryHint\(\)/)
     expect(code).toMatch(/if \(id === 'jump'\) this\.sports\.jumpedAt = now/)

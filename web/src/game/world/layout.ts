@@ -12,6 +12,8 @@ export interface Rect {
 
 export const WORLD_BOUNDS: Rect = { minX: -19, maxX: 19, minZ: -19, maxZ: 18 }
 
+export const TOOL_SHED_ENTRANCE = { x: 18.3, z: 9.5 }
+
 export const SPAWN = { x: 0, z: 11, heading: Math.PI }
 
 /** 主殿（含台基與階梯）。 */

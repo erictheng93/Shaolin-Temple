@@ -11,7 +11,10 @@ const vi: Record<MessageKey, string> = {
   'garden.shed': 'Nhà dụng cụ',
   'garden.broom': 'Chổi',
   'garden.take': 'Lấy chổi',
-  'garden.equipped': 'Đang cầm',
+  'garden.return': 'Trả chổi',
+  'garden.drop': 'Bỏ chổi',
+  'garden.give': 'Trao cho {name}',
+  'garden.unavailable': 'Chưa thể dùng chổi. Hãy thử lại.',
   'garden.sweep': 'Quét lá',
   'garden.sweeping': 'Đang quét · {stroke}/3',
 

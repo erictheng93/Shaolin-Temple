@@ -31,6 +31,7 @@ fn full_room_welcome_fits_message_limit() {
             started_at: ts,
         }),
         outfit: crate::protocol::OUTFIT_COUNT - 1,
+        broom: true,
         team: 2,
         hold: 1,
     };
@@ -268,6 +269,7 @@ fn kind(m: &ServerMessage) -> &'static str {
         ServerMessage::Pong { .. } => "pong",
         ServerMessage::Error { .. } => "error",
         ServerMessage::Chat { .. } => "chat",
+        ServerMessage::Broom { .. } => "broom",
         ServerMessage::Outfit { .. } => "outfit",
         ServerMessage::Name { .. } => "name",
         ServerMessage::Car { .. } => "car",
@@ -3074,6 +3076,94 @@ fn dodgeball_round_replay_handles_full_queues_and_a_room_resuming_at_once() {
         );
         let messages: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
         assert_eq!(kinds(&messages), ["welcome", "arena", "match", "round"]);
+        links.push(rx);
+    }
+}
+
+#[test]
+fn broom_transfer_is_atomic_and_recoverable() {
+    let now = Instant::now();
+    let (mut room, who, mut rx) = bell_crew(now, 3);
+    let (giver, receiver) = (&who[0], &who[1]);
+    room.change_broom(giver, BroomOp::Take, now);
+    assert!(!room.players[&giver.id].broom);
+    let p = room.live(giver).unwrap();
+    (p.x, p.z) = world::TOOL_SHED_ENTRANCE;
+    room.change_broom(giver, BroomOp::Take, now);
+    room.change_broom(giver, BroomOp::Return, now);
+    assert!(!room.players[&giver.id].broom);
+    room.change_broom(giver, BroomOp::Take, now);
+    let give = BroomOp::Give(receiver.id.clone());
+    room.change_broom(giver, give.clone(), now);
+    assert!(room.players[&giver.id].broom);
+    let p = room.live(giver).unwrap();
+    (p.x, p.z) = (1., 8.);
+    room.change_broom(giver, give.clone(), now);
+    room.change_broom(giver, give, now);
+    assert!(!room.players[&giver.id].broom);
+    assert!(room.players[&receiver.id].broom);
+    for r in &mut rx {
+        let transfers = std::iter::from_fn(|| r.try_recv().ok()).filter(|m|
+            matches!(m, ServerMessage::Broom {id, held: false, to: Some(to)} if id == &giver.id && to == &receiver.id)
+        ).count();
+        assert_eq!(transfers, 1);
+    }
+    let token = room.players[&receiver.id].token.clone();
+    room.detach(&receiver.id, now);
+    let (tx, mut rx) = mpsc::channel(8);
+    let resumed = room
+        .resume(&token, "P1".into(), AuthKind::Guest, None, tx, now)
+        .unwrap();
+    assert!(
+        matches!(rx.try_recv(), Ok(ServerMessage::Welcome {players, ..})
+        if players.iter().any(|p| p.id == resumed.id && p.broom))
+    );
+    room.change_broom(&resumed, BroomOp::Drop, now);
+    assert!(!room.players[&resumed.id].broom);
+}
+
+#[test]
+fn slow_broom_receiver_recovers_with_the_room() {
+    let now = Instant::now();
+    let mut room = Room::new(1, RoomConfig::new(50), Arc::new(Metrics::default()));
+    let mut members = Vec::new();
+    for i in 0..MAX_ROOM_CAPACITY {
+        let (tx, rx) = mpsc::channel(MAX_ROOM_CAPACITY + 1);
+        let who = room
+            .join(format!("P{i}"), AuthKind::Guest, 0, tx, now)
+            .unwrap();
+        members.push((who, rx));
+    }
+    let giver = &members[0].0;
+    let receiver = &members[1].0;
+    let p = room.live(giver).unwrap();
+    (p.x, p.z) = (0., 8.);
+    p.broom = true;
+    let p = room.live(receiver).unwrap();
+    (p.x, p.z) = (1., 8.);
+    let (tx, _slow) = mpsc::channel(1);
+    tx.try_send(ServerMessage::Outfit {
+        id: p.id.clone(),
+        outfit: 0,
+    })
+    .unwrap();
+    p.link.as_mut().unwrap().tx = tx;
+    room.change_broom(giver, BroomOp::Give(receiver.id.clone()), now);
+    assert!(room.players[&receiver.id].link.is_none());
+    for (who, _) in &members {
+        room.detach(&who.id, now);
+    }
+    let mut links = Vec::new();
+    for (who, _) in members {
+        let token = room.players[&who.id].token.clone();
+        let name = room.players[&who.id].name.clone();
+        let (tx, mut rx) = mpsc::channel(4);
+        room.resume(&token, name, AuthKind::Guest, None, tx, now)
+            .unwrap();
+        assert!(
+            matches!(rx.try_recv(), Ok(ServerMessage::Welcome {players, ..})
+            if players.iter().filter(|p| p.broom).count() == 1 && players.iter().any(|p| p.name == "P1" && p.broom))
+        );
         links.push(rx);
     }
 }

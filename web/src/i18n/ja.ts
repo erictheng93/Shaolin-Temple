@@ -11,7 +11,10 @@ const ja: Record<MessageKey, string> = {
   'garden.shed': '道具小屋',
   'garden.broom': 'ほうき',
   'garden.take': 'ほうきを持つ',
-  'garden.equipped': '装備中',
+  'garden.return': 'ほうきを返す',
+  'garden.drop': 'ほうきを捨てる',
+  'garden.give': '{name}に渡す',
+  'garden.unavailable': '今はほうきを操作できません。もう一度お試しください。',
   'garden.sweep': '落ち葉を掃く',
   'garden.sweeping': '掃き掃除 · {stroke}/3',
 

@@ -11,7 +11,10 @@ const en: Record<MessageKey, string> = {
   'garden.shed': 'Tool shed',
   'garden.broom': 'Broom',
   'garden.take': 'Take broom',
-  'garden.equipped': 'Equipped',
+  'garden.return': 'Return broom',
+  'garden.drop': 'Discard broom',
+  'garden.give': 'Give to {name}',
+  'garden.unavailable': 'Broom unavailable. Try again.',
   'garden.sweep': 'Sweep leaves',
   'garden.sweeping': 'Sweeping · {stroke}/3',
 

@@ -19,6 +19,7 @@ vi.mock('../render/AvatarFactory', () => {
     pivot: {},
     head: {},
     setLabelVisible() {},
+    setBroomVisible: vi.fn(),
     said: [] as Array<[string, number]>,
     say(text: string, until: number) {
       this.said.push([text, until])
