@@ -9,6 +9,13 @@ async function loadMotion(file: string) {
   return new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, '')
 }
 
+it.each(['monk-flash-step', 'monk-wanderer-kick', 'monk-bear-shake'])('%s 只攜帶骨架與動畫', async file => {
+  const { parser } = await loadMotion(file)
+  expect(parser.json.meshes).toBeUndefined()
+  expect(parser.json.skins).toBeUndefined()
+  expect(parser.json.materials).toBeUndefined()
+})
+
 it('骨骼片段以 60 FPS 播放，閃身時支撐腳著地，跳躍後回到原位', async () => {
   const gltf = await loadMotion('monk-flash-step')
   const { scene, animations } = gltf

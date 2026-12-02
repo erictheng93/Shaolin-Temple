@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { bakeMonkMotion, lateralAt, patchMonkMotion, disposeMotionGltf, type MonkMotion, type MonkPoses } from './monkMotion'
+import { bakeMonkMotion, lateralAt, patchMonkMotion, type MonkMotion, type MonkPoses } from './monkMotion'
 import { MALLET_HEAD_Z, WOODFISH_FORWARD, WOODFISH_STRIKE_Y, createChantPropsGeometry, patchChantPropsMaterial } from './chantProps'
 import { createIncenseStickGeometry } from './IncenseSystem'
 import { RACKET_GRIP_Y, createRacketGeometry } from './racket'
@@ -470,6 +470,7 @@ const SHOULDER_HEIGHT = 0.66
  * 重跑 npm run build:avatar 後要加一，否則舊快取的模型缺新屬性，角色會停在替代用的圓柱。
  */
 const AVATAR_MODEL_VERSION = 3
+const MONK_MOTION_VERSION = 2
 /** 同時繪製的角色上限（含自己）。需大於最高畫質的可見人數。 */
 export const AVATAR_CAPACITY = 160
 
@@ -683,18 +684,14 @@ export class AvatarFactory {
       if (this.disposed) return
       const loader = new GLTFLoader()
       const loadMotions = async (files: string[]) => {
-        const results = await Promise.allSettled(files.map(file => loader.loadAsync(`${import.meta.env.BASE_URL}models/${file}`)))
+        const results = await Promise.allSettled(files.map(file => loader.loadAsync(`${import.meta.env.BASE_URL}models/${file}?v=${MONK_MOTION_VERSION}`)))
         const assets = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
-        try {
-          const [first, ...others] = assets
-          if (this.disposed || !first) return
-          const poses = bakeMonkMotion([first, ...others], this.poses)
-          this.palette.value = poses.texture
-          this.poses?.texture.dispose()
-          this.poses = poses
-        } finally {
-          for (const asset of assets) disposeMotionGltf(asset)
-        }
+        const [first, ...others] = assets
+        if (this.disposed || !first) return
+        const poses = bakeMonkMotion([first, ...others], this.poses)
+        this.palette.value = poses.texture
+        this.poses?.texture.dispose()
+        this.poses = poses
       }
       void loadMotions(['monk-flash-step.glb']).then(() => {
         if (!this.disposed) return loadMotions(['monk-wanderer-kick.glb', 'monk-bear-shake.glb'])

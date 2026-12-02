@@ -13,6 +13,7 @@ import {
   decode,
   encode,
   sanitizeChat,
+  type BroomOp,
   type ClientMessage,
   type ServerMessage,
 } from './protocol'
@@ -255,6 +256,12 @@ export class NetworkClient {
   private lastDriveAt = -Infinity
   private lastDriveDir = -1
   private lastDriveMag = -1
+
+  sendBroom(op: BroomOp): boolean {
+    if (!this.welcomed || !this.ws || this.ws.bufferedAmount > this.opts.maxBufferedBytes) return false
+    this.flush()
+    return this.sendNow({ t: 'broom', op })
+  }
 
   /** 向領車 NPC 抽一台碰碰車；車種由伺服器隨機分配。 */
   sendClaim(): void {

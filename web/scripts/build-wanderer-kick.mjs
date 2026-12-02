@@ -7,6 +7,13 @@ import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
 const models = new URL('../public/models/', import.meta.url)
 const bytes = await readFile(new URL('monk-flash-step.glb', models))
 const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, '')
+// GLTFLoader 將節點 extras 存在 userData，匯出時沿用原始的繫結姿勢。
+scene.getObjectByName('Root').traverse(joint => {
+  const matrix = joint.userData.inverseBindMatrix
+  if (!Array.isArray(matrix) || matrix.length !== 16 || !matrix.every(Number.isFinite)) {
+    throw new Error(`Missing or invalid inverseBindMatrix on ${joint.name}`)
+  }
+})
 const times = Array.from({ length: 52 }, (_, frame) => frame / 60)
 const rot = (x, y, z) => new Quaternion().setFromEuler(new Euler(...[x, y, z].map(MathUtils.degToRad), 'ZYX'))
 

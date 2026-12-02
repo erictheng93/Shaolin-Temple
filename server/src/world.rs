@@ -15,6 +15,9 @@
 use std::{f64::consts::PI, time::Duration};
 use tokio::time::Instant;
 
+/// 庭院工具間入口，座標抄自前端 world/layout.ts 的 TOOL_SHED_ENTRANCE。
+pub const TOOL_SHED_ENTRANCE: (f64, f64) = (18.3, 9.5);
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
     pub min_x: f64,

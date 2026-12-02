@@ -73,6 +73,7 @@ export interface PlayerSnapshot {
   heading: number
   /** 玩家目前正在進行的動作，沒有則省略。 */
   action?: { id: string; startedAt: number }
+  broom?: boolean
   /** 所在場景（'courtyard'、'hall'…）；省略時視為 'courtyard'。 */
   zone?: string
   /**
@@ -137,7 +138,10 @@ export interface CarSnapshot {
 
 export type CarState = CarWireState
 
+export type BroomOp = 'take' | 'return' | 'drop' | { give: string }
+
 export type ClientMessage =
+  | { t: 'broom'; op: BroomOp }
   /**
    * outfit：目前衣裝；缺少或無效時伺服器當作 0（恢復連線時缺少則沿用保存的衣裝）。
    * session：登入後的權杖（選填，上限 512 UTF-8 bytes）；沒有就不帶這個欄位。
@@ -171,6 +175,7 @@ export type ClientMessage =
   | { t: 'team'; team: number }
 
 export type ServerMessage =
+  | { t: 'broom'; id: string; held: boolean; to?: string }
   | {
       t: 'welcome'
       selfId: string
@@ -321,6 +326,7 @@ function isPlayer(v: unknown): v is PlayerSnapshot {
   if (!isObj(v)) return false
   if (!isStr(v.id) || !isShortId(v.n) || !isStr(v.name) || !isNum(v.x) || !isNum(v.z) || !isNum(v.heading)) return false
   if (v.zone !== undefined && !isStr(v.zone)) return false
+  if (v.broom !== undefined && typeof v.broom !== 'boolean') return false
   if (v.outfit !== undefined && !isOutfitWire(v.outfit)) return false
   if (v.team !== undefined && !isByte(v.team)) return false
   if (v.hold !== undefined && !isByte(v.hold)) return false
@@ -465,6 +471,8 @@ export function decode(raw: unknown, ctx?: DecodeContext): ServerMessage | null 
       return isNum(m.ts) && isNum(m.serverTime) ? (m as ServerMessage) : null
     case 'chat':
       return isStr(m.id) && isStr(m.text) && isNum(m.at) ? (m as ServerMessage) : null
+    case 'broom':
+      return isStr(m.id) && typeof m.held === 'boolean' && (m.to === undefined || isStr(m.to)) ? (m as ServerMessage) : null
     case 'outfit':
       return isStr(m.id) && isOutfitWire(m.outfit) ? (m as ServerMessage) : null
     case 'error':

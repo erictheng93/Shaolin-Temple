@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { Sky } from 'three/examples/jsm/objects/Sky.js'
 import type { QualityPreset } from '../core/settings'
+import { nightExposure } from '../core/skyClock'
 import { OUTDOOR_SUN_POSITION } from './courtyardBake'
 import { SKY_COLOR } from './TempleScene'
 
@@ -32,7 +33,14 @@ export const HALL_ENV: Environment = {
   outdoor: null,
 }
 
-export type CameraBounds = { minX: number; maxX: number; minZ: number; maxZ: number; maxY: number }
+const SKY_RAYLEIGH = 2.2
+const NIGHT_FOG = new THREE.Color('#141b30')
+const DUSK_SUN = new THREE.Color('#ff7a3c')
+/** 月光：暖色的主光配冷色的環境光。 */
+const NIGHT_SUN = new THREE.Color('#ffd49a')
+const NIGHT_SKY = new THREE.Color('#5c74b8')
+
+export type CameraBounds ={ minX: number; maxX: number; minZ: number; maxZ: number; maxY: number }
 
 type P3 = { x: number; y: number; z: number }
 
@@ -87,6 +95,8 @@ export class SceneRenderer {
   private sky = new Sky()
   private skyEnv: THREE.WebGLRenderTarget | null = null
   private env: Environment = OUTDOOR_ENV
+  private night = 0
+  private glow = 0
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -120,7 +130,7 @@ export class SceneRenderer {
     // 程序化天空（大氣散射）：不需要 HDR 檔。z 由 shader 固定在遠平面，不受鏡頭 far 影響。
     this.sky.scale.setScalar(10000)
     Object.assign(this.sky.material.uniforms.turbidity!, { value: 5 })
-    Object.assign(this.sky.material.uniforms.rayleigh!, { value: 2.2 })
+    Object.assign(this.sky.material.uniforms.rayleigh!, { value: SKY_RAYLEIGH })
     Object.assign(this.sky.material.uniforms.mieCoefficient!, { value: 0.006 })
     Object.assign(this.sky.material.uniforms.mieDirectionalG!, { value: 0.82 })
     this.sky.material.uniforms.sunPosition!.value.set(...OUTDOOR_ENV.sun.position).normalize()
@@ -149,6 +159,7 @@ export class SceneRenderer {
 
   setEnvironment(env: Environment): void {
     this.env = env
+    this.night = this.glow = 0 // 以下重設為白天的數值，下一次 setDaylight 再套上
     this.sky.visible = env.outdoor !== null
     this.scene.environment = env.outdoor ? (this.skyEnv?.texture ?? this.bakeSkyEnvironment()) : null
     this.scene.environmentIntensity = env.outdoor?.environmentIntensity ?? 1
@@ -166,6 +177,24 @@ export class SceneRenderer {
     // 拉遠主光，讓陰影的正交視錐包住整個場地（平行光只看方向，不影響照明）
     this.sun.position.set(...env.sun.position).multiplyScalar(env.outdoor ? 4 : 1)
     this.sun.target.position.set(0, 0, 0)
+  }
+
+  /**
+   * 日夜：太陽方向不動（影子是烘焙的），只改曝光與光色；夜裡天空的太陽圓盤就當月亮。室內不受影響。
+   * 可以每幀呼叫，數值沒變就不做事。
+   */
+  setDaylight(night: number, glow: number): void {
+    const env = this.env
+    if (!env.outdoor || (night === this.night && glow === this.glow)) return
+    this.night = night
+    this.glow = glow
+    this.renderer.toneMappingExposure = env.outdoor.exposure * nightExposure(night)
+    this.sun.color.set(env.sun.color).lerp(DUSK_SUN, glow * 0.6).lerp(NIGHT_SUN, night)
+    this.sun.intensity = env.sun.intensity * (1 - 0.45 * night)
+    this.hemi.color.set(env.hemi.sky).lerp(NIGHT_SKY, night)
+    // 天空與霧不吃燈光：霧直接換色，天空把大氣散射降到幾乎沒有（只剩「月亮」周圍的光暈）
+    this.scene.fog?.color.set(env.background).lerp(NIGHT_FOG, night)
+    this.sky.material.uniforms.rayleigh!.value = SKY_RAYLEIGH * (1 - 0.96 * night)
   }
 
   /** 設定鏡頭距離範圍與室內邊界（切換場景時呼叫）。 */

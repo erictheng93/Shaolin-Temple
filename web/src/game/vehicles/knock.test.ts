@@ -155,6 +155,7 @@ describe('knock 撞飛處理', () => {
     remoteAnim.clip = 'kneel' // 原本在跪拜
 
     const remote: RemotePlayer = {
+      broom: false,
       id: 'p_remote',
       name: 'Bob',
       avatar: {} as never,
@@ -213,6 +214,7 @@ describe('knock 撞飛處理', () => {
 
     // 遠端過期：呼叫 syncRemoteByN 直接瞬移到落點，不播片段
     const remote: RemotePlayer = {
+      broom: false,
       id: 'p_remote',
       name: 'Bob',
       avatar: {} as never,

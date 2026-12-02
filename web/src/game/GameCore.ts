@@ -11,13 +11,15 @@ import { decideRename, isRenamePending } from './core/rename'
 import { ADAPTIVE_LEVELS, AdaptiveQuality } from './core/AdaptiveQuality'
 import { ApproachFlow } from './core/approachFlow'
 import { retimePlayerAction } from './core/retime'
+import { applyBroomMessage, broomInteract, pickBroomRecipient } from './core/broom'
+import { freezeForZoneFade } from './core/zoneTransition'
 import { effectivePreset, readDeviceInfo, readNetworkInfo, resolveQuality, saveSettings, type QualityLevel, type QualityPreset, type Settings } from './core/settings'
 import { ActionRegistry } from './gameplay/ActionRegistry'
 import { gameplayModules } from './gameplay/modules'
 import type { GameEvents, GameplayApi } from './gameplay/types'
 import { InputController } from './input/InputController'
 import { NetworkClient, type ConnectionStatus } from './net/NetworkClient'
-import { sanitizeChat, type AuthKind, type ServerMessage } from './net/protocol'
+import { sanitizeChat, type AuthKind, type BroomOp, type ServerMessage } from './net/protocol'
 import { BellStriker } from './render/BellStriker'
 import { ResourceTracker } from './render/ResourceTracker'
 import { buildHallScene, type HallScene } from './render/HallScene'
@@ -33,8 +35,10 @@ import { DIZZY_MS } from './gameplay/modules/dodgeball'
 import { ARENA_LAYOUTS, normalizeArenaLayout } from './world/arena'
 import { SPORT_ACTIONS } from './world/sports/match'
 import { HALL_ENV, OUTDOOR_ENV, SceneRenderer } from './render/SceneRenderer'
+import { DAY_MS, skyClock } from './core/skyClock'
 import { buildTempleScene, type TempleScene } from './render/TempleScene'
-import { canHoldBroom, poseHeldBroom, TOOL_SHED_ENTRANCE } from './render/toolShed'
+import { canHoldBroom, poseHeldBroom } from './render/toolShed'
+import { TOOL_SHED_ENTRANCE } from './world/layout'
 import { CarFleet } from './render/CarFleet'
 import { resolveMove, type Body } from './world/collide'
 import { BOOTH_NPC, sessionState } from './world/vehicles'
@@ -86,6 +90,7 @@ const CHAT_BUBBLE_MS = 6000
 const SERVER_ERRORS = new Map<string, MessageKey>([
   ['unsupported_version', 'server.unsupportedVersion'],
   ['invalid_zone', 'server.invalidZone'],
+  ['broom_unavailable', 'garden.unavailable'],
   ['car_unavailable', 'server.carUnavailable'],
   ['booth_crowded', 'server.boothCrowded'],
   ['claim_cooldown', 'server.claimCooldown'],
@@ -115,7 +120,7 @@ export interface UiState {
   actions: UiAction[]
   chat: ChatEntry[]
   stats: Array<{ key: string; label: string; value: string | number }>
-  gardening: { nearShed: boolean; shedOpen: boolean; hasBroom: boolean; canSweep: boolean; stroke: number }
+  gardening: { nearShed: boolean; shedOpen: boolean; hasBroom: boolean; canRelease: boolean; recipient: string | null; canSweep: boolean; stroke: number }
   ride: RideUi
   /** 演武場的佈置與可選清單；只在演武場時非 null。 */
   arena: { layout: number; layouts: Array<{ id: number; label: string }> } | null
@@ -188,6 +193,11 @@ interface ZoneView {
   env: typeof HALL_ENV | typeof OUTDOOR_ENV
   indoor: boolean
 }
+
+/** 開發用：網址加 ?sky=<天數> 固定天色與季節（整數部分 0 春～3 冬，小數部分 0 午夜、0.5 正午），例如 ?sky=2.5 是秋天正午。 */
+const SKY_DEBUG = import.meta.env.DEV && new URLSearchParams(location.search).has('sky')
+  ? Number(new URLSearchParams(location.search).get('sky')) * DAY_MS
+  : null
 
 const moveConfigFor = (zone: ZoneId): MoveConfig => ({ speed: MOVE_SPEED, bounds: ZONES[zone].bounds, obstacles: ZONES[zone].obstacles })
 
@@ -270,7 +280,7 @@ export class GameCore {
   /** 演武場的比賽、隊伍與球的外插（離線模式另外自己當伺服器）。 */
   private sports: Sports
   readonly fleet: CarFleet
-  private npcNod: () => void = () => {}
+  private readonly boothNpc: ReturnType<Players['addNpc']>
   private claimUi: { open: boolean; pending: boolean; result: number | null; error: string | null } = { open: false, pending: false, result: null, error: null }
   readonly vehicles: Vehicles
   private lastPortalToastAt = -Infinity
@@ -365,6 +375,7 @@ export class GameCore {
   private lastUiPerfPosKey = ''
   private lastUiPerfCorrectionP95: number | null | undefined = undefined
   private shedOpen = false
+  private displayedRecipient: string | null = null
   private hasBroom = false
   private sweepStart: number | null = null
   private gardeningPrompt = false
@@ -450,16 +461,7 @@ export class GameCore {
       onKey: (code) => {
         if (this.shedOpen) return
         if (code === 'KeyE') {
-          if (this.nearToolShed()) {
-            this.setShedOpen(true)
-            return
-          }
-          // 演武場有器材的比賽是拿／放球拍（羽球）、撿球與抄球（籃球、躲避球），其他時候是庭院上下車
-          const id = this.zone === 'arena' ? this.sports.secondaryAction() : null
-          const hint = id ? this.sports.secondaryHint() : null
-          if (hint) this.toast(hint)
-          else if (id) this.performAction(id)
-          else this.toggleRide()
+          this.interact()
         } else if (code === 'Space' && this.vehicles.riding === null) {
           // 開車時不跳，也不提示「先下車」
           this.performAction('jump')
@@ -516,7 +518,7 @@ export class GameCore {
     // 模型到齊前是替代用的方塊；載入完成後重繪一次。
     void this.fleet.load().then(() => this.wake())
     // 領車 NPC：站在檔口櫃台後的凳子上（櫃台頂 1.15 公尺，不墊高只看得到頭頂）。
-    this.npcNod = this.players.addNpc({ name: t('ride.npcName'), zone: 'courtyard', ...BOOTH_NPC })
+    this.boothNpc = this.players.addNpc({ name: t('ride.npcName'), zone: 'courtyard', ...BOOTH_NPC })
     this.vehicles = new Vehicles({
       fleet: this.fleet,
       net: this.net,
@@ -633,6 +635,24 @@ export class GameCore {
     this.wake()
   }
 
+  private interact(): void {
+    const { x, z } = this.players.local.mover
+    const choice = broomInteract(this.hasBroom, {
+      ride: () => this.vehicles.ui(x, z),
+      nearShed: () => this.nearToolShed(),
+      canGarden: () => this.canGarden(),
+    })
+    if (choice === 'ride') return this.toggleRide()
+    if (choice === 'shed') return this.setShedOpen(true)
+    if (choice === 'release') return this.releaseBroom()
+    // 演武場有器材的比賽是拿／放球拍（羽球）、撿球與抄球（籃球、躲避球），其他時候是庭院上下車
+    const id = this.zone === 'arena' ? this.sports.secondaryAction() : null
+    const hint = id ? this.sports.secondaryHint() : null
+    if (hint) this.toast(hint)
+    else if (id) this.performAction(id)
+    else this.toggleRide()
+  }
+
   private canGarden(): boolean {
     return this.zone === 'courtyard' && !this.fading && this.vehicles.riding === null &&
       this.knockFlight === null && this.sweepStart === null && !this.players.local.anim.clip &&
@@ -657,11 +677,34 @@ export class GameCore {
     this.pushUi(true)
   }
 
-  equipBroom(): void {
-    if (!this.shedOpen || !this.nearToolShed()) return
-    this.hasBroom = true
-    this.setShedOpen(false)
+  private changeBroom(op: BroomOp): void {
+    if (this.net.enabled) {
+      if (!this.net.sendBroom(op)) this.toast('garden.unavailable')
+    } else {
+      this.hasBroom = op === 'take'
+    }
     this.wake()
+  }
+
+  private broomRecipient() {
+    const { x, z } = this.players.local.mover
+    return pickBroomRecipient(x, z, this.players.remotes.values(), (id) => this.vehicles.riderCar(id))
+  }
+
+  releaseBroom(): void {
+    if (!this.hasBroom || !this.canGarden() || this.nearToolShed() || this.shedOpen) return
+    const recipient = this.broomRecipient()
+    if ((recipient?.id ?? null) !== this.displayedRecipient) {
+      this.pushUi(true)
+      return
+    }
+    this.changeBroom(recipient ? { give: recipient.id } : 'drop')
+  }
+
+  exchangeShedBroom(): void {
+    if (!this.shedOpen || !this.nearToolShed()) return
+    this.changeBroom(this.hasBroom ? 'return' : 'take')
+    this.setShedOpen(false)
   }
 
   startSweeping(): void {
@@ -928,6 +971,7 @@ export class GameCore {
   applySettings(settings: Settings): void {
     // 等級相同但 auto ↔ 手動切換時，網路降級與否會變（例如 auto 的 high 因 3G 降到 512 貼圖，改選手動 high），也要更新預設。
     const settingChanged = settings.quality !== this.settings.quality
+    if (settings.locale !== this.settings.locale) this.boothNpc.setName(t('ride.npcName'))
     this.settings = settings
     const q = resolveQuality(settings.quality)
     if (q !== this.quality || settingChanged) {
@@ -1223,6 +1267,12 @@ export class GameCore {
     if (this.sports.active) this.lastInputAt = now
     this.incense.update(now, t)
     const striking = this.zone === 'courtyard' && this.striker.update(now)
+    // 天色與季節：連線時照伺服器時間（全房一致），還沒有伺服器時間時照本機時鐘
+    const sky = skyClock(SKY_DEBUG ?? (this.serverOffset ? now + this.serverOffset : Date.now()))
+    this.renderer.setDaylight(sky.night, sky.glow)
+    this.temple.setSky(sky.season, sky.night)
+    this.arena?.setSeason(sky.season)
+    this.audio.setNight(sky.night > 0.5)
     if (this.zone === 'hall') this.hall?.update(t, dt)
     else if (this.zone === 'courtyard') this.temple.update(t, dt)
     // 殿內越靠近神龕（z 從 1 到 -3.5），鏡頭注視點越往上抬，像抬頭仰望神像。
@@ -1311,11 +1361,7 @@ export class GameCore {
     this.path = []
     this.approach.cancel('zone')
     this.lockedAction = null
-    // 閃身由動畫驅動位移，進入出入口後要停在觸發位置。
-    if (local.anim.clip === 'flash_step_left' || local.anim.clip === 'flash_step_right') {
-      local.anim.clip = null
-    }
-    local.lockedUntil = performance.now() + FADE_MS * 2 + FADE_HOLD_MS
+    freezeForZoneFade(local, performance.now() + FADE_MS * 2 + FADE_HOLD_MS)
     this.input.clearKeys()
     this.stickX = this.stickY = 0
     this.pushUi(true)
@@ -1501,6 +1547,7 @@ export class GameCore {
         for (const p of m.players) {
           // 自己的位置平常由本機決定；短編號只對照遠端玩家，moves 中不會有自己，sync 中的自己是伺服器的校正。
           if (p.id === m.selfId) {
+            this.hasBroom = p.broom ?? false
             this.selfN = p.n
             // 伺服器清理過的名字為準（斷線期間改名時，重連的 hello 已帶新名字）
             const pending = isRenamePending(this.renameSentAt, performance.now())
@@ -1573,6 +1620,11 @@ export class GameCore {
       case 'chat':
         this.onChat(m)
         break
+      case 'broom': {
+        this.hasBroom = applyBroomMessage(m, this.selfId, this.hasBroom, this.players.remotes)
+        this.pushUi(true)
+        break
+      }
       case 'outfit':
         // 自己的回音一律忽略：本機已立即套用，較舊的回音晚到不可把外觀改回去（setRemoteOutfit 只動遠端玩家）。
         if (m.id !== this.selfId) this.players.setRemoteOutfit(m.id, m.outfit)
@@ -1593,7 +1645,7 @@ export class GameCore {
         // 自己剛領到車：視窗顯示抽到的車種，NPC 點頭。
         if (this.claimUi.pending && m.driver !== null && m.driver === this.selfId) {
           this.claimUi = { open: true, pending: false, result: m.kind, error: null }
-          this.npcNod()
+          this.boothNpc.nod()
         }
         this.pushUi(true)
         this.wake()
@@ -1832,9 +1884,12 @@ export class GameCore {
     if (!nearShed) this.shedOpen = false
     const canSweep = this.hasBroom && !this.shedOpen && this.canGarden() && this.temple.leafField.nearest(x, z) !== null
     const stroke = this.sweepStart === null ? 0 : Math.min(3, 1 + Math.floor((now - this.sweepStart) / SWEEP_STROKE_MS))
-    const gardening = { nearShed, shedOpen: this.shedOpen, hasBroom: this.hasBroom, canSweep, stroke }
-    this.gardeningPrompt = nearShed || canSweep || stroke > 0
-    const gardeningKey = `${nearShed}/${this.shedOpen}/${this.hasBroom}/${canSweep}/${stroke}`
+    const canRelease = this.hasBroom && !nearShed && this.canGarden()
+    const recipient = canRelease ? this.broomRecipient() : null
+    this.displayedRecipient = recipient?.id ?? null
+    const gardening = { canRelease, recipient: recipient?.name ?? null, nearShed, shedOpen: this.shedOpen, hasBroom: this.hasBroom, canSweep, stroke }
+    this.gardeningPrompt = canRelease || nearShed || canSweep || stroke > 0
+    const gardeningKey = `${canRelease}/${recipient?.id}/${recipient?.name}/${nearShed}/${this.shedOpen}/${this.hasBroom}/${canSweep}/${stroke}`
     const curMatch = this.sports.ui(curZone === 'arena')
     const curMatchKey = this.sports.uiKey(curZone === 'arena')
     const curRideKey = `${curRide.session ? `${curRide.session.open}/${curRide.session.secs}/${curRide.session.manual}` : ''}:${curRide.riding}:${curRide.nearCar}:${curRide.booth ? curRide.booth.left.join(',') : ''}:${this.claimUi.open}:${this.claimUi.pending}:${this.claimUi.result}:${this.claimUi.error}`

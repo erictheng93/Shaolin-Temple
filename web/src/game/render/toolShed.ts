@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { AvatarRig } from './AvatarFactory'
 import type { ResourceTracker } from './ResourceTracker'
+import { TOOL_SHED_ENTRANCE } from '../world/layout'
 import { FLASH_STEPS, WANDERER_KICKS } from './monkMotion'
 
 const broomClips = new Set<string | null>([null, 'sweep', 'jump', ...FLASH_STEPS, ...WANDERER_KICKS, 'bear_shake'])
@@ -9,8 +10,6 @@ const broomClips = new Set<string | null>([null, 'sweep', 'jump', ...FLASH_STEPS
 export function canHoldBroom(clip: string | null): boolean {
   return broomClips.has(clip)
 }
-
-export const TOOL_SHED_ENTRANCE = { x: 18.3, z: 9.5 }
 
 function paint(g: THREE.BufferGeometry, tint: number): THREE.BufferGeometry {
   const c = new THREE.Color(tint)

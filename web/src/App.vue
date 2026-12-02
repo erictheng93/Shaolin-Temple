@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { hasRideShortcut } from './game/core/broom'
 import { GameCore, type UiState } from './game/GameCore'
 import { clearAuth, consumeAuthRedirect, httpBaseFromWs, loadAuth, loginUrl, markLoginPending, type AuthProvider } from './game/core/auth'
 import { assetPresetFor, loadSettings, saveSettings } from './game/core/settings'
@@ -191,9 +192,11 @@ function toggleMute() {
       <GardeningPanel
         v-if="!ui.fading && !settingsOpen"
         :gardening="ui.gardening"
+        :ride-shortcut="ui.gardening.hasBroom && hasRideShortcut(ui.ride)"
         @open="core?.setShedOpen(true)"
         @close="core?.setShedOpen(false)"
-        @equip="core?.equipBroom()"
+        @exchange="core?.exchangeShedBroom()"
+        @release="core?.releaseBroom()"
         @sweep="core?.startSweeping()"
       />
       <RidePanel

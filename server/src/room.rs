@@ -1,7 +1,7 @@
 use crate::metrics::Metrics;
 use crate::{
     protocol::{
-        AuthKind, MAX_MOVES_PER_MESSAGE, MAX_SHORT_ID, MoveTuple, Moving, PlayerAction,
+        AuthKind, BroomOp, MAX_MOVES_PER_MESSAGE, MAX_SHORT_ID, MoveTuple, Moving, PlayerAction,
         PlayerSnapshot, ServerMessage,
     },
     vehicles::{
@@ -137,6 +137,10 @@ enum RoomCommand {
         who: Who,
         zone: String,
     },
+    Broom {
+        who: Who,
+        op: BroomOp,
+    },
     /// 改名；`name` 已經過 [`crate::protocol::clean_name`]。
     Rename {
         who: Who,
@@ -195,6 +199,7 @@ pub(crate) struct Player {
     auth: AuthKind,
     /// 衣裝編號（0..OUTFIT_COUNT），斷線保留期間與恢復連線時都保留。
     outfit: u8,
+    broom: bool,
     team: u8,
     hold: u8,
     jumped_at: Option<Instant>,
@@ -336,6 +341,16 @@ impl Membership {
             })
             .await;
     }
+    pub async fn broom(&self, op: BroomOp) {
+        let _ = self
+            .room
+            .send(RoomCommand::Broom {
+                who: self.who.clone(),
+                op,
+            })
+            .await;
+    }
+
     /// 改名（已清理）。與 action 一樣不可丟棄，以 `send` 等房間佇列有空位。
     pub async fn rename(&self, name: String) {
         let _ = self
@@ -648,6 +663,7 @@ impl Room {
             heading: p.heading,
             action: p.action.clone(),
             outfit: p.outfit,
+            broom: p.broom,
             team: p.team,
             hold: p.hold,
         }
@@ -710,6 +726,7 @@ impl Room {
             name,
             auth,
             outfit,
+            broom: false,
             team: 0,
             hold: 0,
             jumped_at: None,
@@ -1240,6 +1257,57 @@ impl Room {
         self.broadcast(message, now, |_| true);
     }
 
+    fn change_broom(&mut self, who: &Who, op: BroomOp, now: Instant) {
+        let Some(p) = self.live(who) else { return };
+        let (x, z) = (p.x, p.z);
+        let eligible = p.zone.id == "courtyard" && Self::collides(p, now);
+        let (shed_x, shed_z) = world::TOOL_SHED_ENTRANCE;
+        let at_shed = (x - shed_x).hypot(z - shed_z) <= 2.0;
+        let held = p.broom;
+        let valid = eligible
+            && match &op {
+                BroomOp::Take => !held && at_shed,
+                BroomOp::Return => held && at_shed,
+                BroomOp::Drop => held,
+                BroomOp::Give(to) => {
+                    held && self.players.get(to).is_some_and(|other| {
+                        other.zone.id == "courtyard"
+                            && Self::collides(other, now)
+                            && !other.broom
+                            && (other.x - x).hypot(other.z - z) <= 2.0
+                    })
+                }
+            };
+        if !valid {
+            self.send_to(
+                &who.id,
+                ServerMessage::Error {
+                    code: "broom_unavailable".into(),
+                    message: "Broom unavailable".into(),
+                },
+                now,
+            );
+            return;
+        }
+        let held = matches!(op, BroomOp::Take);
+        self.players.get_mut(&who.id).unwrap().broom = held;
+        let to = if let BroomOp::Give(to) = op {
+            self.players.get_mut(&to).unwrap().broom = true;
+            Some(to)
+        } else {
+            None
+        };
+        self.broadcast(
+            ServerMessage::Broom {
+                id: who.id.clone(),
+                held,
+                to,
+            },
+            now,
+            |_| true,
+        );
+    }
+
     /// 更換衣裝：與目前相同不廣播；否則保存並廣播給同房所有在線玩家（不分場景、含本人）。
     fn set_outfit(&mut self, who: &Who, outfit: u8, now: Instant) {
         let Some(p) = self.live(who) else { return };
@@ -1547,6 +1615,7 @@ async fn run_room(
                     RoomCommand::Position { who, x, z, heading, moving, at } => room.position(&who, x, z, heading, moving, at),
                     RoomCommand::Action { who, req_id, action, direction } => room.action(&who, req_id, action, direction, now),
                     RoomCommand::Zone { who, zone } => room.switch_zone(&who, &zone, now),
+                    RoomCommand::Broom { who, op } => room.change_broom(&who, op, now),
                     RoomCommand::Rename { who, name } => room.rename(&who, name, now),
                     RoomCommand::Chat { who, text } => room.chat(&who, text, now),
                     RoomCommand::Outfit { who, outfit } => room.set_outfit(&who, outfit, now),

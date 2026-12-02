@@ -257,7 +257,7 @@ async fn session_inner(
                                 held = Some((now, x, z, heading, false))
                             }
                             // 領車有等待中的介面（只等 car 或 error）：不能像可取代的狀態一樣靜默丟棄。
-                            ClientMessage::Claim => {
+                            ClientMessage::Claim | ClientMessage::Broom { .. } => {
                                 let error = ServerMessage::Error {
                                     code: "rate_limited".into(),
                                     message: "Too many requests, try again shortly".into(),
@@ -308,6 +308,7 @@ async fn session_inner(
                             member.outfit(outfit).await;
                         }
                     }
+                    ClientMessage::Broom { op } => member.broom(op).await,
                     ClientMessage::Rename { name } => member.rename(clean_name(&name)).await,
                     ClientMessage::Claim => member.claim().await,
                     ClientMessage::Fair { open } => member.fair(open).await,

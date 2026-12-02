@@ -1,3 +1,4 @@
+import fixtures from '../../../../server/tests/protocol-v6.json'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NetworkClient, PENALTY_RECONNECT_MS } from './NetworkClient'
 import { ACTION_CODES, encodeAction, encodeBatch } from './binaryFrame'
@@ -65,6 +66,12 @@ afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+it('送出的四種掃帚操作符合共用 v6 固定資料', () => {
+  connectOnline()
+  for (const op of ['take', 'return', 'drop', { give: 'b' }] as const) expect(client.sendBroom(op)).toBe(true)
+  expect(last().sent.filter(m => m.t === 'broom')).toEqual(fixtures.client.filter(m => m.t === 'broom'))
 })
 
 describe('NetworkClient 下行二進位幀', () => {

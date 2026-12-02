@@ -26,6 +26,15 @@ pub const CHAT_MAX_CHARS: usize = 80;
 pub const MAX_SESSION_BYTES: usize = 512;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BroomOp {
+    Take,
+    Return,
+    Drop,
+    Give(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ClientMessage {
     Hello {
@@ -39,6 +48,9 @@ pub enum ClientMessage {
         /// 登入後取得的 session 權杖；缺少或驗證不過都當訪客，不拒絕連線。
         #[serde(skip_serializing_if = "Option::is_none")]
         session: Option<String>,
+    },
+    Broom {
+        op: BroomOp,
     },
     /// 進場後改名（須在 `hello` 之後）。清理規則與 `hello.name` 相同（[`clean_name`]）。
     Rename {
@@ -163,6 +175,8 @@ pub struct PlayerSnapshot {
     pub action: Option<PlayerAction>,
     /// 衣裝編號（0～[`OUTFIT_COUNT`] − 1）。
     pub outfit: u8,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub broom: bool,
     #[serde(default)]
     pub team: u8,
     #[serde(default)]
@@ -361,6 +375,12 @@ pub enum ServerMessage {
         text: String,
         at: f64,
     },
+    Broom {
+        id: String,
+        held: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
     /// 某玩家更換衣裝。廣播給同房所有在線玩家（不分場景、含本人）。
     Outfit {
         id: String,
@@ -517,6 +537,10 @@ impl ClientMessage {
                         .as_deref()
                         .is_none_or(|s| s.len() <= MAX_SESSION_BYTES)
             }
+            Self::Broom {
+                op: BroomOp::Give(to),
+            } => id(to, 64),
+            Self::Broom { .. } => true,
             Self::Rename { name } => name.len() <= MAX_RAW_NAME_BYTES,
             Self::Action {
                 req_id, id: action, ..

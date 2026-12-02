@@ -14,7 +14,10 @@ const zhHant = {
   'garden.shed': '工具間',
   'garden.broom': '掃帚',
   'garden.take': '拿起掃帚',
-  'garden.equipped': '已拿取',
+  'garden.return': '歸還掃帚',
+  'garden.drop': '丟棄掃帚',
+  'garden.give': '交給{name}',
+  'garden.unavailable': '目前無法操作掃帚，請再試一次',
   'garden.sweep': '掃落葉',
   'garden.sweeping': '掃落葉 · {stroke}／3',
 
