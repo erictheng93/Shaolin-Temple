@@ -4,19 +4,28 @@ import { Lightning, SOOT_FADE_MS, SOOT_MS, buildBoltGeometry, sootLevel } from '
 import { ResourceTracker } from './ResourceTracker'
 
 describe('閃電的幾何', () => {
-  it('10～14 段主幹加 1～2 條分叉；同一個種子畫出同一道閃電；最低點落在頭頂', () => {
+  it('48～64 段的鋸齒主幹加 1～2 條分叉；同一個種子畫出同一道閃電；最低點落在頭頂', () => {
     for (let seed = 1; seed < 60; seed++) {
       const { geometry, segments, branches } = buildBoltGeometry(3, -2, seed)
-      expect(segments).toBeGreaterThanOrEqual(10)
-      expect(segments).toBeLessThanOrEqual(14)
+      expect(segments).toBeGreaterThanOrEqual(48)
+      expect(segments).toBeLessThanOrEqual(64)
       expect(branches).toBeGreaterThanOrEqual(1)
       expect(branches).toBeLessThanOrEqual(2)
       const pos = geometry.getAttribute('position')
-      // 每段兩層（核心、外暈）× 兩片 × 6 個頂點
-      expect(pos.count).toBeGreaterThanOrEqual(segments * 24)
+      // 每段一條面向鏡頭的帶子：6 個頂點；分叉另外加
+      expect(pos.count).toBeGreaterThan(segments * 6)
+      for (const name of ['aDir', 'aSide', 'aLine']) expect(geometry.getAttribute(name).count).toBe(pos.count)
       let top = -Infinity
-      for (let i = 0; i < pos.count; i++) top = Math.max(top, pos.getY(i))
+      let bottom = Infinity
+      let spread = 0
+      for (let i = 0; i < pos.count; i++) {
+        top = Math.max(top, pos.getY(i))
+        bottom = Math.min(bottom, pos.getY(i))
+        spread = Math.max(spread, Math.hypot(pos.getX(i) - 3, pos.getZ(i) + 2))
+      }
       expect(top).toBeGreaterThan(35)
+      expect(bottom).toBeCloseTo(1.15) // 頭頂，不是名牌
+      expect(spread).toBeGreaterThan(2) // 水平明顯偏移，不是一條直線
       const again = buildBoltGeometry(3, -2, seed).geometry.getAttribute('position')
       expect(Array.from(again.array)).toEqual(Array.from(pos.array))
     }
@@ -46,37 +55,54 @@ describe('Lightning', () => {
     const { parent, lightning } = setup()
     const where = () => ({ x: 1, z: 2 })
     expect(parent.children).toEqual([])
-    lightning.strike('p1', 1, 2, 1000)
+    lightning.strike('p1', 1, 2, 1000, 'courtyard')
     expect(names(parent)).toEqual(['lightning-bolt'])
-    expect(lightning.update(1050, where)).toBe(true)
+    expect(lightning.update(1050, 'courtyard', where)).toBe(true)
     expect(parent.children[0]!.visible).toBe(true)
-    lightning.update(1100, where)
+    lightning.update(1100, 'courtyard', where)
     expect(parent.children[0]!.visible).toBe(false) // 兩下之間暗一下
     const bolt = parent.children[0] as THREE.Mesh
     let disposed = false
     bolt.geometry.addEventListener('dispose', () => (disposed = true))
-    lightning.update(1300, where)
+    lightning.update(1300, 'courtyard', where)
     expect(parent.children).toEqual([])
     expect(disposed).toBe(true)
-    lightning.update(2500, where)
+    lightning.update(2500, 'courtyard', where)
     expect(names(parent)).toEqual(['lightning-smoke'])
     expect((parent.children[0] as THREE.InstancedMesh).count).toBe(9)
-    expect(lightning.update(5100, where)).toBe(false)
+    expect(lightning.update(5100, 'courtyard', where)).toBe(false)
     expect(parent.children).toEqual([])
     expect(lightning.activeCount).toBe(0)
   })
 
   it('被劈的人看不見了（離開、換場景）：煙就停', () => {
     const { parent, lightning } = setup()
-    lightning.strike('p1', 0, 0, 0)
-    lightning.update(400, () => ({ x: 0, z: 0 }))
-    expect(lightning.update(2000, () => null)).toBe(false)
+    lightning.strike('p1', 0, 0, 0, 'courtyard')
+    lightning.update(400, 'courtyard', () => ({ x: 0, z: 0 }))
+    expect(lightning.update(2000, 'courtyard', () => null)).toBe(false)
+    expect(parent.children).toEqual([])
+  })
+
+  it('本機換了場景：閃電與黑煙直接結束（自己被劈後走進殿裡，煙不跟進去）', () => {
+    const { parent, lightning } = setup()
+    const where = () => ({ x: 0, z: 0 })
+    lightning.strike('local', 0, 0, 0, 'courtyard')
+    lightning.update(1500, 'courtyard', where)
+    expect(names(parent)).toEqual(['lightning-smoke'])
+    expect(lightning.update(1600, 'hall', where)).toBe(false)
+    expect(parent.children).toEqual([])
+    lightning.strike('local', 0, 0, 2000, 'courtyard')
+    const bolt = parent.children[0] as THREE.Mesh
+    let disposed = false
+    bolt.geometry.addEventListener('dispose', () => (disposed = true))
+    expect(lightning.update(2050, 'hall', where)).toBe(false)
+    expect(disposed).toBe(true)
     expect(parent.children).toEqual([])
   })
 
   it('dispose 移除還在的閃電並釋放幾何', () => {
     const { parent, lightning } = setup()
-    lightning.strike('p1', 0, 0, 0)
+    lightning.strike('p1', 0, 0, 0, 'courtyard')
     const bolt = parent.children[0] as THREE.Mesh
     let disposed = false
     bolt.geometry.addEventListener('dispose', () => (disposed = true))

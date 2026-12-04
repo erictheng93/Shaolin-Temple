@@ -41,13 +41,17 @@ describe('GameCore 的接線（原始碼檢查）', () => {
     )
   })
 
-  it('玩法 API 的 trigger（雷擊）：開車或切換場景中不做事；先取消走向定點、interruptLocal（誦經先送 chant_end）再 beginAction', () => {
+  it('玩法 API 的 trigger（雷擊）：開車、切換場景中或冷卻中不做事；先取消走向定點、interruptLocal（誦經先送 chant_end）再 beginAction', () => {
     const api = code.slice(code.indexOf('private installGameplay()'), code.indexOf('for (const mod of gameplayModules)'))
     expect(api).toMatch(/trigger:\s*\(actionId\)\s*=>\s*this\.triggerAction\(actionId\)/)
     const body = code.slice(code.indexOf('private triggerAction('), code.indexOf('private offlineSportAction('))
     expect(body).toMatch(/this\.vehicles\.riding !== null/)
     expect(body).toMatch(/this\.fading/)
     const cancel = body.indexOf("this.approach.cancel('struck')")
+    // 冷卻檢查在清任何狀態之前
+    const cooldown = body.indexOf('this.actions.cooldownLeft(actionId, performance.now()) > 0) return')
+    expect(cooldown).toBeGreaterThan(0)
+    expect(cancel).toBeGreaterThan(cooldown)
     const interrupt = body.indexOf('this.interruptLocal()')
     const begin = body.indexOf('this.beginAction(actionId, null)')
     expect(cancel).toBeGreaterThan(0)

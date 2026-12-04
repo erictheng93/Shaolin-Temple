@@ -300,6 +300,7 @@ export class GameCore {
   private stormLevel = 0
   /** 最近一次（看得到的）雷擊開始的時刻（performance.now 毫秒），閃白用。 */
   private strikeFlashAt = -Infinity
+  private readonly strikeView = new THREE.Vector3()
   /** 自己被劈時鏡頭震動到何時（performance.now 毫秒）。 */
   private shakeUntil = 0
   /** 遠處閃電已經排過雷聲的時刻（伺服器時間），下一幀從這裡接著找。 */
@@ -955,13 +956,15 @@ export class GameCore {
   }
 
   /**
-   * 玩法以程式觸發動作（GameplayApi.trigger，包含 hidden 的動作，例如被雷劈的 struck）：開車中、場景切換中或被車撞飛中不做事。
+   * 玩法以程式觸發動作（GameplayApi.trigger，包含 hidden 的動作，例如被雷劈的 struck）：開車中、場景切換中、被車撞飛中或該動作還在冷卻時不做事。
    * 先取消走向定點與就位等候、提前結束可結束的鎖定動作（誦經先送出 endAction，別人的畫面才不會留著跪坐），
    * 清掉其他鎖定與尋路（同被車撞飛），再照一般路徑開始（冷卻、動畫、送出與 ack）。
    */
   private triggerAction(actionId: string): void {
     if (this.vehicles.riding !== null || this.fading || this.knockFlight !== null) return
     if (!this.actions.get(actionId)) return
+    // 還在冷卻中就什麼都不動（不要先清掉走向定點、鎖定與尋路，結果 beginAction 又不做事）
+    if (this.actions.cooldownLeft(actionId, performance.now()) > 0) return
     this.approach.cancel('struck')
     this.cancelSweep()
     this.interruptLocal()
@@ -982,7 +985,9 @@ export class GameCore {
     if (!self && (!r || r.zone !== this.zone)) return
     const x = r ? r.x : this.players.local.mover.x
     const z = r ? r.z : this.players.local.mover.z
-    this.lightning.strike(self ? 'local' : playerId, x, z, startedAt)
+    // 最後一段從鏡頭的左邊或右邊斜打進頭頂，不從名牌正後方或正前方落下
+    const view = this.renderer.camera.getWorldDirection(this.strikeView)
+    this.lightning.strike(self ? 'local' : playerId, x, z, startedAt, this.zone, Math.atan2(view.x, -view.z))
     this.players.setSoot(self ? null : playerId, startedAt + SOOT_MS)
     this.strikeFlashAt = startedAt
     if (self) this.shakeUntil = startedAt + STRUCK_SHAKE_MS
@@ -1388,7 +1393,7 @@ export class GameCore {
       this.renderer.camera.position.z += (Math.random() - 0.5) * 2 * a
     }
     this.rain.update(t, this.renderer.camera)
-    const lightningActive = this.lightning.update(now, (key) => this.lightningTarget(key))
+    const lightningActive = this.lightning.update(now, this.zone, (key) => this.lightningTarget(key))
     // 雷擊效果（閃兩下、閃白、震動、觸電抖動）都很短：進行中照「有操作」處理，不降到閒置幀率
     if (lightningActive) this.lastInputAt = now
 

@@ -66,7 +66,7 @@ export const applyMerit = (v: number, delta: number) => Math.min(MERIT_MAX, Math
 ### 頭上顯示
 
 - `Nameplate` 改成兩行：上行名字（現狀），下行小一號「功德 12」（`t('nameplate.merit', { n })`，語言在建立貼圖當下解析；切換語言時重畫）。
-- 功德為 0 時下行改用暗紅色，一眼看出「這人危險」。
+- 功德為 0 時下行改用紅色（深色底上要讀得清楚），一眼看出「這人危險」。
 - 數字變時重畫貼圖並立即釋放舊的（現有的改名路徑）。泡泡高度跟著名牌升高一行。
 
 ## 天氣（`core/weather.ts`，純函式）

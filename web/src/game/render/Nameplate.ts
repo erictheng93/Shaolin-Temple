@@ -3,19 +3,19 @@ import { t } from '../../i18n'
 
 /** 名牌高度（公尺）；寬度依文字長度。 */
 const LABEL_HEIGHT = 0.28
-/** 貼圖的像素高度：名字一行 44 px，功德一行 34 px（字級約 75%）。 */
+/** 貼圖的像素高度：名字一行 44 px（字級 28 px），功德一行 34 px（字級 25 px）。 */
 const NAME_PX = 44
 const MERIT_PX = 34
 /** 功德那一行的世界高度（公尺）；泡泡與名牌的位置要為它多升高一行。 */
 export const MERIT_LINE_HEIGHT = (MERIT_PX / NAME_PX) * LABEL_HEIGHT
-/** 功德為 0 時第二行的顏色（暗紅）。 */
-const MERIT_ZERO_COLOR = '#d0605a'
+/** 功德為 0 時第二行的顏色（亮一點的紅，在深色底上讀得清楚）。 */
+const MERIT_ZERO_COLOR = '#ff8a80'
 
 function makeLabelTexture(text: string, merit: number): THREE.CanvasTexture {
   const c = document.createElement('canvas')
   const ctx = c.getContext('2d')!
   const font = '500 28px system-ui, "Noto Sans TC", sans-serif'
-  const meritFont = '500 21px system-ui, "Noto Sans TC", sans-serif'
+  const meritFont = '600 25px system-ui, "Noto Sans TC", sans-serif'
   const meritText = t('nameplate.merit', { n: merit })
   ctx.font = font
   const nameW = ctx.measureText(text).width
