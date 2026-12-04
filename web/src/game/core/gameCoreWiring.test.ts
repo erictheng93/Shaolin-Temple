@@ -55,6 +55,12 @@ describe('GameCore 的接線（原始碼檢查）', () => {
     expect(begin).toBeGreaterThan(interrupt)
   })
 
+  it('雷擊效果進行中保持全幀率；戶外看得到雨時 frameCap 帶 raining（不降到久放的 10 FPS）', () => {
+    expect(code).toMatch(/if \(lightningActive\) this\.lastInputAt = now/)
+    const cap = code.slice(code.indexOf('const fps = frameCap({'), code.indexOf('const minInterval'))
+    expect(cap).toMatch(/raining: this\.rain\.active/)
+  })
+
   it('掃帚的 E 鍵順序、挑選收件人與 broom 訊息委派給 core/broom', () => {
     expect(code).toMatch(/import\s*\{\s*applyBroomMessage,\s*broomInteract,\s*pickBroomRecipient\s*\}\s*from\s*'\.\/core\/broom'/)
     const interact = code.slice(code.indexOf('private interact()'), code.indexOf('private canGarden()'))

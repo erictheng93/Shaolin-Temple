@@ -31,6 +31,18 @@ describe('frameCap', () => {
   })
 })
 
+describe('frameCap：戶外下雨', () => {
+  it('看得到雨時久放不降到 10 FPS，停在 20 FPS；閒置與低電量規則照舊', () => {
+    expect(frameCap({ activeFps: 60, idleMs: 90_000, lowBattery: false, raining: true })).toBe(20)
+    expect(frameCap({ activeFps: 60, idleMs: 90_000, lowBattery: false, touch: true, raining: true })).toBe(20)
+    expect(frameCap({ activeFps: 60, idleMs: 20_000, lowBattery: false, raining: true })).toBe(20)
+    expect(frameCap({ activeFps: 60, idleMs: 0, lowBattery: false, raining: true })).toBe(60)
+    expect(frameCap({ activeFps: 60, idleMs: 90_000, lowBattery: true, raining: true })).toBe(20)
+    expect(frameCap({ activeFps: 15, idleMs: 90_000, lowBattery: false, raining: true })).toBe(15)
+    expect(frameCap({ activeFps: 60, idleMs: 90_000, lowBattery: false, raining: false })).toBe(10)
+  })
+})
+
 describe('isLowBattery', () => {
   it('未充電且 20% 以下才算', () => {
     expect(isLowBattery(false, 0.2)).toBe(true)

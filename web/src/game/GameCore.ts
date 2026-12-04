@@ -56,7 +56,7 @@ import { normalizeOutfit } from './world/outfits'
 import { isKnockDriver } from './world/merit'
 import { Players } from './world/Players'
 import type { SpotContext } from './world/worship'
-import { CENSERS, ZONES, entryCamera, isZoneId, portalApproach, portalAt, portalForTap, type CameraPose, type Portal, type Pose, type ZoneId } from './world/zones'
+import { CENSERS, ZONES, entryCamera, isZoneId, pitchRange, portalApproach, portalAt, portalForTap, type CameraPose, type Portal, type Pose, type ZoneId } from './world/zones'
 
 export interface UiAction {
   id: string
@@ -1169,6 +1169,7 @@ export class GameCore {
       idleMs: time - this.lastInputAt,
       lowBattery: this.lowBattery,
       touch: this.isTouch,
+      raining: this.rain.active,
     })
     const minInterval = 1000 / fps - 1
     if (!this.dirty && time - this.lastRender < minInterval) {
@@ -1388,6 +1389,8 @@ export class GameCore {
     }
     this.rain.update(t, this.renderer.camera)
     const lightningActive = this.lightning.update(now, (key) => this.lightningTarget(key))
+    // 雷擊效果（閃兩下、閃白、震動、觸電抖動）都很短：進行中照「有操作」處理，不降到閒置幀率
+    if (lightningActive) this.lastInputAt = now
 
     let markerActive = false
     if (this.marker.visible) {
@@ -1539,7 +1542,7 @@ export class GameCore {
     for (const [id, built] of Object.entries(this.builtViews)) built.root.visible = id === zone
     this.renderer.setEnvironment(view.env)
     const def = ZONES[zone]
-    this.renderer.setCameraLimits(def.camera, def.cameraBounds)
+    this.renderer.setCameraLimits(def.camera, def.cameraBounds, pitchRange(zone))
     // 出殿回到庭院時還原進殿前的視角；殿內則放在角色背後看向神龕。
     const cam = entryCamera(zone, pose, this.savedCamera[zone], this.renderer.pitch)
     this.renderer.yaw = cam.yaw

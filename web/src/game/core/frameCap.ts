@@ -18,14 +18,16 @@ export interface FrameCapInput {
   lowBattery: boolean
   /** 是否為觸控設備（如手機），觸控設備閒置時更早降頻散熱。 */
   touch?: boolean
+  /** 戶外看得到雨（暴雨中）：久放也不降到 DEEP_IDLE_FPS，停在 IDLE_FPS，雨絲與閃電才不會一頓一頓。 */
+  raining?: boolean
 }
 
-/** 目前的幀率上限：操作中取畫質上限（低電量時再壓到 LOW_BATTERY_FPS），閒置與久放再往下取較小者。 */
-export function frameCap({ activeFps, idleMs, lowBattery, touch }: FrameCapInput): number {
+/** 目前的幀率上限：操作中取畫質上限（低電量時再壓到 LOW_BATTERY_FPS），閒置與久放再往下取較小者（戶外下雨時不進久放）。 */
+export function frameCap({ activeFps, idleMs, lowBattery, touch, raining }: FrameCapInput): number {
   let fps = lowBattery ? Math.min(LOW_BATTERY_FPS, activeFps) : activeFps
   const idleThreshold = touch ? TOUCH_IDLE_AFTER_MS : IDLE_AFTER_MS
   if (idleMs > idleThreshold) fps = Math.min(fps, IDLE_FPS)
-  if (idleMs > DEEP_IDLE_AFTER_MS) fps = Math.min(fps, DEEP_IDLE_FPS)
+  if (idleMs > DEEP_IDLE_AFTER_MS && !raining) fps = Math.min(fps, DEEP_IDLE_FPS)
   return fps
 }
 
