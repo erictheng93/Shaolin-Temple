@@ -31,6 +31,9 @@ fn full_room_welcome_fits_message_limit() {
             started_at: ts,
         }),
         outfit: crate::protocol::OUTFIT_COUNT - 1,
+        // 功德 0 時省略欄位；滿房每人都帶 6 位數功德（約多 750 bytes）會超過 16 KB，
+        // 與此處「全欄位取最長值」的極端情境不相容，見 docs 的上限說明。
+        merit: 0,
         broom: true,
         team: 2,
         hold: 1,
@@ -76,6 +79,7 @@ struct Client {
     token: String,
     zone: String,
     outfit: u8,
+    merit: u32,
     x: f64,
     z: f64,
 }
@@ -94,6 +98,7 @@ impl Client {
             room: room.clone(),
             n: me.n,
             outfit: me.outfit,
+            merit: me.merit,
             x: me.x,
             z: me.z,
             zone: me.zone.clone().unwrap(),
@@ -152,6 +157,13 @@ impl Client {
         };
         self.room.send(command).await.unwrap();
     }
+    async fn merit(&self, merit: u32) {
+        let command = RoomCommand::Merit {
+            who: self.who.clone(),
+            merit,
+        };
+        self.room.send(command).await.unwrap();
+    }
     async fn arena(&self, layout: u8) {
         let command = RoomCommand::Arena {
             who: self.who.clone(),
@@ -205,7 +217,7 @@ async fn join(
     auth: AuthKind,
     out: mpsc::Sender<ServerMessage>,
 ) -> Option<Who> {
-    super::join(room, name, auth, 0, out).await
+    super::join(room, name, auth, 0, 0, out).await
 }
 async fn join_with(
     room: &RoomTx,
@@ -213,7 +225,15 @@ async fn join_with(
     outfit: u8,
     out: mpsc::Sender<ServerMessage>,
 ) -> Option<Who> {
-    super::join(room, name, AuthKind::Guest, outfit, out).await
+    super::join(room, name, AuthKind::Guest, outfit, 0, out).await
+}
+async fn join_with_merit(
+    room: &RoomTx,
+    name: &str,
+    merit: u32,
+    out: mpsc::Sender<ServerMessage>,
+) -> Option<Who> {
+    super::join(room, name, AuthKind::Guest, 0, merit, out).await
 }
 async fn connect_with(room: &RoomTx, capacity: usize) -> Client {
     let (out, rx) = mpsc::channel(capacity);
@@ -228,6 +248,23 @@ async fn resume(room: &RoomTx, token: &str) -> Option<Client> {
 }
 async fn resume_with(room: &RoomTx, token: &str, outfit: Option<u8>) -> Option<Client> {
     resume_full(room, token, "測試", AuthKind::Guest, outfit).await
+}
+async fn resume_merit(room: &RoomTx, token: &str, merit: Option<u32>) -> Option<Client> {
+    let (outbound, rx) = mpsc::channel(64);
+    let (reply, received) = oneshot::channel();
+    room.send(RoomCommand::Resume {
+        token: token.into(),
+        name: "測試".into(),
+        auth: AuthKind::Guest,
+        outfit: None,
+        merit,
+        outbound,
+        reply,
+    })
+    .await
+    .unwrap();
+    let who = received.await.unwrap()?;
+    Some(Client::from_welcome(room, who, rx))
 }
 async fn resume_as(room: &RoomTx, token: &str, name: &str, auth: AuthKind) -> Option<Client> {
     resume_full(room, token, name, auth, None).await
@@ -246,6 +283,7 @@ async fn resume_full(
         name: name.into(),
         auth,
         outfit,
+        merit: None,
         outbound,
         reply,
     })
@@ -271,6 +309,7 @@ fn kind(m: &ServerMessage) -> &'static str {
         ServerMessage::Chat { .. } => "chat",
         ServerMessage::Broom { .. } => "broom",
         ServerMessage::Outfit { .. } => "outfit",
+        ServerMessage::Merit { .. } => "merit",
         ServerMessage::Name { .. } => "name",
         ServerMessage::Car { .. } => "car",
         ServerMessage::CarGone { .. } => "carGone",
@@ -1139,6 +1178,87 @@ async fn resume_keeps_the_outfit_and_a_different_hello_outfit_wins_and_is_announ
     assert_eq!(outfit_of(&b.drain()), vec![(a.who.id.clone(), 1)]);
 }
 
+// ---- 功德 ----
+
+fn merit_of(messages: &[ServerMessage]) -> Vec<(String, u32)> {
+    messages
+        .iter()
+        .filter_map(|m| match m {
+            ServerMessage::Merit { id, merit } => Some((id.clone(), *merit)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn merit_change_is_stored_and_broadcast_to_everyone_across_zones() {
+    let room = spawn_room(RoomConfig::new(50));
+    let mut a = connect(&room).await;
+    let mut b = connect(&room).await;
+    b.enter_hall().await;
+    sleep(TICK).await;
+    a.drain();
+    a.merit(7).await;
+    sleep(TICK).await;
+    let want = vec![(a.who.id.clone(), 7)];
+    assert_eq!(merit_of(&a.drain()), want, "the sender gets the echo");
+    assert_eq!(merit_of(&b.drain()), want, "other zones too");
+    // 與目前相同：不廣播
+    a.merit(7).await;
+    sleep(TICK).await;
+    assert!(merit_of(&a.drain()).is_empty());
+    assert!(merit_of(&b.drain()).is_empty());
+    // hello 帶 7：welcome 快照與 join 廣播都帶 7
+    let (out, mut rx) = mpsc::channel(64);
+    let who = join_with_merit(&room, "新", 7, out).await.unwrap();
+    let ServerMessage::Welcome { players, .. } = rx.try_recv().unwrap() else {
+        panic!("welcome first")
+    };
+    assert_eq!(players.iter().find(|p| p.id == a.who.id).unwrap().merit, 7);
+    assert_eq!(players.iter().find(|p| p.id == who.id).unwrap().merit, 7);
+    sleep(TICK).await;
+    let joins: Vec<_> = a
+        .drain()
+        .into_iter()
+        .filter_map(|m| match m {
+            ServerMessage::Join { player } => Some((player.id, player.merit)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(joins, vec![(who.id, 7)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn resume_keeps_the_merit_and_a_different_hello_merit_wins_and_is_announced() {
+    let room = spawn_room(RoomConfig::new(50));
+    let a = connect(&room).await;
+    let mut b = connect(&room).await;
+    a.merit(40).await;
+    sleep(TICK).await;
+    b.drain();
+    a.disconnect().await;
+    sleep(Duration::from_secs(2)).await;
+    // 沒帶功德：保留 40，其他人不會收到任何功德訊息
+    let a2 = resume_merit(&room, &a.token, None).await.unwrap();
+    assert_eq!(a2.merit, 40);
+    sleep(TICK).await;
+    assert!(merit_of(&b.drain()).is_empty());
+    // 帶相同值：不廣播
+    a2.disconnect().await;
+    sleep(Duration::from_secs(1)).await;
+    let a3 = resume_merit(&room, &a2.token, Some(40)).await.unwrap();
+    assert_eq!(a3.merit, 40);
+    sleep(TICK).await;
+    assert!(merit_of(&b.drain()).is_empty());
+    // 帶不同的值：以 hello 為準，welcome 已含新值，其他人收到廣播
+    a3.disconnect().await;
+    sleep(Duration::from_secs(1)).await;
+    let a4 = resume_merit(&room, &a3.token, Some(55)).await.unwrap();
+    assert_eq!(a4.merit, 55);
+    sleep(TICK).await;
+    assert_eq!(merit_of(&b.drain()), vec![(a.who.id.clone(), 55)]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn resume_with_a_different_name_and_outfit_broadcasts_name_then_outfit() {
     let room = spawn_room(RoomConfig::new(50));
@@ -1395,6 +1515,7 @@ async fn resume_adopts_a_new_name_broadcasts_it_and_reports_the_new_auth() {
         name: "改過".into(),
         auth: AuthKind::Line,
         outfit: None,
+        merit: None,
         outbound: out,
         reply,
     })
@@ -1441,6 +1562,7 @@ async fn resume_renames_share_the_per_player_rename_budget() {
         name: "三".into(),
         auth: AuthKind::Guest,
         outfit: None,
+        merit: None,
         outbound: out,
         reply,
     })
@@ -1478,6 +1600,7 @@ async fn resume_renames_share_the_per_player_rename_budget() {
         token: resume_token,
         zone: a.zone.clone(),
         outfit: a.outfit,
+        merit: a.merit,
         x: a.x,
         z: a.z,
     };
@@ -1568,10 +1691,10 @@ fn collision_corrections_coalesce_and_flush_after_the_last_push() {
     let (a_tx, mut a_rx) = mpsc::channel(16);
     let (b_tx, mut b_rx) = mpsc::channel(16);
     let a = room
-        .join("A".into(), AuthKind::Guest, 0, a_tx, now)
+        .join("A".into(), AuthKind::Guest, 0, 0, a_tx, now)
         .unwrap();
     let b = room
-        .join("B".into(), AuthKind::Guest, 0, b_tx, now)
+        .join("B".into(), AuthKind::Guest, 0, 0, b_tx, now)
         .unwrap();
     for (who, x) in [(&a, -1.0), (&b, 0.0)] {
         let p = room.live(who).unwrap();
@@ -1622,7 +1745,7 @@ fn bell_crew(now: Instant, n: usize) -> (Room, Vec<Who>, Vec<mpsc::Receiver<Serv
     for i in 0..n {
         let (tx, rx) = mpsc::channel(64);
         let w = room
-            .join(format!("P{i}"), AuthKind::Guest, 0, tx, now)
+            .join(format!("P{i}"), AuthKind::Guest, 0, 0, tx, now)
             .unwrap();
         let p = room.live(&w).unwrap();
         (p.x, p.z) = (i as f64 - 1.0, 8.0);
@@ -1717,10 +1840,10 @@ fn pushed_player_whose_own_position_is_accepted_gets_no_stale_sync() {
     let (a_tx, mut a_rx) = mpsc::channel(32);
     let (b_tx, mut b_rx) = mpsc::channel(32);
     let a = room
-        .join("A".into(), AuthKind::Guest, 0, a_tx, now)
+        .join("A".into(), AuthKind::Guest, 0, 0, a_tx, now)
         .unwrap();
     let b = room
-        .join("B".into(), AuthKind::Guest, 0, b_tx, now)
+        .join("B".into(), AuthKind::Guest, 0, 0, b_tx, now)
         .unwrap();
     for (who, x) in [(&a, -1.0), (&b, 0.0)] {
         let p = room.live(who).unwrap();
@@ -2145,10 +2268,10 @@ fn repeated_moves_against_the_same_history_do_not_keep_pushing() {
     let (a_tx, _a_rx) = mpsc::channel(32);
     let (b_tx, _b_rx) = mpsc::channel(32);
     let a = room
-        .join("A".into(), AuthKind::Guest, 0, a_tx, now)
+        .join("A".into(), AuthKind::Guest, 0, 0, a_tx, now)
         .unwrap();
     let b = room
-        .join("B".into(), AuthKind::Guest, 0, b_tx, now)
+        .join("B".into(), AuthKind::Guest, 0, 0, b_tx, now)
         .unwrap();
     for (who, x) in [(&a, -0.6), (&b, 0.0)] {
         let p = room.live(who).unwrap();
@@ -2177,7 +2300,7 @@ fn sliding_along_an_obstacle_edge_is_not_corrected() {
     let mut room = Room::new(1, RoomConfig::new(50), Arc::new(Metrics::default()));
     let (a_tx, mut a_rx) = mpsc::channel(32);
     let a = room
-        .join("A".into(), AuthKind::Guest, 0, a_tx, now)
+        .join("A".into(), AuthKind::Guest, 0, 0, a_tx, now)
         .unwrap();
     let p = room.live(&a).unwrap();
     (p.x, p.z) = (1.3, -1.5);
@@ -2370,7 +2493,7 @@ fn football_routes_frames_scores_and_actions_and_restores_the_current_match() {
     ));
     let (tx, mut resumed) = mpsc::channel(16);
     let back = room
-        .resume(&token, "P0".into(), AuthKind::Guest, None, tx, t)
+        .resume(&token, "P0".into(), AuthKind::Guest, None, None, tx, t)
         .unwrap();
     assert!(
         matches!(resumed.try_recv().unwrap(),ServerMessage::Welcome {players,..} if players.iter().all(|p|p.team==0))
@@ -2595,7 +2718,7 @@ fn leaving_or_resuming_before_the_next_step_cannot_restore_a_racket() {
                 room.detach(&w.id, t);
                 let (tx, mut back) = mpsc::channel(16);
                 let restored = room
-                    .resume(&token, "P0".into(), AuthKind::Guest, None, tx, t)
+                    .resume(&token, "P0".into(), AuthKind::Guest, None, None, tx, t)
                     .unwrap();
                 assert!(
                     matches!(back.try_recv().unwrap(),ServerMessage::Welcome{players,..} if players.iter().all(|p|p.hold==0))
@@ -2757,7 +2880,8 @@ fn basketball_layout_three_starts_and_hold_reaches_the_whole_room_and_welcome() 
         assert!(matches!(r.try_recv().unwrap(),ServerMessage::Hold{id,item:2} if id==player.id));
     }
     let (tx, mut newcomer) = mpsc::channel(16);
-    room.join("看球".into(), AuthKind::Guest, 0, tx, t).unwrap();
+    room.join("看球".into(), AuthKind::Guest, 0, 0, tx, t)
+        .unwrap();
     assert!(
         matches!(newcomer.try_recv().unwrap(),ServerMessage::Welcome{players,..} if players.iter().any(|p|p.id==player.id&&p.hold==2))
     );
@@ -2815,7 +2939,7 @@ fn basketball_resume_between_grab_and_step_cancels_pending_possession() {
     room.detach(&w.id, now);
     let (tx, mut back) = mpsc::channel(16);
     let w = room
-        .resume(&token, "P0".into(), AuthKind::Guest, None, tx, now)
+        .resume(&token, "P0".into(), AuthKind::Guest, None, None, tx, now)
         .unwrap();
     assert!(
         matches!(back.try_recv().unwrap(),ServerMessage::Welcome{players,..} if players.iter().all(|p|p.hold==0))
@@ -2932,7 +3056,8 @@ fn dodgeball_join_resume_and_holder_departure() {
         room.tick_match(t);
         let token = room.players[&w.id].token.clone();
         let (tx, mut joined) = mpsc::channel(16);
-        room.join("訪客".into(), AuthKind::Guest, 0, tx, t).unwrap();
+        room.join("訪客".into(), AuthKind::Guest, 0, 0, tx, t)
+            .unwrap();
         let check_welcome = |r: &mut mpsc::Receiver<ServerMessage>, hold| {
             assert!(
                 matches!(r.try_recv(),Ok(ServerMessage::Welcome{players,..}) if players.iter().any(|p|p.id==w.id && p.hold==hold))
@@ -2959,7 +3084,7 @@ fn dodgeball_join_resume_and_holder_departure() {
             room.detach(&w.id, t);
             let (tx, mut back) = mpsc::channel(16);
             let w = room
-                .resume(&token, "P0".into(), AuthKind::Guest, None, tx, t)
+                .resume(&token, "P0".into(), AuthKind::Guest, None, None, tx, t)
                 .unwrap();
             check_welcome(&mut back, 0);
             room.set_team(&w, 1, t);
@@ -3046,13 +3171,13 @@ fn dodgeball_round_replay_handles_full_queues_and_a_room_resuming_at_once() {
     // welcome、arena、match 已填滿佇列，round 無法送達時加入失敗。
     let (tx, _slow) = mpsc::channel(3);
     assert!(
-        room.join("慢速".into(), AuthKind::Guest, 0, tx, now)
+        room.join("慢速".into(), AuthKind::Guest, 0, 0, tx, now)
             .is_none()
     );
     let mut links = Vec::new();
     while room.players.len() < MAX_ROOM_CAPACITY {
         let (tx, rx) = mpsc::channel(8);
-        room.join("觀眾".into(), AuthKind::Guest, 0, tx, now)
+        room.join("觀眾".into(), AuthKind::Guest, 0, 0, tx, now)
             .unwrap();
         links.push(rx);
     }
@@ -3069,7 +3194,7 @@ fn dodgeball_round_replay_handles_full_queues_and_a_room_resuming_at_once() {
     for (id, token, name) in identities {
         let (tx, mut rx) = mpsc::channel(8);
         assert_eq!(
-            room.resume(&token, name, AuthKind::Guest, None, tx, t)
+            room.resume(&token, name, AuthKind::Guest, None, None, tx, t)
                 .unwrap()
                 .id,
             id
@@ -3112,7 +3237,7 @@ fn broom_transfer_is_atomic_and_recoverable() {
     room.detach(&receiver.id, now);
     let (tx, mut rx) = mpsc::channel(8);
     let resumed = room
-        .resume(&token, "P1".into(), AuthKind::Guest, None, tx, now)
+        .resume(&token, "P1".into(), AuthKind::Guest, None, None, tx, now)
         .unwrap();
     assert!(
         matches!(rx.try_recv(), Ok(ServerMessage::Welcome {players, ..})
@@ -3130,7 +3255,7 @@ fn slow_broom_receiver_recovers_with_the_room() {
     for i in 0..MAX_ROOM_CAPACITY {
         let (tx, rx) = mpsc::channel(MAX_ROOM_CAPACITY + 1);
         let who = room
-            .join(format!("P{i}"), AuthKind::Guest, 0, tx, now)
+            .join(format!("P{i}"), AuthKind::Guest, 0, 0, tx, now)
             .unwrap();
         members.push((who, rx));
     }
@@ -3158,7 +3283,7 @@ fn slow_broom_receiver_recovers_with_the_room() {
         let token = room.players[&who.id].token.clone();
         let name = room.players[&who.id].name.clone();
         let (tx, mut rx) = mpsc::channel(4);
-        room.resume(&token, name, AuthKind::Guest, None, tx, now)
+        room.resume(&token, name, AuthKind::Guest, None, None, tx, now)
             .unwrap();
         assert!(
             matches!(rx.try_recv(), Ok(ServerMessage::Welcome {players, ..})

@@ -105,6 +105,7 @@ enum RoomCommand {
         name: String,
         auth: AuthKind,
         outfit: u8,
+        merit: u32,
         outbound: mpsc::Sender<ServerMessage>,
         reply: Reply,
     },
@@ -115,6 +116,8 @@ enum RoomCommand {
         auth: AuthKind,
         /// `hello` 帶的有效衣裝；沒有或無效為 `None`（沿用保存的衣裝）。
         outfit: Option<u8>,
+        /// `hello` 帶的有效功德值；沒有或無效為 `None`（沿用保存的值）。
+        merit: Option<u32>,
         outbound: mpsc::Sender<ServerMessage>,
         reply: Reply,
     },
@@ -153,6 +156,10 @@ enum RoomCommand {
     Outfit {
         who: Who,
         outfit: u8,
+    },
+    Merit {
+        who: Who,
+        merit: u32,
     },
     Fair {
         who: Who,
@@ -199,6 +206,8 @@ pub(crate) struct Player {
     auth: AuthKind,
     /// 衣裝編號（0..OUTFIT_COUNT），斷線保留期間與恢復連線時都保留。
     outfit: u8,
+    /// 功德值（0..=MERIT_MAX），由客戶端本機帳本回報；斷線保留期間與恢復連線時都保留。
+    merit: u32,
     broom: bool,
     team: u8,
     hold: u8,
@@ -306,6 +315,7 @@ struct Admission {
     name: String,
     auth: AuthKind,
     outfit: Option<u8>,
+    merit: Option<u32>,
     resume_token: Option<String>,
     reply: oneshot::Sender<Membership>,
 }
@@ -375,6 +385,16 @@ impl Membership {
             .send(RoomCommand::Outfit {
                 who: self.who.clone(),
                 outfit,
+            })
+            .await;
+    }
+    /// 更新功德值（值已驗證）。同衣裝，是狀態所以等房間指令佇列有空位。
+    pub async fn merit(&self, merit: u32) {
+        let _ = self
+            .room
+            .send(RoomCommand::Merit {
+                who: self.who.clone(),
+                merit,
             })
             .await;
     }
@@ -481,14 +501,14 @@ impl Lobby {
                                 .and_then(|no| rooms.get(&no))
                         {
                             let (reply, received) = oneshot::channel();
-                            let command = RoomCommand::Resume { token: token.clone(), name: request.name.clone(), auth: request.auth, outfit: request.outfit, outbound: outbound.clone(), reply };
+                            let command = RoomCommand::Resume { token: token.clone(), name: request.name.clone(), auth: request.auth, outfit: request.outfit, merit: request.merit, outbound: outbound.clone(), reply };
                             if room.send(command).await.is_ok() && let Ok(Some(who)) = received.await {
                                 assigned = Some((who, room.clone()));
                             }
                         }
                         if assigned.is_none() {
                             for room in rooms.values() {
-                                if let Some(who) = join(room, &request.name, request.auth, request.outfit.unwrap_or(0), outbound.clone()).await {
+                                if let Some(who) = join(room, &request.name, request.auth, request.outfit.unwrap_or(0), request.merit.unwrap_or(0), outbound.clone()).await {
                                     assigned = Some((who, room.clone())); break;
                                 }
                             }
@@ -497,7 +517,7 @@ impl Lobby {
                             next_room += 1;
                             let (tx, rx) = mpsc::channel(128);
                             tokio::spawn(run_room(next_room, config, rx, metrics.clone()));
-                            if let Some(who) = join(&tx, &request.name, request.auth, request.outfit.unwrap_or(0), outbound.clone()).await { assigned = Some((who, tx.clone())); }
+                            if let Some(who) = join(&tx, &request.name, request.auth, request.outfit.unwrap_or(0), request.merit.unwrap_or(0), outbound.clone()).await { assigned = Some((who, tx.clone())); }
                             rooms.insert(next_room, tx);
                         }
                         if let Some((who, room)) = assigned {
@@ -521,6 +541,7 @@ impl Lobby {
         auth: AuthKind,
         resume_token: Option<String>,
         outfit: Option<u8>,
+        merit: Option<u32>,
     ) -> Option<Membership> {
         let (reply, received) = oneshot::channel();
         self.tx
@@ -528,6 +549,7 @@ impl Lobby {
                 name,
                 auth,
                 outfit,
+                merit,
                 resume_token,
                 reply,
             })
@@ -541,6 +563,7 @@ async fn join(
     name: &str,
     auth: AuthKind,
     outfit: u8,
+    merit: u32,
     outbound: mpsc::Sender<ServerMessage>,
 ) -> Option<Who> {
     let (reply, received) = oneshot::channel();
@@ -548,6 +571,7 @@ async fn join(
         name: name.into(),
         auth,
         outfit,
+        merit,
         outbound,
         reply,
     })
@@ -663,6 +687,7 @@ impl Room {
             heading: p.heading,
             action: p.action.clone(),
             outfit: p.outfit,
+            merit: p.merit,
             broom: p.broom,
             team: p.team,
             hold: p.hold,
@@ -699,6 +724,7 @@ impl Room {
         name: String,
         auth: AuthKind,
         outfit: u8,
+        merit: u32,
         outbound: mpsc::Sender<ServerMessage>,
         now: Instant,
     ) -> Option<Who> {
@@ -726,6 +752,7 @@ impl Room {
             name,
             auth,
             outfit,
+            merit,
             broom: false,
             team: 0,
             hold: 0,
@@ -777,12 +804,14 @@ impl Room {
     /// `hello` 帶來的名字與保留的不同時採用新名字（前端改名後斷線重連，不能退回舊名字），
     /// 送出 welcome 後對全房廣播 `name`；但要扣改名額度，額度用完就保留舊名、不廣播
     /// （welcome 的快照是舊名，前端以它為準）。`auth` 改為這次驗證的結果。
+    #[allow(clippy::too_many_arguments)] // hello 帶的欄位逐一傳入，與 `join` 對稱
     fn resume(
         &mut self,
         token: &str,
         name: String,
         auth: AuthKind,
         outfit: Option<u8>,
+        merit: Option<u32>,
         outbound: mpsc::Sender<ServerMessage>,
         now: Instant,
     ) -> Option<Who> {
@@ -831,6 +860,11 @@ impl Room {
         if let Some(o) = changed {
             p.outfit = o;
         }
+        // 功德值同理：hello 帶了有效且不同的值以它為準，其他人要另外得知。
+        let merit_changed = merit.filter(|m| *m != p.merit);
+        if let Some(m) = merit_changed {
+            p.merit = m;
+        }
         if !self.send_welcome(&id, now) {
             self.detach(&id, now);
             return None;
@@ -849,6 +883,13 @@ impl Room {
             let message = ServerMessage::Outfit {
                 id: id.clone(),
                 outfit,
+            };
+            self.broadcast(message, now, |q| q.id != id);
+        }
+        if let Some(merit) = merit_changed {
+            let message = ServerMessage::Merit {
+                id: id.clone(),
+                merit,
             };
             self.broadcast(message, now, |q| q.id != id);
         }
@@ -1322,6 +1363,20 @@ impl Room {
         self.broadcast(message, now, |_| true);
     }
 
+    /// 更新功德值：與目前相同不廣播；否則保存並廣播給同房所有在線玩家（不分場景、含本人）。
+    fn set_merit(&mut self, who: &Who, merit: u32, now: Instant) {
+        let Some(p) = self.live(who) else { return };
+        if p.merit == merit {
+            return;
+        }
+        p.merit = merit;
+        let message = ServerMessage::Merit {
+            id: who.id.clone(),
+            merit,
+        };
+        self.broadcast(message, now, |_| true);
+    }
+
     /// 手動開關廟會：記住並廣播給全房，並當下執行 `check_session`（關閉時立刻下車與淡出）。
     /// 不能只靠下一個 tick 取樣：兩個 tick 之間的「開 → 領車 → 關」會被 tick 看成一直關著而漏掉。
     fn set_fair(&mut self, who: &Who, open: bool, now: Instant) {
@@ -1591,9 +1646,9 @@ async fn run_room(
                 let Some(command) = command else { break };
                 let now = Instant::now();
                 match command {
-                    RoomCommand::Join { name, auth, outfit, outbound, reply } => {
+                    RoomCommand::Join { name, auth, outfit, merit, outbound, reply } => {
                         if reply.is_closed() || outbound.is_closed() { let _ = reply.send(None); continue; }
-                        match room.join(name, auth, outfit, outbound, now) {
+                        match room.join(name, auth, outfit, merit, outbound, now) {
                             Some(who) => {
                                 let id = who.id.clone();
                                 if reply.send(Some(who)).is_err() {
@@ -1606,8 +1661,8 @@ async fn run_room(
                             None => { let _ = reply.send(None); }
                         }
                     }
-                    RoomCommand::Resume { token, name, auth, outfit, outbound, reply } => {
-                        let _ = reply.send(room.resume(&token, name, auth, outfit, outbound, now));
+                    RoomCommand::Resume { token, name, auth, outfit, merit, outbound, reply } => {
+                        let _ = reply.send(room.resume(&token, name, auth, outfit, merit, outbound, now));
                     }
                     RoomCommand::Disconnect(who) => {
                         if room.live(&who).is_some() { room.detach(&who.id, now); }
@@ -1619,6 +1674,7 @@ async fn run_room(
                     RoomCommand::Rename { who, name } => room.rename(&who, name, now),
                     RoomCommand::Chat { who, text } => room.chat(&who, text, now),
                     RoomCommand::Outfit { who, outfit } => room.set_outfit(&who, outfit, now),
+                    RoomCommand::Merit { who, merit } => room.set_merit(&who, merit, now),
                     RoomCommand::Fair { who, open } => room.set_fair(&who, open, now),
                     RoomCommand::Team { who, team } => room.set_team(&who, team, now),
                     RoomCommand::Match { who, on } => room.set_match(&who, on, now),
