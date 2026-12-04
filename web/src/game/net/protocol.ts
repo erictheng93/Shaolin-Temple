@@ -46,6 +46,7 @@ import {
   type CarWireState,
   type MoveTuple,
 } from './binaryFrame'
+import { clampMeritWire } from '../world/merit'
 
 export { MAX_MOVES_PER_MESSAGE, MAX_SHORT_ID, MAX_CARS, type MoveTuple, type CarWireState, type BallWireState }
 
@@ -81,6 +82,8 @@ export interface PlayerSnapshot {
    * 不認得的編號（比這個分頁新的衣裝）顯示時經 normalizeOutfit 落回預設衣裝。
    */
   outfit?: number
+  /** 功德（0..MERIT_MAX）。省略（舊伺服器）視為 0；decode 後已夾到上限。 */
+  merit?: number
   /** 演武場的隊伍：0 觀戰、1 龍隊、2 虎隊。省略視為 0；下行 0～255 的整數都收，不認得的當觀戰。 */
   team?: number
   /** 手上拿的東西：0 沒有、1 羽球拍（只能加在尾端）。省略視為 0；下行 0～255 的整數都收，不認得的當沒拿。 */
@@ -146,7 +149,7 @@ export type ClientMessage =
    * outfit：目前衣裝；缺少或無效時伺服器當作 0（恢復連線時缺少則沿用保存的衣裝）。
    * session：登入後的權杖（選填，上限 512 UTF-8 bytes）；沒有就不帶這個欄位。
    */
-  | { t: 'hello'; v: number; name: string; resumeToken?: string; outfit?: number; session?: string }
+  | { t: 'hello'; v: number; name: string; resumeToken?: string; outfit?: number; merit?: number; session?: string }
   /** 進場後改名（可取代）。伺服器清理並限制頻率，結果以 name 訊息廣播。 */
   | { t: 'rename'; name: string }
   | { t: 'move'; x: number; z: number; heading: number; seq: number }
@@ -159,6 +162,8 @@ export type ClientMessage =
   | { t: 'chat'; text: string }
   /** 更換衣裝（不需 reqId／ack）：伺服器驗證、限速（同聊天）、與目前相同不廣播，否則廣播 outfit 給同房所有人（含本人）。 */
   | { t: 'outfit'; outfit: number }
+  /** 回報自己的功德（0..MERIT_MAX 的整數）：伺服器驗證、限速（同聊天）、與目前相同不廣播，否則廣播 merit 給同房所有人（含本人）。 */
+  | { t: 'merit'; merit: number }
   /** 領車：需在檔口範圍內；車種由伺服器依 shared/vehicles.json 的 weight 隨機分配（額滿的車種不參與）。 */
   | { t: 'claim' }
   /** 上車（帶 car: 0..15）或下車（缺少 car 或 null）。 */
@@ -210,6 +215,8 @@ export type ServerMessage =
   | { t: 'chat'; id: string; text: string; at: number }
   /** 某玩家更換衣裝（同房、不分場景、含本人）。 */
   | { t: 'outfit'; id: string; outfit: number }
+  /** 某玩家的功德改了（同房、不分場景、含本人）；decode 後已夾到 MERIT_MAX。 */
+  | { t: 'merit'; id: string; merit: number }
   /** 某玩家（含自己）的名字改了；name 是伺服器清理後的結果。送給同房所有人、不分場景。 */
   | { t: 'name'; id: string; name: string }
   | { t: 'error'; code: string; message: string }
@@ -328,10 +335,17 @@ function isPlayer(v: unknown): v is PlayerSnapshot {
   if (v.zone !== undefined && !isStr(v.zone)) return false
   if (v.broom !== undefined && typeof v.broom !== 'boolean') return false
   if (v.outfit !== undefined && !isOutfitWire(v.outfit)) return false
+  if (v.merit !== undefined && clampMeritWire(v.merit) === null) return false
   if (v.team !== undefined && !isByte(v.team)) return false
   if (v.hold !== undefined && !isByte(v.hold)) return false
   if (v.action === undefined) return true
   return isObj(v.action) && isStr(v.action.id) && isNum(v.action.startedAt)
+}
+
+/** 快照的功德夾到上限（isPlayer 已確認是非負整數）；沒有 merit 就原樣回傳。 */
+function clampPlayerMerit(p: PlayerSnapshot): PlayerSnapshot {
+  const merit = clampMeritWire(p.merit)
+  return merit === null || merit === p.merit ? p : { ...p, merit }
 }
 
 function isCarSnapshot(v: unknown): v is CarSnapshot {
@@ -448,11 +462,12 @@ export function decode(raw: unknown, ctx?: DecodeContext): ServerMessage | null 
         AUTH_KINDS.includes(m.auth)
         ? ({
             ...m,
+            players: (m.players as PlayerSnapshot[]).map(clampPlayerMerit),
             cars: Array.isArray(m.cars) ? m.cars : [],
           } as ServerMessage)
         : null
     case 'join':
-      return isPlayer(m.player) ? (m as ServerMessage) : null
+      return isPlayer(m.player) ? ({ ...m, player: clampPlayerMerit(m.player) } as ServerMessage) : null
     case 'leave':
       return isStr(m.id) ? (m as ServerMessage) : null
     case 'move':
@@ -475,6 +490,10 @@ export function decode(raw: unknown, ctx?: DecodeContext): ServerMessage | null 
       return isStr(m.id) && typeof m.held === 'boolean' && (m.to === undefined || isStr(m.to)) ? (m as ServerMessage) : null
     case 'outfit':
       return isStr(m.id) && isOutfitWire(m.outfit) ? (m as ServerMessage) : null
+    case 'merit': {
+      const merit = clampMeritWire(m.merit)
+      return isStr(m.id) && merit !== null ? ({ ...m, merit } as ServerMessage) : null
+    }
     case 'error':
       return isStr(m.code) && isStr(m.message) ? (m as ServerMessage) : null
     case 'car':

@@ -1,6 +1,7 @@
 // 開發用 mock 遊戲伺服器：實作 src/game/net/protocol.ts 的協定草案，供 Rust 後端完成前測試前端。
 // 不是正式伺服器，不做權限、持久化或容量設計。
 // 與正式伺服器相同的行為：房內短編號 n、moves／sync／action 只送同場景（例外：庭院的 bell 送全房）、zone／join／leave 送全房、
+// 功德 merit（hello 可帶、執行中以 merit 訊息回報，限速同 outfit；與目前相同不廣播、恢復時 hello 帶的值為準並補廣播）、
 // 衣裝 outfit（hello 可帶、執行中以 outfit 訊息更換、斷線保留期內以 resumeToken 恢復並保留）、
 // 切換場景後先廣播 zone 再對切換者送 sync、移動中超過 1 秒沒有位置就視為停止、
 // 協定版本 4：moves／sync／action 以二進位幀送出（與前端共用 src/game/net/binaryFrame.ts 的編碼器），hello.v 不符時回 unsupported_version；
@@ -46,6 +47,7 @@ import { VEHICLES, knockLanding, sessionState } from '../src/game/world/vehicles
 import { BELL_STATIONS, SOLIDS, TREE_SOLIDS, WORLD_BOUNDS } from '../src/game/world/layout.ts'
 import { randomTempleName } from '../src/game/core/names.ts'
 import { ACTION_CODES, MAX_CARS, MAX_MOVES_PER_MESSAGE, MAX_SHORT_ID, decodeBalls, encodeAction, encodeBatch, encodeCars } from '../src/game/net/binaryFrame.ts'
+import { isMerit } from '../src/game/world/merit.ts'
 import { Match, SPORT_ACTIONS } from '../src/game/world/sports/match.ts'
 import { BADMINTON, BASKETBALL, DODGEBALL, FOOTBALL, VOLLEYBALL } from '../src/game/world/courts.ts'
 import { VOLLEYBALL_BALL } from '../src/game/world/sports/volleyball.ts'
@@ -111,6 +113,8 @@ const OUTFIT_COUNT = 8
 const ARENA_LAYOUT_COUNT = 6
 let arenaLayout = 0
 const validOutfit = (v) => Number.isInteger(v) && v >= 0 && v < OUTFIT_COUNT
+// 功德：0..MERIT_MAX 的整數（上行嚴格驗證，同 world/merit.ts 的 isMerit）；hello 缺少或無效當作沒帶，merit 訊息無效則丟棄，與目前相同不廣播。
+const validMerit = isMerit
 const RESUME_GRACE_MS = 30_000
 const broadcastChat = (from, raw) => {
   const text = sanitizeChat(raw)
@@ -625,7 +629,7 @@ const sendTuples = (ws, t, list) => {
     if (frame && ws.readyState === 1) ws.send(frame)
   }
 }
-const snapshot = (p) => ({ id: p.id, n: p.n, name: p.name, x: p.x, z: p.z, heading: p.heading, zone: p.zone, outfit: p.outfit, broom: p.broom || undefined, team: p.team ?? 0, hold: p.hold ?? 0 })
+const snapshot = (p) => ({ id: p.id, n: p.n, name: p.name, x: p.x, z: p.z, heading: p.heading, zone: p.zone, outfit: p.outfit, merit: p.merit ?? 0, broom: p.broom || undefined, team: p.team ?? 0, hold: p.hold ?? 0 })
 
 // ---- 演武場比賽 ----
 const match = new Match()
@@ -1285,6 +1289,7 @@ wss.on('connection', (ws) => {
         return
       }
       const wanted = validOutfit(m.outfit) ? m.outfit : undefined
+      const wantedMerit = validMerit(m.merit) ? m.merit : undefined
       const auth = authOf(typeof m.session === 'string' ? m.session : undefined)
       // 恢復連線：保留期內以 resumeToken 找回原玩家；hello 帶了有效且不同的衣裝以它為準，並通知其他人。
       const old = typeof m.resumeToken === 'string' && [...players.values()].find((p) => p.token === m.resumeToken && !p.ws)
@@ -1297,6 +1302,8 @@ wss.on('connection', (ws) => {
         me = old
         const changed = wanted !== undefined && wanted !== old.outfit
         if (changed) old.outfit = wanted
+        const meritChanged = wantedMerit !== undefined && wantedMerit !== (old.merit ?? 0)
+        if (meritChanged) old.merit = wantedMerit
         // 與正式伺服器相同：恢復時採用 hello.name（清理後不同才改），welcome 已是新名字，再對全房廣播 name。
         const name = cleanName(m.name)
         const renamed = name !== old.name
@@ -1304,6 +1311,7 @@ wss.on('connection', (ws) => {
         send(ws, { t: 'welcome', selfId: old.id, room: 'mock-1', resumeToken: old.token, serverTime: now(), players: [...players.values()].map(snapshot), cars: carSnapshots(), auth })
         if (renamed) for (const p of players.values()) if (p.ws) send(p.ws, { t: 'name', id: old.id, name })
         if (changed) broadcast({ t: 'outfit', id: old.id, outfit: old.outfit }, old.id)
+        if (meritChanged) broadcast({ t: 'merit', id: old.id, merit: old.merit }, old.id)
         if (welcomeFair() !== null) send(ws, { t: 'fair', open: welcomeFair() })
         if (arenaLayout !== 0) send(ws, { t: 'arena', layout: arenaLayout })
         if (match.on) send(ws, match.message())
@@ -1316,6 +1324,7 @@ wss.on('connection', (ws) => {
       me = {
         token: `t-${nextId++}`,
         outfit: wanted ?? 0,
+        merit: wantedMerit ?? 0,
         id,
         n,
         name: cleanName(m.name),
@@ -1484,6 +1493,11 @@ wss.on('connection', (ws) => {
         if (!takeToken(me, 'outfit') || !validOutfit(m.outfit) || m.outfit === me.outfit) break
         me.outfit = m.outfit
         broadcast({ t: 'outfit', id: me.id, outfit: me.outfit })
+        break
+      case 'merit':
+        if (!takeToken(me, 'merit') || !validMerit(m.merit) || m.merit === (me.merit ?? 0)) break
+        me.merit = m.merit
+        broadcast({ t: 'merit', id: me.id, merit: me.merit })
         break
       case 'rename': {
         if (typeof m.name !== 'string') return
