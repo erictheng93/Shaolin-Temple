@@ -4,7 +4,7 @@ import { MALLET_HEAD_Z, WOODFISH_FORWARD, WOODFISH_STRIKE_Y, createChantPropsGeo
 import { createIncenseStickGeometry } from './IncenseSystem'
 import { RACKET_GRIP_Y, createRacketGeometry } from './racket'
 import { createBroomGeometry } from './toolShed'
-import { Nameplate } from './Nameplate'
+import { MERIT_LINE_HEIGHT, Nameplate } from './Nameplate'
 import { ResourceTracker } from './ResourceTracker'
 import { setAttributeUpdateRange } from './bufferRange'
 import { OUTFITS, normalizeOutfit } from '../world/outfits'
@@ -71,6 +71,10 @@ const HELD_INCENSE = new THREE.Matrix4().compose(
 export interface Avatar extends AvatarRig {
   /** 設定或更換頭上的名牌；空字串則不顯示。本機玩家進場時才知道名字。 */
   setName(name: string): void
+  /** 名牌第二行的功德數字（名字為空時只記住，不畫）。 */
+  setMerit(merit: number): void
+  /** 以目前的名字與功德重畫名牌（語言切換）。 */
+  refreshLabel(): void
   setLabelVisible(visible: boolean): void
   /** 頭上顯示對話泡泡直到 until（performance.now 毫秒）；新的取代舊的。文字畫在 canvas 上，不經 HTML。 */
   say(text: string, until: number): void
@@ -764,7 +768,7 @@ export class AvatarFactory {
 
     const rig: AvatarRig = { root, pivot, head, lift: 0, face: FACE_CALM, prop: PROP_NONE, propAngle: 0 }
     /** 名牌與泡泡的高度（戴斗笠時升高）；換衣裝時重新放。 */
-    const bubbleY = () => FIGURE_HEIGHT + (label.name ? 0.55 : 0.3) + labelLift(record.outfit)
+    const bubbleY = () => FIGURE_HEIGHT + (label.name ? 0.55 + MERIT_LINE_HEIGHT : 0.3) + labelLift(record.outfit)
     const record: AvatarRecord = {
       rig,
       shadow,
@@ -787,6 +791,12 @@ export class AvatarFactory {
       setName: (name: string) => {
         label.set(name)
         placeLabels()
+      },
+      setMerit: (merit: number) => {
+        label.setMerit(merit)
+      },
+      refreshLabel: () => {
+        label.refresh()
       },
       setLabelVisible(visible: boolean) {
         label.setVisible(visible)

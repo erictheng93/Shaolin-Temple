@@ -73,8 +73,6 @@ export const incenseClip: ClipFn = (rig, p) => {
 export const worshipModule: GameplayModule = {
   id: 'worship',
   install(api) {
-    let count = 0
-    const counted = () => api.setStat('worship.count', 'stat.worship', ++count)
     const timers = new Set<ReturnType<typeof setTimeout>>()
 
     const off = [
@@ -93,7 +91,7 @@ export const worshipModule: GameplayModule = {
         durationMs: BOW_MS,
         locksMovement: true,
         sound: 'bow',
-        onConfirmed: counted,
+        onConfirmed: () => api.merit.add('bow'),
       }),
       api.actions.register({
         id: 'prostrate',
@@ -106,9 +104,9 @@ export const worshipModule: GameplayModule = {
         sound: 'qing3',
         unavailableReason: (zone) => (zone === 'hall' ? null : t('reason.prostrateInHall')),
         approach: pickCushion,
-        onConfirmed: counted,
+        onConfirmed: () => api.merit.add('prostrate'),
       }),
-      installChant(api, counted),
+      installChant(api, () => api.merit.add('chant')),
       api.actions.register({
         id: 'incense',
         label: 'action.incense',
@@ -121,7 +119,7 @@ export const worshipModule: GameplayModule = {
         // 沒有香爐的場景（演武場）按鈕直接變暗
         unavailableReason: (zone) => (CENSERS.some((c) => c.zone === zone) ? null : t('reason.noCenser')),
         approach: pickCenserSpot,
-        onConfirmed: counted,
+        onConfirmed: () => api.merit.add('incense'),
       }),
       installBell(api),
       api.events.on('actionPerformed', (e) => {
@@ -145,7 +143,6 @@ export const worshipModule: GameplayModule = {
       off.forEach((fn) => fn())
       timers.forEach((t) => clearTimeout(t))
       timers.clear()
-      api.setStat('worship.count', 'stat.worship', null)
     }
   },
 }

@@ -28,6 +28,11 @@ vi.mock('../render/AvatarFactory', () => {
       return false
     },
     setName: vi.fn(),
+    merit: -1,
+    setMerit(n: number) {
+      this.merit = n
+    },
+    refreshLabel: vi.fn(),
     dispose() {},
   })
   return {
@@ -344,5 +349,29 @@ describe('Players 手上的器材', () => {
     p.upsert({ ...snap('b', 1), hold: 0 }, 20)
     expect(holdOf(r.avatar)).toBe(0)
     expect(p.upsert({ ...snap('c', 2), hold: 3 }, 0).hold).toBe(0)
+  })
+})
+
+describe('Players 功德', () => {
+  const meritOf = (a: unknown) => (a as { merit: number }).merit
+  it('setMerit 更新本機（null）與遠端名牌；找不到的 id 忽略', () => {
+    const p = makePlayers()
+    const r = p.upsert(snap('b', 1), 0)
+    p.setMerit('b', 7)
+    expect(meritOf(r.avatar)).toBe(7)
+    p.setMerit(null, 3)
+    expect(meritOf(p.local.avatar)).toBe(3)
+    expect(() => p.setMerit('zzz', 1)).not.toThrow()
+  })
+
+  it('快照帶 merit 就套用，沒帶當 0；refreshLabels 重畫全部名牌', () => {
+    const p = makePlayers()
+    const r = p.upsert({ ...snap('b', 1), merit: 12 }, 0)
+    expect(meritOf(r.avatar)).toBe(12)
+    p.upsert(snap('b', 1), 10)
+    expect(meritOf(r.avatar)).toBe(0)
+    p.refreshLabels()
+    expect(r.avatar.refreshLabel).toHaveBeenCalledTimes(1)
+    expect(p.local.avatar.refreshLabel).toHaveBeenCalledTimes(1)
   })
 })

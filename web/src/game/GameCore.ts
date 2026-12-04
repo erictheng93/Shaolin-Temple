@@ -11,6 +11,7 @@ import { decideRename, isRenamePending } from './core/rename'
 import { ADAPTIVE_LEVELS, AdaptiveQuality } from './core/AdaptiveQuality'
 import { ApproachFlow } from './core/approachFlow'
 import { retimePlayerAction } from './core/retime'
+import { MeritLedger, shouldApplyMeritEcho } from './core/merit'
 import { applyBroomMessage, broomInteract, pickBroomRecipient } from './core/broom'
 import { freezeForZoneFade } from './core/zoneTransition'
 import { effectivePreset, readDeviceInfo, readNetworkInfo, resolveQuality, saveSettings, type QualityLevel, type QualityPreset, type Settings } from './core/settings'
@@ -48,6 +49,7 @@ import { handleKnock, type KnockFlight } from './vehicles/knock'
 import { resolveCollisions, stepMover, type MoveConfig } from './world/movement'
 import { findPath, type Point } from './world/pathfind'
 import { normalizeOutfit } from './world/outfits'
+import { isKnockDriver } from './world/merit'
 import { Players } from './world/Players'
 import type { SpotContext } from './world/worship'
 import { CENSERS, ZONES, entryCamera, isZoneId, portalApproach, portalAt, portalForTap, type CameraPose, type Portal, type Pose, type ZoneId } from './world/zones'
@@ -289,6 +291,8 @@ export class GameCore {
   private players: Players
   private input: InputController
   private net: NetworkClient
+  /** 本機功德帳本（localStorage）；本機為準，伺服器只負責轉送給其他人看。 */
+  private merit = new MeritLedger()
   private audio = new AudioManager()
   private actions = new ActionRegistry()
   /**
@@ -480,7 +484,7 @@ export class GameCore {
 
     this.watchBattery()
 
-    this.net = new NetworkClient({ url: opts.wsUrl, name: '', outfit: this.players.local.outfit })
+    this.net = new NetworkClient({ url: opts.wsUrl, name: '', outfit: this.players.local.outfit, merit: this.merit.value })
     this.sports = new Sports({
       online: this.net.enabled,
       now: () => performance.now(),
@@ -544,6 +548,19 @@ export class GameCore {
     this.audio.setVolumes(this.volumes())
     this.uninstallers.push(this.anim.registerClip('sweep', poseHeldBroom))
     this.installGameplay()
+    // 功德：頭上名牌、HUD 與伺服器都跟著帳本；啟動時先套用保存的值
+    const showMerit = (v: number) => {
+      this.players.setMerit(null, v)
+      this.setStatValue('merit', 'stat.merit', v)
+    }
+    showMerit(this.merit.value)
+    this.uninstallers.push(
+      this.merit.onChange((v) => {
+        showMerit(v)
+        this.net.setMerit(v)
+        this.wake()
+      }),
+    )
     this.actions.subscribe(() => this.pushUi(true))
 
     document.addEventListener('visibilitychange', this.onVisibility)
@@ -971,7 +988,8 @@ export class GameCore {
   applySettings(settings: Settings): void {
     // 等級相同但 auto ↔ 手動切換時，網路降級與否會變（例如 auto 的 high 因 3G 降到 512 貼圖，改選手動 high），也要更新預設。
     const settingChanged = settings.quality !== this.settings.quality
-    if (settings.locale !== this.settings.locale) this.boothNpc.setName(t('ride.npcName'))
+    const prevLocale = this.settings.locale
+    if (settings.locale !== prevLocale) this.boothNpc.setName(t('ride.npcName'))
     this.settings = settings
     const q = resolveQuality(settings.quality)
     if (q !== this.quality || settingChanged) {
@@ -987,6 +1005,7 @@ export class GameCore {
       this.players.nearRadius = level.nearRadius
     }
     this.audio.setVolumes(this.volumes())
+    if (settings.locale !== prevLocale) this.players.refreshLabels()
     // 設定面板的衣裝選擇也可能經由這裡進來（App 的 settings 與 UiState.outfit 同步）
     if (settings.outfit !== this.players.local.outfit) this.setOutfit(settings.outfit)
     this.wake()
@@ -1629,6 +1648,10 @@ export class GameCore {
         // 自己的回音一律忽略：本機已立即套用，較舊的回音晚到不可把外觀改回去（setRemoteOutfit 只動遠端玩家）。
         if (m.id !== this.selfId) this.players.setRemoteOutfit(m.id, m.outfit)
         break
+      case 'merit':
+        // 自己的回音一律忽略（含 welcome 後補送的那一則）：本機帳本為準
+        if (shouldApplyMeritEcho(this.selfId, m.id)) this.players.setMerit(m.id, m.merit)
+        break
       case 'name':
         if (m.id === this.selfId) {
           this.applySelfName(m.name, isRenamePending(this.renameSentAt, performance.now()) || m.name !== this.selfName)
@@ -1722,6 +1745,10 @@ export class GameCore {
   private onKnock(m: Extract<ServerMessage, { t: 'knock' }>): void {
     const now = performance.now()
     if (m.id === this.selfId) this.cancelSweep()
+    else if (this.vehicles.riding !== null && isKnockDriver(this.vehicles.riderCar(this.selfId ?? 'local'), { x: m.x, z: m.z })) {
+      // 別人被我開的車撞飛（撞擊位置離本機車輛夠近）：扣功德
+      this.merit.add('hitPedestrian')
+    }
     handleKnock(
       {
         selfId: this.selfId,
@@ -1787,6 +1814,12 @@ export class GameCore {
 
   // ---------- 玩法模組 ----------
 
+  private setStatValue(key: string, label: MessageKey, value: string | number | null): void {
+    if (value === null) this.stats.delete(key)
+    else this.stats.set(key, { label, value })
+    this.pushUi(true)
+  }
+
   private installGameplay(): void {
     const api: GameplayApi = {
       actions: this.actions,
@@ -1815,10 +1848,11 @@ export class GameCore {
         nearBall: () => this.sports.nearBall(),
         team: () => this.sports.myTeam,
       },
-      setStat: (key, label, value) => {
-        if (value === null) this.stats.delete(key)
-        else this.stats.set(key, { label, value })
-        this.pushUi(true)
+      setStat: (key, label, value) => this.setStatValue(key, label, value),
+      merit: {
+        value: () => this.merit.value,
+        add: (reason) => void this.merit.add(reason),
+        onChange: (cb) => this.merit.onChange(cb),
       },
       clockOffset: () => this.serverOffset,
       localPosition: () => ({ x: this.players.local.mover.x, z: this.players.local.mover.z }),

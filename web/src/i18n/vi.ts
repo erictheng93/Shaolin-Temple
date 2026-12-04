@@ -66,7 +66,8 @@ const vi: Record<MessageKey, string> = {
   'action.bearShake': 'Gấu rũ lông',
   'action.flashStep': 'Bước né',
   'action.jump': 'Nhảy',
-  'stat.worship': 'Lượt lễ',
+  'stat.merit': 'Công đức',
+  'nameplate.merit': 'Công đức {n}',
 
   'reason.prostrateInHall': 'Cần lạy trên bồ đoàn trong chánh điện.',
   'reason.chantInHall': 'Cần tụng kinh trên bồ đoàn trong chánh điện. Xin vào chánh điện trước.',

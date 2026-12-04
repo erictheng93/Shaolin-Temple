@@ -3,6 +3,7 @@ import { Emitter } from '../../core/Emitter'
 import type { AvatarRig } from '../../render/AvatarFactory'
 import { ActionRegistry } from '../ActionRegistry'
 import type { GameEvents, GameplayApi, GameplayModule } from '../types'
+import type { MeritReason } from '../../world/merit'
 import { worshipModule } from './worship'
 
 /** 測試用：參拜模組安裝在假的 GameplayApi 上，記錄播放的聲音、鐘的擺動、撞木與動作時間軸的重設。 */
@@ -29,6 +30,8 @@ export function setup(mod: GameplayModule = worshipModule) {
   /** retimeAction 的呼叫紀錄。 */
   const retimed: Array<{ playerId: string; actionId: string; startedAt: number }> = []
   const toasts: string[] = []
+  /** merit.add 的呼叫紀錄（依序）。 */
+  const merits: MeritReason[] = []
   const api: GameplayApi = {
     actions,
     animations: anim,
@@ -45,6 +48,7 @@ export function setup(mod: GameplayModule = worshipModule) {
     events,
     toast: (text) => toasts.push(text),
     setStat: (key, _label, value) => (value === null ? stats.delete(key) : stats.set(key, value)),
+    merit: { value: () => merits.length, add: (reason) => void merits.push(reason), onChange: () => () => {} },
     scene: {
       swingBell: (strength = 1) => {
         swings.push(performance.now())
@@ -65,7 +69,7 @@ export function setup(mod: GameplayModule = worshipModule) {
     sport: { current: () => sport.current, aimDir: () => sport.aimDir, holding: () => sport.holding, nearRack: () => sport.nearRack, nearBall: () => sport.nearBall, team: () => sport.team },
   }
   const uninstall = mod.install(api)
-  return { anim, actions, events, sfx, stats, offered, positions, played, swings, swingStrengths, strikes, clock, retimed, sport, toasts, uninstall }
+  return { anim, actions, events, sfx, stats, offered, positions, played, swings, swingStrengths, strikes, clock, retimed, sport, toasts, merits, uninstall }
 }
 
 export const pose = (anim: AnimationSystem, clip: string, duration: number, p: number) => {

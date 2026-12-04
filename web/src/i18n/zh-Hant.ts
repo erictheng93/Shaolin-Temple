@@ -69,7 +69,8 @@ const zhHant = {
   'action.bearShake': '狗熊哆嗦毛',
   'action.flashStep': '閃身步',
   'action.jump': '跳躍',
-  'stat.worship': '禮敬',
+  'stat.merit': '功德',
+  'nameplate.merit': '功德 {n}',
 
   'reason.prostrateInHall': '跪拜要在殿內的蒲團上進行',
   'reason.chantInHall': '誦經要在殿內的蒲團上進行，請先進殿',

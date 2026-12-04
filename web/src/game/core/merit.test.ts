@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { MERIT_MAX } from '../world/merit'
-import { MeritLedger } from './merit'
+import { MeritLedger, shouldApplyMeritEcho } from './merit'
 
 function store(initial: string | null) {
   const data = new Map<string, string>()
@@ -53,5 +53,13 @@ describe('MeritLedger', () => {
     off()
     l.add('bell')
     expect(cb).not.toHaveBeenCalled()
+  })
+})
+
+describe('shouldApplyMeritEcho', () => {
+  it('自己的回音不套用（本機帳本為準），別人的與尚未取得自己 id 時照套', () => {
+    expect(shouldApplyMeritEcho('me', 'me')).toBe(false)
+    expect(shouldApplyMeritEcho('me', 'other')).toBe(true)
+    expect(shouldApplyMeritEcho(null, 'other')).toBe(true)
   })
 })

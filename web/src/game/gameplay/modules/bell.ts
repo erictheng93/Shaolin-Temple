@@ -139,6 +139,7 @@ export function installBell(api: GameplayApi): () => void {
       locksMovement: true,
       unavailableReason: (zone) => (zone === 'courtyard' ? null : t('reason.bellInCourtyard')),
       approach: pickBellStation,
+      onConfirmed: () => api.merit.add('bell'),
       // 這一聲還能加入（開啟不到 BELL_JOIN_MS、繩子還有空）就立刻開始；否則等到鐘聲歇了
       startWait: (now) =>
         rings.some((r) => Math.abs(now - r.t0) <= BELL_JOIN_MS && r.players.length < BELL_CREW_MAX) ? 0 : bellQuietLeft(lastHitAt, now),

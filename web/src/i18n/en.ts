@@ -66,7 +66,8 @@ const en: Record<MessageKey, string> = {
   'action.bearShake': 'Bear Fur Shake',
   'action.flashStep': 'Flash Step',
   'action.jump': 'Jump',
-  'stat.worship': 'Devotions',
+  'stat.merit': 'Merit',
+  'nameplate.merit': 'Merit {n}',
 
   'reason.prostrateInHall': 'Prostrations are made on a cushion in the main hall.',
   'reason.chantInHall': 'Chanting is done on a cushion in the main hall. Please enter the hall first.',

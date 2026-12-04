@@ -2,6 +2,7 @@ import type { AnimationSystem } from '../anim/AnimationSystem'
 import type { AudioManager } from '../audio/AudioManager'
 import type { Emitter } from '../core/Emitter'
 import type { MessageKey } from '../../i18n'
+import type { MeritReason } from '../world/merit'
 import type { ActionRegistry } from './ActionRegistry'
 
 export interface GameEvents extends Record<string, unknown> {
@@ -33,6 +34,8 @@ export interface GameplayApi {
   toast(text: string): void
   /** 在 HUD 顯示或更新一項數值；label 是字典 key（顯示當下才翻譯）；value 為 null 時移除。 */
   setStat(key: string, label: MessageKey, value: string | number | null): void
+  /** 本機功德帳本：依規則增減（world/merit.ts 的 MERIT_RULES）、讀目前值、訂閱變動（回傳取消訂閱）。 */
+  merit: { value(): number; add(reason: MeritReason): void; onChange(cb: (v: number) => void): () => void }
   /**
    * 觸發場景中的互動物件效果：庭院的鐘擺動（strength 是擺動強度的倍率，預設 1）；撞木依 startedAt（performance.now 毫秒）開始的撞鐘時間軸擺動
    * （world/bell.ts 的 strikerAngle，撞到鐘的時刻由呼叫端另外呼叫 swingBell；與目前時間軸相差 BELL_JOIN_MS 內視為同一聲、不重來）；

@@ -129,6 +129,7 @@ export class Players {
       }
       if (p.team !== undefined) this.setTeam(p.id, p.team)
       if (p.hold !== undefined) this.setHold(p.id, p.hold)
+      this.setMerit(p.id, p.merit ?? 0)
       this.rename(p.id, p.name)
       this.snapTo(existing, p.x, p.z, p.heading, now)
       return existing
@@ -158,6 +159,7 @@ export class Players {
     }
     this.remotes.set(p.id, r)
     this.byN.set(p.n, r)
+    this.setMerit(p.id, p.merit ?? 0)
     if (p.team !== undefined) this.setTeam(p.id, p.team)
     if (p.hold !== undefined) this.setHold(p.id, p.hold)
     this.cullTimer = CULL_INTERVAL_S // 下一幀重新計算可見性
@@ -313,6 +315,18 @@ export class Players {
     p.outfit = o
     p.avatar.setOutfit(o)
     return true
+  }
+
+  /** 設定頭上名牌的功德（playerId 為 null 是本機玩家，找不到的遠端玩家忽略）。 */
+  setMerit(playerId: string | null, merit: number): void {
+    const p = playerId === null ? this.local : this.remotes.get(playerId)
+    p?.avatar.setMerit(merit)
+  }
+
+  /** 語言切換：全部名牌重畫（第二行的文字隨語言變）。 */
+  refreshLabels(): void {
+    this.local.avatar.refreshLabel()
+    for (const r of this.remotes.values()) r.avatar.refreshLabel()
   }
 
   /** 設定隊伍（0 觀戰、1 龍隊、2 虎隊；playerId 為 null 是本機玩家）：衣服換成隊伍顏色。不認得的值當觀戰。回傳是否改變。 */

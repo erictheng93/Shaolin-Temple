@@ -51,6 +51,11 @@ export class MeritLedger {
   }
 }
 
+/** 下行 merit 訊息是否要套用：自己的回音一律忽略（本機帳本為準，較舊的回音晚到不可把數字改回去）。 */
+export function shouldApplyMeritEcho(selfId: string | null, msgId: string): boolean {
+  return selfId === null || msgId !== selfId
+}
+
 function defaultStorage(): MeritStorage | null {
   try {
     return globalThis.localStorage ?? null
