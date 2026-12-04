@@ -630,6 +630,14 @@ const sendTuples = (ws, t, list) => {
   }
 }
 const snapshot = (p) => ({ id: p.id, n: p.n, name: p.name, x: p.x, z: p.z, heading: p.heading, zone: p.zone, outfit: p.outfit, merit: p.merit ?? 0, broom: p.broom || undefined, team: p.team ?? 0, hold: p.hold ?? 0 })
+// welcome 的快照不帶功德（與正式伺服器相同，整房快照要放進 16 KB）；之後逐人補送 merit > 0 的玩家（含自己）。
+const welcomeSnapshot = (p) => {
+  const { merit: _merit, ...rest } = snapshot(p)
+  return rest
+}
+const sendMerits = (ws) => {
+  for (const p of players.values()) if ((p.merit ?? 0) > 0) send(ws, { t: 'merit', id: p.id, merit: p.merit })
+}
 
 // ---- 演武場比賽 ----
 const match = new Match()
@@ -1308,7 +1316,8 @@ wss.on('connection', (ws) => {
         const name = cleanName(m.name)
         const renamed = name !== old.name
         if (renamed) old.name = name
-        send(ws, { t: 'welcome', selfId: old.id, room: 'mock-1', resumeToken: old.token, serverTime: now(), players: [...players.values()].map(snapshot), cars: carSnapshots(), auth })
+        send(ws, { t: 'welcome', selfId: old.id, room: 'mock-1', resumeToken: old.token, serverTime: now(), players: [...players.values()].map(welcomeSnapshot), cars: carSnapshots(), auth })
+        sendMerits(ws)
         if (renamed) for (const p of players.values()) if (p.ws) send(p.ws, { t: 'name', id: old.id, name })
         if (changed) broadcast({ t: 'outfit', id: old.id, outfit: old.outfit }, old.id)
         if (meritChanged) broadcast({ t: 'merit', id: old.id, merit: old.merit }, old.id)
@@ -1345,10 +1354,11 @@ wss.on('connection', (ws) => {
         room: 'mock-1',
         resumeToken: me.token,
         serverTime: now(),
-        players: [...players.values()].map(snapshot),
+        players: [...players.values()].map(welcomeSnapshot),
         cars: carSnapshots(),
         auth,
       })
+      sendMerits(ws)
       if (welcomeFair() !== null) send(ws, { t: 'fair', open: welcomeFair() })
       if (arenaLayout !== 0) send(ws, { t: 'arena', layout: arenaLayout })
       if (match.on) send(ws, match.message())

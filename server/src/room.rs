@@ -700,7 +700,15 @@ impl Room {
             resume_token: p.token.clone(),
             server_time: now_ms(),
             auth: p.auth,
-            players: self.players.values().map(Self::snapshot).collect(),
+            // welcome 不帶功德（整房快照要放進 16 KB）；改由 `send_welcome` 之後逐人補送 `merit`。
+            players: self
+                .players
+                .values()
+                .map(|q| PlayerSnapshot {
+                    merit: 0,
+                    ..Self::snapshot(q)
+                })
+                .collect(),
             cars: self.car_snapshots(),
         }
     }
@@ -911,8 +919,18 @@ impl Room {
             Some(open) => link.tx.try_send(ServerMessage::Fair { open }).is_ok(),
             None => true,
         };
+        // 功德大於 0 的玩家（含自己）逐人補送 `merit`；0 是預設值，不送。
+        let merit_ok = self.players.values().filter(|q| q.merit > 0).all(|q| {
+            link.tx
+                .try_send(ServerMessage::Merit {
+                    id: q.id.clone(),
+                    merit: q.merit,
+                })
+                .is_ok()
+        });
         // 演武場佈置不是預設值時補送；前端每次 welcome 都先重設為 0。
         fair_ok
+            && merit_ok
             && (self.arena_layout == 0
                 || link
                     .tx

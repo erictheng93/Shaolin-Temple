@@ -31,8 +31,7 @@ fn full_room_welcome_fits_message_limit() {
             started_at: ts,
         }),
         outfit: crate::protocol::OUTFIT_COUNT - 1,
-        // 功德 0 時省略欄位；滿房每人都帶 6 位數功德（約多 750 bytes）會超過 16 KB，
-        // 與此處「全欄位取最長值」的極端情境不相容，見 docs 的上限說明。
+        // welcome 不帶功德（以後續 merit 訊息補送），所以最壞情境沒有 merit 欄位。
         merit: 0,
         broom: true,
         team: 2,
@@ -1214,8 +1213,17 @@ async fn merit_change_is_stored_and_broadcast_to_everyone_across_zones() {
     let ServerMessage::Welcome { players, .. } = rx.try_recv().unwrap() else {
         panic!("welcome first")
     };
-    assert_eq!(players.iter().find(|p| p.id == a.who.id).unwrap().merit, 7);
-    assert_eq!(players.iter().find(|p| p.id == who.id).unwrap().merit, 7);
+    assert!(
+        players.iter().all(|p| p.merit == 0),
+        "welcome carries no merit"
+    );
+    // welcome 之後逐人補送 merit > 0 的玩家（含自己）；merit 0 的不送
+    let follow: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    let mut got = merit_of(&follow);
+    got.sort();
+    let mut want = vec![(a.who.id.clone(), 7), (who.id.clone(), 7)];
+    want.sort();
+    assert_eq!(got, want);
     sleep(TICK).await;
     let joins: Vec<_> = a
         .drain()
@@ -1226,6 +1234,20 @@ async fn merit_change_is_stored_and_broadcast_to_everyone_across_zones() {
         })
         .collect();
     assert_eq!(joins, vec![(who.id, 7)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn welcome_follow_ups_skip_players_without_merit() {
+    let room = spawn_room(RoomConfig::new(50));
+    let a = connect(&room).await;
+    a.merit(3).await;
+    let _b = connect(&room).await;
+    sleep(TICK).await;
+    let (out, mut rx) = mpsc::channel(64);
+    join_with_merit(&room, "零", 0, out).await.unwrap();
+    rx.try_recv().unwrap();
+    let follow: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    assert_eq!(merit_of(&follow), vec![(a.who.id.clone(), 3)]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1240,21 +1262,24 @@ async fn resume_keeps_the_merit_and_a_different_hello_merit_wins_and_is_announce
     sleep(Duration::from_secs(2)).await;
     // 沒帶功德：保留 40，其他人不會收到任何功德訊息
     let a2 = resume_merit(&room, &a.token, None).await.unwrap();
-    assert_eq!(a2.merit, 40);
+    let mut a2 = a2;
+    assert_eq!(merit_of(&a2.drain()), vec![(a.who.id.clone(), 40)]);
     sleep(TICK).await;
     assert!(merit_of(&b.drain()).is_empty());
     // 帶相同值：不廣播
     a2.disconnect().await;
     sleep(Duration::from_secs(1)).await;
     let a3 = resume_merit(&room, &a2.token, Some(40)).await.unwrap();
-    assert_eq!(a3.merit, 40);
+    let mut a3 = a3;
+    assert_eq!(merit_of(&a3.drain()), vec![(a.who.id.clone(), 40)]);
     sleep(TICK).await;
     assert!(merit_of(&b.drain()).is_empty());
     // 帶不同的值：以 hello 為準，welcome 已含新值，其他人收到廣播
     a3.disconnect().await;
     sleep(Duration::from_secs(1)).await;
     let a4 = resume_merit(&room, &a3.token, Some(55)).await.unwrap();
-    assert_eq!(a4.merit, 55);
+    let mut a4 = a4;
+    assert_eq!(merit_of(&a4.drain()), vec![(a.who.id.clone(), 55)]);
     sleep(TICK).await;
     assert_eq!(merit_of(&b.drain()), vec![(a.who.id.clone(), 55)]);
 }

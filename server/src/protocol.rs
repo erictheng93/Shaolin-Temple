@@ -203,7 +203,7 @@ pub struct PlayerSnapshot {
     pub team: u8,
     #[serde(default)]
     pub hold: u8,
-    /// 功德值（0～[`MERIT_MAX`]）。0 時省略（前端視缺少為 0），省下整房 `welcome` 的位元組。
+    /// 功德值（0～[`MERIT_MAX`]）。0 時省略（前端視缺少為 0）。`welcome` 一律不帶，改由之後的 `merit` 訊息補送。
     #[serde(default, skip_serializing_if = "is_zero")]
     pub merit: u32,
 }
