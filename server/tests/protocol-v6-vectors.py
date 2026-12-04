@@ -3,6 +3,7 @@
 # 協定版本 5 新增 cars 幀（0x04），原本未知的 0x04 標籤改成 0x05。
 # 協定版本 6：cars 旗標的 bit 5–6 由單一撞擊位元改為 2 位元撞擊種類 bump（0 沒撞、1 wall、2 tree、3 car），bit 7 保留。
 # balls 幀（0x05，v6 的向下相容擴充，不升版）：原本未知的 0x05 標籤改成 0x06；動作編號尾端加 kick、hit、shoot、grab。
+# 動作編號尾端再加 struck（雷擊，功德與雷擊功能）。
 # 用法：python server/tests/protocol-v6-vectors.py > binary.json
 import json, math, struct, sys
 PI = math.pi
@@ -52,7 +53,7 @@ invalid = [
 ]
 
 # ---- action（0x03，協定版本 3）----
-CODES = ['bow', 'prostrate', 'chant', 'chant_end', 'incense', 'bell', 'jump', 'kick', 'hit', 'shoot', 'grab', 'wanderer_kick_left', 'wanderer_kick_right', 'bear_shake', 'flash_step_left', 'flash_step_right']
+CODES = ['bow', 'prostrate', 'chant', 'chant_end', 'incense', 'bell', 'jump', 'kick', 'hit', 'shoot', 'grab', 'wanderer_kick_left', 'wanderer_kick_right', 'bear_shake', 'flash_step_left', 'flash_step_right', 'struck']
 WRAP = 2 ** 32
 def enc_action(n, action, started_at):
     return bytes([3, n, CODES.index(action)]) + struct.pack('<I', int(math.floor(started_at)) % WRAP)
@@ -81,6 +82,7 @@ action_cases = [
     ('狗熊哆嗦毛', 10, 'bear_shake', T + 6000),
     ('左閃身', 11, 'flash_step_left', T + 7000),
     ('右閃身', 11, 'flash_step_right', T + 8000),
+    ('雷擊（struck）', 12, 'struck', T + 9000),
 ]
 action_valid = []
 for name, n, action, started_at in action_cases:

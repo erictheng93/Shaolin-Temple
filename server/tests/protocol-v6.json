@@ -4410,7 +4410,8 @@
         "wanderer_kick_right",
         "bear_shake",
         "flash_step_left",
-        "flash_step_right"
+        "flash_step_right",
+        "struck"
       ],
       "valid": [
         {
@@ -4636,6 +4637,20 @@
             "id": "flash_step_right",
             "startedAtLow": 3785845568
           }
+        },
+        {
+          "name": "雷擊（struck）",
+          "input": {
+            "n": 12,
+            "id": "struck",
+            "startedAt": 1794787209000
+          },
+          "hex": "030c10286fa7e1",
+          "decoded": {
+            "n": 12,
+            "id": "struck",
+            "startedAtLow": 3785846568
+          }
         }
       ],
       "invalid": [
@@ -4660,8 +4675,8 @@
           "hex": "03ff00004ca7e1"
         },
         {
-          "name": "未知動作編號 16（對照表之外）",
-          "hex": "030010004ca7e1"
+          "name": "未知動作編號 17（對照表之外）",
+          "hex": "030011004ca7e1"
         },
         {
           "name": "未知動作編號 255",
