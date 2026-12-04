@@ -130,7 +130,6 @@ export class SceneRenderer {
     // 程序化天空（大氣散射）：不需要 HDR 檔。z 由 shader 固定在遠平面，不受鏡頭 far 影響。
     this.sky.scale.setScalar(10000)
     Object.assign(this.sky.material.uniforms.turbidity!, { value: 5 })
-    Object.assign(this.sky.material.uniforms.rayleigh!, { value: SKY_RAYLEIGH })
     Object.assign(this.sky.material.uniforms.mieCoefficient!, { value: 0.006 })
     Object.assign(this.sky.material.uniforms.mieDirectionalG!, { value: 0.82 })
     this.sky.material.uniforms.sunPosition!.value.set(...OUTDOOR_ENV.sun.position).normalize()
@@ -160,6 +159,7 @@ export class SceneRenderer {
   setEnvironment(env: Environment): void {
     this.env = env
     this.night = this.glow = 0 // 以下重設為白天的數值，下一次 setDaylight 再套上
+    this.sky.material.uniforms.rayleigh!.value = SKY_RAYLEIGH
     this.sky.visible = env.outdoor !== null
     this.scene.environment = env.outdoor ? (this.skyEnv?.texture ?? this.bakeSkyEnvironment()) : null
     this.scene.environmentIntensity = env.outdoor?.environmentIntensity ?? 1
@@ -311,7 +311,9 @@ export class SceneRenderer {
 
   private onRestored = (): void => {
     if (this.skyEnv) {
-      this.bakeSkyEnvironment()
+      // 交給 setEnvironment 在重設 rayleigh 之後重新烘焙，夜裡恢復也不會烘成暗的天空；在室內時等下次回到戶外才烘
+      this.skyEnv.dispose()
+      this.skyEnv = null
       this.setEnvironment(this.env)
     }
     this.callbacks.onContextRestored()
