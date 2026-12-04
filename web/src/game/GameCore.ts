@@ -56,7 +56,7 @@ import { normalizeOutfit } from './world/outfits'
 import { isKnockDriver } from './world/merit'
 import { Players } from './world/Players'
 import type { SpotContext } from './world/worship'
-import { CENSERS, ZONES, entryCamera, isZoneId, pitchRange, portalApproach, portalAt, portalForTap, type CameraPose, type Portal, type Pose, type ZoneId } from './world/zones'
+import { CENSERS, ZONES, entryCamera, isZoneId, portalApproach, portalAt, portalForTap, type CameraPose, type Portal, type Pose, type ZoneId } from './world/zones'
 
 export interface UiAction {
   id: string
@@ -1542,7 +1542,7 @@ export class GameCore {
     for (const [id, built] of Object.entries(this.builtViews)) built.root.visible = id === zone
     this.renderer.setEnvironment(view.env)
     const def = ZONES[zone]
-    this.renderer.setCameraLimits(def.camera, def.cameraBounds, pitchRange(zone))
+    this.renderer.setCameraLimits(def.camera, def.cameraBounds)
     // 出殿回到庭院時還原進殿前的視角；殿內則放在角色背後看向神龕。
     const cam = entryCamera(zone, pose, this.savedCamera[zone], this.renderer.pitch)
     this.renderer.yaw = cam.yaw
