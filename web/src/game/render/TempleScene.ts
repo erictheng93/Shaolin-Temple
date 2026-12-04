@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { createCourtyardLeaves, createLeafGeometry } from './courtyardLeaves'
 import { nightExposure } from '../core/skyClock'
 import { SEASON_LOOKS, seasonTint, WHITE } from './seasonLook'
+import { buildArenaSilhouette } from './arenaOutskirts'
 import { createToolShed } from './toolShed'
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -792,9 +793,13 @@ export function buildTempleScene(
   const tmp = new THREE.Object3D()
   const leafField = createCourtyardLeaves(leaves)
   root.add(createToolShed(tracker, tracker.track(plaqueTexture('工具間'))))
+  // 山門外的演武場（從庭院看出去）：與演武場看回來的庭院剪影相對，不烘焙
+  const arena = buildArenaSilhouette(tracker)
+  root.add(arena.root)
 
   const tintGrass = seasonTint(m.grass.material)
   const tintCanopy = seasonTint(m.canopy.material)
+  const tintForest = seasonTint(arena.forest)
   const color = new THREE.Color()
   let season = 1 // 建構時的顏色就是夏天
   let lanternBoost = 1
@@ -854,6 +859,7 @@ export function buildTempleScene(
       const look = SEASON_LOOKS[s]!
       tintGrass(s, look.grass, look.plainGrass)
       tintCanopy(s, WHITE, look.plainCanopy) // 樹冠的顏色在實例色，材質只管要不要套貼圖
+      tintForest(s, look.forest)
       if (s === season) return
       season = s
       for (let i = 0; i < canopyMesh.count; i++) canopyMesh.setColorAt(i, color.set(look.canopy[i % 2]!))
