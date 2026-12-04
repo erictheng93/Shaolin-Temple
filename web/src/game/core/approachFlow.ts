@@ -20,6 +20,7 @@ export const APPROACH_CANCELS = [
   'correction', // 伺服器位置糾正（大到要瞬移）
   'ride', // 騎車中
   'blocked', // 被人擋住走不動超過 1.5 秒（不提示）
+  'struck', // 被雷劈（玩法以 trigger 觸發 struck）
 ] as const
 /** 新增原因只改上面的清單；gameCoreWiring.test.ts 檢查 GameCore.ts 對每一個原因都有呼叫 cancel。 */
 export type ApproachCancel = (typeof APPROACH_CANCELS)[number]

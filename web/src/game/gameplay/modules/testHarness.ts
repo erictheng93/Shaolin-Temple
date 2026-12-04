@@ -32,6 +32,14 @@ export function setup(mod: GameplayModule = worshipModule) {
   const toasts: string[] = []
   /** merit.add 的呼叫紀錄（依序）。 */
   const merits: MeritReason[] = []
+  /** merit.value() 的回傳值：value 為 null 時是 merit.add 的次數。 */
+  const meritValue: { value: number | null } = { value: null }
+  /** api.weather() 的回傳值。 */
+  const weather = { level: 0, outdoor: true, riding: false, visible: true }
+  /** api.trigger 的呼叫紀錄（依序）。 */
+  const triggered: string[] = []
+  /** scene.lightning 的呼叫紀錄。 */
+  const lightnings: Array<{ playerId: string; startedAt: number }> = []
   const api: GameplayApi = {
     actions,
     animations: anim,
@@ -48,7 +56,7 @@ export function setup(mod: GameplayModule = worshipModule) {
     events,
     toast: (text) => toasts.push(text),
     setStat: (key, _label, value) => (value === null ? stats.delete(key) : stats.set(key, value)),
-    merit: { value: () => merits.length, add: (reason) => void merits.push(reason), onChange: () => () => {} },
+    merit: { value: () => meritValue.value ?? merits.length, add: (reason) => void merits.push(reason), onChange: () => () => {} },
     scene: {
       swingBell: (strength = 1) => {
         swings.push(performance.now())
@@ -56,7 +64,10 @@ export function setup(mod: GameplayModule = worshipModule) {
       },
       strikeBell: (startedAt) => strikes.push(startedAt),
       offerIncense: (id) => offered.push(id),
+      lightning: (playerId, startedAt) => void lightnings.push({ playerId, startedAt }),
     },
+    trigger: (id) => void triggered.push(id),
+    weather: () => ({ ...weather }),
     clockOffset: () => clock.offset,
     localPosition: () => {
       const p = positions.get('local')
@@ -69,7 +80,7 @@ export function setup(mod: GameplayModule = worshipModule) {
     sport: { current: () => sport.current, aimDir: () => sport.aimDir, holding: () => sport.holding, nearRack: () => sport.nearRack, nearBall: () => sport.nearBall, team: () => sport.team },
   }
   const uninstall = mod.install(api)
-  return { anim, actions, events, sfx, stats, offered, positions, played, swings, swingStrengths, strikes, clock, retimed, sport, toasts, merits, uninstall }
+  return { anim, actions, events, sfx, stats, offered, positions, played, swings, swingStrengths, strikes, clock, retimed, sport, toasts, merits, meritValue, weather, triggered, lightnings, uninstall }
 }
 
 export const pose = (anim: AnimationSystem, clip: string, duration: number, p: number) => {

@@ -37,8 +37,9 @@ import { ARENA_LAYOUTS, normalizeArenaLayout } from './world/arena'
 import { SPORT_ACTIONS } from './world/sports/match'
 import { HALL_ENV, OUTDOOR_ENV, SceneRenderer } from './render/SceneRenderer'
 import { DAY_MS, nightExposure, skyClock } from './core/skyClock'
-import { flashIntensity, flashesBetween, storm, thunderDelayMs } from './core/weather'
+import { doubleFlash, flashIntensity, flashesBetween, storm, thunderDelayMs } from './core/weather'
 import { Rain } from './render/Rain'
+import { Lightning, SOOT_MS } from './render/Lightning'
 import { BELL_HALL_LOWPASS_HZ } from './world/bell'
 import { buildTempleScene, type TempleScene } from './render/TempleScene'
 import { canHoldBroom, poseHeldBroom } from './render/toolShed'
@@ -211,6 +212,8 @@ const STORM_DEBUG = import.meta.env.DEV && new URLSearchParams(location.search).
 
 /** 雨絲數量上限（暴雨強度 1 時）：依畫質；動態畫質降級時再減半。 */
 const RAIN_CAP: Record<QualityLevel, number> = { low: 400, medium: 900, high: 1800 }
+/** 自己被劈時鏡頭震動的時間。 */
+const STRUCK_SHAKE_MS = 300
 /** 遠雷的音量；殿內的再乘 THUNDER_HALL_GAIN 並低通（同殿內鐘聲）。 */
 const THUNDER_FAR_GAIN = 0.55
 const THUNDER_HALL_GAIN = 0.6
@@ -291,6 +294,14 @@ export class GameCore {
   private striker: BellStriker
   /** 暴雨的雨絲（只在戶外場景，沒雨時不在場景裡）。 */
   private rain: Rain
+  /** 雷擊的閃電本體與頭頂黑煙。 */
+  private lightning: Lightning
+  /** 目前的暴雨強度（core/weather.ts，或開發用的 ?storm=）。 */
+  private stormLevel = 0
+  /** 最近一次（看得到的）雷擊開始的時刻（performance.now 毫秒），閃白用。 */
+  private strikeFlashAt = -Infinity
+  /** 自己被劈時鏡頭震動到何時（performance.now 毫秒）。 */
+  private shakeUntil = 0
   /** 遠處閃電已經排過雷聲的時刻（伺服器時間），下一幀從這裡接著找。 */
   private flashScanAt = 0
   /** 動態畫質的等級下限（adaptiveFloor 的快取）：等級高於它表示已降級，雨絲減半。 */
@@ -452,6 +463,7 @@ export class GameCore {
     this.incense = new IncenseSystem(this.renderer.scene, this.tracker, CENSERS)
     this.striker = new BellStriker(this.renderer.scene, this.tracker)
     this.rain = new Rain(this.renderer.scene, this.tracker)
+    this.lightning = new Lightning(this.renderer.scene, this.tracker)
     this.ballMesh = new BallMesh(this.renderer.scene, this.tracker)
     this.sportsProps = new SportsProps(this.renderer.scene, this.tracker)
 
@@ -942,6 +954,48 @@ export class GameCore {
     })
   }
 
+  /**
+   * 玩法以程式觸發動作（GameplayApi.trigger，包含 hidden 的動作，例如被雷劈的 struck）：開車中、場景切換中或被車撞飛中不做事。
+   * 先取消走向定點與就位等候、提前結束可結束的鎖定動作（誦經先送出 endAction，別人的畫面才不會留著跪坐），
+   * 清掉其他鎖定與尋路（同被車撞飛），再照一般路徑開始（冷卻、動畫、送出與 ack）。
+   */
+  private triggerAction(actionId: string): void {
+    if (this.vehicles.riding !== null || this.fading || this.knockFlight !== null) return
+    if (!this.actions.get(actionId)) return
+    this.approach.cancel('struck')
+    this.cancelSweep()
+    this.interruptLocal()
+    const local = this.players.local
+    this.path = []
+    local.mover.target = null
+    this.marker.visible = false
+    this.lockedAction = null
+    local.lockedUntil = 0
+    local.anim.clip = null
+    this.beginAction(actionId, null)
+  }
+
+  /** 在玩家身上畫雷擊（GameplayApi.scene.lightning）：閃電、閃白、頭頂冒煙與焦黑；自己被劈時鏡頭震動。 */
+  private strikeLightning(playerId: string, startedAt: number): void {
+    const self = playerId === 'local' || playerId === this.selfId
+    const r = self ? null : this.players.remotes.get(playerId)
+    if (!self && (!r || r.zone !== this.zone)) return
+    const x = r ? r.x : this.players.local.mover.x
+    const z = r ? r.z : this.players.local.mover.z
+    this.lightning.strike(self ? 'local' : playerId, x, z, startedAt)
+    this.players.setSoot(self ? null : playerId, startedAt + SOOT_MS)
+    this.strikeFlashAt = startedAt
+    if (self) this.shakeUntil = startedAt + STRUCK_SHAKE_MS
+    this.wake()
+  }
+
+  /** 雷擊黑煙跟著的位置：自己（'local'）或同場景、畫得出來的遠端玩家（畫面上的位置）。 */
+  private lightningTarget(key: string): { x: number; z: number } | null {
+    if (key === 'local') return this.players.local.mover
+    const r = this.players.remotes.get(key)
+    return r && r.zone === this.zone && r.avatar.root.visible ? r : null
+  }
+
   private offlineSportAction(id: string, data: Record<string, unknown> | undefined): { ok: boolean; reason?: string } {
     const dir = typeof data?.dir === 'number' ? data.dir : this.players.local.mover.heading
     const reason = this.sports.offlineAction(id, dir)
@@ -1050,6 +1104,7 @@ export class GameCore {
     this.incense.dispose()
     this.striker.dispose()
     this.rain.dispose()
+    this.lightning.dispose()
     this.ballMesh.dispose()
     this.sportsProps.dispose()
     this.vehicles.dispose()
@@ -1324,7 +1379,15 @@ export class GameCore {
     const lookUp = this.zone === 'hall' ? Math.min(1, Math.max(0, (1 - local.mover.z) / 4.5)) : 0
     const cameraMoving = this.renderer.follow(local.mover.x, local.mover.z, dt, this.snapCamera, 1.1 + lookUp * 1.6)
     this.snapCamera = false
+    if (now < this.shakeUntil) {
+      // 被劈的鏡頭震動：每幀亂推一下，下一幀 follow 會把它拉回來
+      const a = 0.14 * Math.min(1, (this.shakeUntil - now) / STRUCK_SHAKE_MS)
+      this.renderer.camera.position.x += (Math.random() - 0.5) * 2 * a
+      this.renderer.camera.position.y += (Math.random() - 0.5) * 2 * a
+      this.renderer.camera.position.z += (Math.random() - 0.5) * 2 * a
+    }
     this.rain.update(t, this.renderer.camera)
+    const lightningActive = this.lightning.update(now, (key) => this.lightningTarget(key))
 
     let markerActive = false
     if (this.marker.visible) {
@@ -1343,7 +1406,7 @@ export class GameCore {
     const sceneMotion =
       this.zone === 'courtyard' && (this.temple.hasTransientMotion() || striking || vehiclesActive)
     if (moving || wantsMove) this.lastInputAt = now
-    return moving || wantsMove || playersActive || cameraMoving || markerActive || sceneMotion
+    return moving || wantsMove || playersActive || cameraMoving || markerActive || sceneMotion || lightningActive
   }
 
   /**
@@ -1354,7 +1417,9 @@ export class GameCore {
     const serverNow = this.serverOffset ? now + this.serverOffset : Date.now()
     const forced = STORM_DEBUG !== null && STORM_DEBUG > 0
     const level = STORM_DEBUG ?? storm(serverNow)
-    const flash = outdoor && level > 0 ? flashIntensity(serverNow, forced) : 0
+    this.stormLevel = level
+    const ambientFlash = outdoor && level > 0 ? flashIntensity(serverNow, forced) : 0
+    const flash = outdoor ? Math.max(ambientFlash, doubleFlash(now - this.strikeFlashAt)) : 0
     this.renderer.setStorm(outdoor ? level : 0, flash)
     const cap = RAIN_CAP[this.quality] / (this.adaptive.level > this.adaptiveMin ? 2 : 1)
     this.rain.setLevel(outdoor ? level : 0, cap)
@@ -1891,7 +1956,15 @@ export class GameCore {
         offerIncense: (censerId) => {
           if (this.incense.add(censerId, performance.now())) this.wake()
         },
+        lightning: (playerId, startedAt) => this.strikeLightning(playerId, startedAt),
       },
+      trigger: (actionId) => this.triggerAction(actionId),
+      weather: () => ({
+        level: this.stormLevel,
+        outdoor: !this.zoneViews[this.zone].indoor,
+        riding: this.vehicles.riding !== null,
+        visible: !this.paused && !document.hidden && !this.fading,
+      }),
       sport: {
         current: () => (this.zone === 'arena' ? this.sports.sportKey : null),
         aimDir: () => this.aimDir(),

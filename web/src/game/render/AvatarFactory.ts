@@ -84,6 +84,8 @@ export interface Avatar extends AvatarRig {
   setOutfit(outfit: number): void
   /** 隊伍（0 觀戰、1 龍隊、2 虎隊；其他值當 0）：選了隊的衣服主色換成隊伍顏色（TEAM_ROBE）。下一次 sync() 生效。 */
   setTeam(team: number): void
+  /** 焦黑程度 0～1（被雷劈）：身體與膚色的底色乘 1 − 0.8·soot，臉的五官反白仍看得見。下一次 sync() 生效。 */
+  setSoot(soot: number): void
   /** 持續拿在手上的東西（0 沒有、HOLD_RACKET 羽球拍；其他值當 0）。動作片段沒有指定 prop 時才畫，片段指定的（上香、誦經）優先。 */
   setHold(item: number): void
   setBroomVisible(visible: boolean): void
@@ -98,6 +100,8 @@ interface AvatarRecord {
   outfit: number
   /** 隊伍（0 觀戰、1、2），非 0 時衣服主色換成 TEAM_ROBE[team]。 */
   team: number
+  /** 焦黑程度 0～1。 */
+  soot: number
   /** 持續拿著的東西（0 或 HOLD_RACKET）。 */
   hold: number
   broomVisible: boolean
@@ -308,6 +312,10 @@ const BODY_VERTEX_HIDE = `
             (outfitPart == ${BODY_PART.robe} && outfitIsTunic) ||
             (outfitPart >= ${BODY_PART.tunic} && !outfitIsTunic)) transformed = vec3(${BODY_HIDE_POINT});`
 
+/** 焦黑（被雷劈）：實例屬性 soot 0～1，底色乘 1 − 0.8·soot。身體、膚色與臉共用同一份屬性。 */
+const SOOT_VERTEX_HEAD = 'attribute float soot;\nvarying float vSoot;\n'
+const SOOT_FRAGMENT = 'diffuseColor.rgb *= 1.0 - 0.8 * vSoot;'
+
 /**
  * 修補身體（袍、鞋、念珠、短褂）的 MeshStandardMaterial：依實例的衣裝編號（outfitId）查 uniform 色表上色。
  * - 部位的底色在頂點著色器決定（袍與袖子、鞋用袍色，念珠、褲、綁腿、腰帶各用自己的色），乘在頂點色上（袖口略深、鞋近黑、綁腿的條紋）。
@@ -327,6 +335,7 @@ function patchOutfitMaterial(mat: THREE.MeshStandardMaterial, uniforms: BodyOutf
       BODY_VERTEX_HEAD(n) +
       `uniform vec4 outfitSash[${n}];\nuniform vec3 outfitTunic[${n * 3}];\n` +
       `attribute float team;\nuniform vec3 teamRobe[${TEAM_ROBE.length}];\n` +
+      SOOT_VERTEX_HEAD +
       varyings +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
@@ -338,10 +347,12 @@ function patchOutfitMaterial(mat: THREE.MeshStandardMaterial, uniforms: BodyOutf
           : outfitRobe[outfitK].rgb;
         vOutfitSash = outfitPart <= ${BODY_PART.robe} ? outfitSash[outfitK] : vec4(0.0);
         vOutfitGloss = outfitPart == ${BODY_PART.bead} ? 1.0 : 0.0;
-        vSashD = robeField.x;`,
+        vSashD = robeField.x;
+        vSoot = soot;`,
       )
     shader.fragmentShader =
       varyings +
+      'varying float vSoot;\n' +
       shader.fragmentShader
         .replace(
           '#include <color_fragment>',
@@ -352,14 +363,15 @@ function patchOutfitMaterial(mat: THREE.MeshStandardMaterial, uniforms: BodyOutf
             float band = vOutfitSash.a * (1.0 - smoothstep(${edge} - sashAa, ${edge} + sashAa, sashD));
             float hem = smoothstep(${hemEdge} - sashAa, ${hemEdge} + sashAa, sashD);
             diffuseColor.rgb *= mix(vOutfitBase, vOutfitSash.rgb * mix(1.0, 0.7, hem), band);
-          }`,
+          }
+          ${SOOT_FRAGMENT}`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
           '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.4, vOutfitGloss);',
         )
   }
-  mat.customProgramCacheKey = () => 'avatar-outfit-v3'
+  mat.customProgramCacheKey = () => 'avatar-outfit-v4'
 }
 
 /** 身體投影用的深度材質：與主材質相同的收合規則，不顯示的部位不投影。 */
@@ -396,24 +408,26 @@ function patchSkinMaterial(mat: THREE.MeshStandardMaterial, uniforms: SkinOutfit
     Object.assign(shader.uniforms, uniforms)
     shader.vertexShader =
       SKIN_VERTEX_HEAD(OUTFITS.length) +
+      SOOT_VERTEX_HEAD +
       varyings +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
-        `#include <begin_vertex>\n${SKIN_VERTEX_HIDE}\n vHatColor = outfitHat[outfitK].rgb;\n vHat = skinPart;`,
+        `#include <begin_vertex>\n${SKIN_VERTEX_HIDE}\n vHatColor = outfitHat[outfitK].rgb;\n vHat = skinPart;\n vSoot = soot;`,
       )
     shader.fragmentShader =
       varyings +
+      'varying float vSoot;\n' +
       shader.fragmentShader
         .replace(
           '#include <color_fragment>',
-          '#include <color_fragment>\n diffuseColor.rgb = mix(diffuseColor.rgb, vHatColor * vColor.rgb, step(0.5, vHat));',
+          `#include <color_fragment>\n diffuseColor.rgb = mix(diffuseColor.rgb, vHatColor * vColor.rgb, step(0.5, vHat));\n ${SOOT_FRAGMENT}`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
           '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.85, step(0.5, vHat));',
         )
   }
-  mat.customProgramCacheKey = () => 'avatar-skin-v1'
+  mat.customProgramCacheKey = () => 'avatar-skin-v2'
 }
 
 /** 膚色網格投影用的深度材質：不戴斗笠的人沒有帽子的影子。 */
@@ -536,6 +550,8 @@ export class AvatarFactory {
     outfit: THREE.InstancedBufferAttribute
     /** 每個實例的隊伍（只有身體用的實例屬性 team）。 */
     team: THREE.InstancedBufferAttribute
+    /** 每個實例的焦黑程度（身體、膚色與臉共用的實例屬性 soot）。 */
+    soot: THREE.InstancedBufferAttribute
     skin: THREE.InstancedMesh
     face: THREE.InstancedMesh
     row: THREE.InstancedBufferAttribute
@@ -621,11 +637,21 @@ export class AvatarFactory {
     faceMat.onBeforeCompile = (shader) => {
       shader.vertexShader =
         'attribute float faceIndex;\n' +
+        SOOT_VERTEX_HEAD +
         shader.vertexShader.replace(
           '#include <uv_vertex>',
-          `#include <uv_vertex>\n vMapUv.x = (vMapUv.x + faceIndex) / ${FACE_COUNT}.0;`,
+          `#include <uv_vertex>\n vMapUv.x = (vMapUv.x + faceIndex) / ${FACE_COUNT}.0;\n vSoot = soot;`,
+        )
+      // 焦黑時臉上深色的五官反白（膚色已壓暗，深色的眼睛會看不見）；腮紅等淺色不動
+      shader.fragmentShader =
+        'varying float vSoot;\n' +
+        shader.fragmentShader.replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92), vSoot * 0.85 * (1.0 - smoothstep(0.08, 0.3, dot(diffuseColor.rgb, vec3(0.3333)))));`,
         )
     }
+    faceMat.customProgramCacheKey = () => 'avatar-face-v2'
     for (const material of [robeMat, skinMat, faceMat, bodyDepthMat, skinDepthMat]) patchMonkMotion(material, this.palette)
     this.tiers = [true, false].map((near) => {
       // 衣裝編號是實例屬性，同一份掛在該 tier 的身體與膚色幾何上，所以替代用的圓柱與球每個 tier 各一份
@@ -633,11 +659,15 @@ export class AvatarFactory {
       outfit.setUsage(THREE.DynamicDrawUsage)
       const team = new THREE.InstancedBufferAttribute(new Float32Array(AVATAR_CAPACITY), 1)
       team.setUsage(THREE.DynamicDrawUsage)
+      const soot = new THREE.InstancedBufferAttribute(new Float32Array(AVATAR_CAPACITY), 1)
+      soot.setUsage(THREE.DynamicDrawUsage)
       const robeGeo = t.track(makePlaceholderRobe())
       robeGeo.setAttribute('outfitId', outfit)
       robeGeo.setAttribute('team', team)
+      robeGeo.setAttribute('soot', soot)
       const headGeo = t.track(makePlaceholderHead())
       headGeo.setAttribute('outfitId', outfit)
+      headGeo.setAttribute('soot', soot)
       const body = make(robeGeo, robeMat)
       const skin = make(headGeo, skinMat)
       body.customDepthMaterial = bodyDepthMat
@@ -653,7 +683,7 @@ export class AvatarFactory {
         geo.setAttribute('monkRow', row)
         geo.setAttribute('monkBind', constantAttribute(geo.getAttribute('position').count, 3, 0))
       }
-      return { body, outfit, team, skin, face, faceIndex, row, count: 0 }
+      return { body, outfit, team, soot, skin, face, faceIndex, row, count: 0 }
     })
     this.shadows = make(shadowGeo, shadowMat)
     this.shadows.renderOrder = -1
@@ -721,7 +751,9 @@ export class AvatarFactory {
           const tier = this.tiers[i]!
           body.setAttribute('outfitId', tier.outfit)
           body.setAttribute('team', tier.team)
+          body.setAttribute('soot', tier.soot)
           skin.setAttribute('outfitId', tier.outfit)
+          skin.setAttribute('soot', tier.soot)
           tier.body.geometry = t.track(body)
           tier.skin.geometry = t.track(skin)
           // 臉取自該 tier 自己的膚色幾何，才會貼合各自的頭部曲面
@@ -733,6 +765,7 @@ export class AvatarFactory {
           for (let v = 0; v < headBind.count; v++) headBind.setZ(v, 0)
           face.setAttribute('monkBind', headBind)
           face.setAttribute('faceIndex', tier.faceIndex)
+          face.setAttribute('soot', tier.soot)
           tier.face.geometry = face
         }),
       )
@@ -774,6 +807,7 @@ export class AvatarFactory {
       shadow,
       outfit: normalizeOutfit(opts.outfit),
       team: 0,
+      soot: 0,
       hold: 0,
       broomVisible: false,
       label,
@@ -827,6 +861,9 @@ export class AvatarFactory {
       setTeam: (team: number) => {
         record.team = team === 1 || team === 2 ? team : 0
       },
+      setSoot: (soot: number) => {
+        record.soot = Math.min(1, Math.max(0, soot))
+      },
       setBroomVisible: (visible: boolean) => { record.broomVisible = visible },
       setHold: (item: number) => {
         record.hold = item === HOLD_RACKET ? HOLD_RACKET : 0
@@ -873,6 +910,7 @@ export class AvatarFactory {
       tier.body.setMatrixAt(tier.count, skeletal ? root.matrixWorld : this.pose)
       tier.outfit.setX(tier.count, r.outfit)
       tier.team.setX(tier.count, r.team)
+      tier.soot.setX(tier.count, r.soot)
       // 頭、耳朵、手與臉：同樣的傾斜，但不縮放，只跟著肩膀的高度升降（手比袖口多降約 3 公分，可接受）。
       this.rigidPose
         .compose(
@@ -916,6 +954,7 @@ export class AvatarFactory {
         setAttributeUpdateRange(tier.row, 0, tier.count)
         setAttributeUpdateRange(tier.outfit, 0, tier.count)
         setAttributeUpdateRange(tier.team, 0, tier.count)
+        setAttributeUpdateRange(tier.soot, 0, tier.count)
 
         const hasFace = Boolean(tier.face.geometry.getAttribute('position'))
         tier.face.count = hasFace ? tier.count : 0

@@ -69,6 +69,8 @@ const zhHant = {
   'action.bearShake': '狗熊哆嗦毛',
   'action.flashStep': '閃身步',
   'action.jump': '跳躍',
+  'action.struck': '雷擊',
+  'toast.struck': '功德為零，天打雷劈。多行善事吧',
   'stat.merit': '功德',
   'nameplate.merit': '功德 {n}',
 

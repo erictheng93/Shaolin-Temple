@@ -66,6 +66,8 @@ const ja: Record<MessageKey, string> = {
   'action.bearShake': 'クマの身震い',
   'action.flashStep': '閃身歩',
   'action.jump': 'ジャンプ',
+  'action.struck': '落雷',
+  'toast.struck': '功徳がゼロで雷に打たれた。善行を積みましょう',
   'stat.merit': '功徳',
   'nameplate.merit': '功徳 {n}',
 

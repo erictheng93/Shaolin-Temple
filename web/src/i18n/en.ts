@@ -66,6 +66,8 @@ const en: Record<MessageKey, string> = {
   'action.bearShake': 'Bear Fur Shake',
   'action.flashStep': 'Flash Step',
   'action.jump': 'Jump',
+  'action.struck': 'Struck by lightning',
+  'toast.struck': 'Zero merit, struck by lightning. Do some good deeds!',
   'stat.merit': 'Merit',
   'nameplate.merit': 'Merit {n}',
 

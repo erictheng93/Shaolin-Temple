@@ -66,6 +66,8 @@ const vi: Record<MessageKey, string> = {
   'action.bearShake': 'Gấu rũ lông',
   'action.flashStep': 'Bước né',
   'action.jump': 'Nhảy',
+  'action.struck': 'Bị sét đánh',
+  'toast.struck': 'Công đức bằng không, bị sét đánh. Hãy làm việc thiện nhé',
   'stat.merit': 'Công đức',
   'nameplate.merit': 'Công đức {n}',
 
