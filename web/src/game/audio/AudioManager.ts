@@ -599,7 +599,8 @@ export class AudioManager {
     }
 
     this.musicOn = musicOn
-    this.updateRain()
+    // 環境音關掉時雨聲跟著主音量一起淡出，淡完才停（同風聲）
+    this.updateRain(fadeSeconds)
     if (musicOn) {
       this.startWind()
       if (!this.birdTimer) this.scheduleBirds()
@@ -670,11 +671,11 @@ export class AudioManager {
     for (const n of wind.nodes) n.disconnect()
   }
 
-  /** 依暴雨強度、環境音是否開著與室內外，開始、調整或停止雨聲。 */
-  private updateRain(): void {
+  /** 依暴雨強度、環境音是否開著與室內外，開始、調整或停止雨聲；停止時花 fadeSeconds 淡出再停。 */
+  private updateRain(fadeSeconds = 0.3): void {
     const ctx = this.ctx
     if (!ctx || !this.musicBus || !this.windBuffer || !this.musicOn || this.stormLevel <= 0) {
-      this.stopRain()
+      this.stopRain(fadeSeconds)
       return
     }
     if (!this.rain) {
@@ -700,16 +701,30 @@ export class AudioManager {
     this.rain.lowpass.frequency.setTargetAtTime(this.indoor ? RAIN_INDOOR_LOWPASS_HZ : RAIN_OUTDOOR_LOWPASS_HZ, now, 0.2)
   }
 
-  private stopRain(): void {
+  /**
+   * 停止雨聲。fadeSeconds > 0 時先把這組節點的音量降到 0、時間到才停止並斷開（這組節點已和 this.rain 脫鉤，
+   * 期間又開始下雨會建立新的一組，互不影響）；0 時立即停止。
+   */
+  private stopRain(fadeSeconds = 0): void {
     const rain = this.rain
     if (!rain) return
     this.rain = null
-    try {
-      rain.src.stop()
-    } catch {
-      // AudioContext 已關閉時忽略。
+    const end = () => {
+      try {
+        rain.src.stop()
+      } catch {
+        // AudioContext 已關閉時忽略。
+      }
+      for (const n of rain.nodes) n.disconnect()
     }
-    for (const n of rain.nodes) n.disconnect()
+    const ctx = this.ctx
+    if (fadeSeconds > 0 && ctx && ctx.state === 'running') {
+      rain.gain.gain.cancelScheduledValues(ctx.currentTime)
+      rain.gain.gain.setTargetAtTime(0, ctx.currentTime, fadeSeconds / 3)
+      setTimeout(end, fadeSeconds * 1000 + 50)
+    } else {
+      end()
+    }
   }
 
   /** 每隔 90–210 秒一聲遠處鐘聲。AudioContext 暫停時計時器已被清除，恢復後重新排程，不累積。 */

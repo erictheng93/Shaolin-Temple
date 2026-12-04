@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DAY_MS } from './skyClock'
-import { STORM_CHANCE, STORM_MS, STORM_RAMP_MS, flashIntensity, flashesBetween, storm, stormWindow, thunderDelayMs } from './weather'
+import { FLASH_MS, STORM_CHANCE, STORM_MS, STORM_RAMP_MS, doubleFlash, flashIntensity, flashesBetween, storm, stormWindow, thunderDelayMs } from './weather'
 
 /** 從一個實際的伺服器時間附近開始掃描（2026-12-01 起的遊戲日）。 */
 const FIRST_DAY = Math.floor(Date.UTC(2026, 11, 1) / DAY_MS)
@@ -101,6 +101,21 @@ describe('weather：全房一致的暴雨', () => {
     expect(samples.slice(dips).some((v) => v > 0.5)).toBe(true)
     const calm = DAYS.find((day) => !stormWindow(day))!
     expect(flashIntensity(calm * DAY_MS + 600_000)).toBe(0)
+  })
+
+  it('flashIntensity 與 flashesBetween 同一個排程：每個時刻都等於「最近 300 ms 內最後一道」的亮度（含跨日與強制暴雨）', () => {
+    const reference = (t: number, forced: boolean) => {
+      const recent = flashesBetween(t - FLASH_MS, t + 1, forced)
+      const last = recent[recent.length - 1]
+      return last === undefined ? 0 : doubleFlash(t - last)
+    }
+    for (const forced of [false, true]) {
+      for (const d of DAYS.slice(0, 6)) {
+        const flashes = flashesBetween(d * DAY_MS, (d + 1) * DAY_MS, forced)
+        const times = [d * DAY_MS, d * DAY_MS + 5, (d + 1) * DAY_MS - 1, ...flashes.flatMap((f) => [f - 1, f, f + 1, f + 120, f + 299, f + 300, f + 301])]
+        for (const t of times) expect(flashIntensity(t, forced)).toBe(reference(t, forced))
+      }
+    }
   })
 
   it('強制暴雨（開發用 ?storm=1）：沒有暴雨的日子也有閃電，間隔同樣 6～18 秒', () => {

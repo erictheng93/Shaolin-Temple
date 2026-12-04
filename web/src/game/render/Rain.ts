@@ -11,11 +11,17 @@ const STREAK = 0.75
 /** 最多的雨絲數（高畫質的上限），幾何一次建好，數量以 drawRange 控制。 */
 const MAX_DROPS = 1800
 const BASE_COLOR = new THREE.Color('#c4ccd6')
+const VELOCITY = new THREE.Vector3(WIND.x, -FALL_SPEED, WIND.y)
+
+/** 取模到 [0, size)（負數也是）。 */
+export function wrap(v: number, size: number): number {
+  return ((v % size) + size) % size
+}
 
 /**
  * 暴雨的雨絲（動態物件，GameCore 擁有）：一個 LineSegments、一個 draw call，沒雨時從場景移除（0 個）。
- * 每條雨絲的位置由頂點著色器以時間 uniform 算出，在跟著鏡頭的方塊裡循環（以世界座標取模，鏡頭移動時雨不跟著走，
- * 方塊邊界在鏡頭四周、被霧與距離遮住）；CPU 每幀只更新時間與鏡頭位置。只在戶外場景使用。
+ * 每條雨絲的位置由頂點著色器以落下位移的 uniform（CPU 依時間逐軸對方塊取模）算出，在跟著鏡頭的方塊裡循環（以世界座標取模，鏡頭移動時雨不跟著走，
+ * 方塊邊界在鏡頭四周、被霧與距離遮住）；CPU 每幀只更新位移與鏡頭位置。只在戶外場景使用。
  * 數量 = cap × level：cap 依畫質（省電 400／標準 900／高 1800，動態畫質降級時減半），由 GameCore 決定。
  * 自己的材質，不與接收烘焙光照的材質共用。
  */
@@ -48,10 +54,10 @@ export class Rain {
     this.material = tracker.trackMaterial(
       new THREE.ShaderMaterial({
         uniforms: {
-          time: { value: 0 },
+          offset: { value: new THREE.Vector3() },
           eye: { value: new THREE.Vector3() },
           box: { value: BOX.clone() },
-          velocity: { value: new THREE.Vector3(WIND.x, -FALL_SPEED, WIND.y) },
+          velocity: { value: VELOCITY.clone() },
           streak: { value: STREAK },
           color: { value: BASE_COLOR.clone() },
           opacity: { value: 0.5 },
@@ -59,7 +65,7 @@ export class Rain {
         vertexShader: /* glsl */ `
           attribute vec3 seed;
           attribute float end;
-          uniform float time;
+          uniform vec3 offset;
           uniform vec3 eye;
           uniform vec3 box;
           uniform vec3 velocity;
@@ -68,8 +74,8 @@ export class Rain {
           varying float vFade;
           void main() {
             vEnd = end;
-            // 世界座標裡的雨滴頭：起點加上落下的位移，再以鏡頭為中心的方塊取模
-            vec3 head = seed * box + velocity * time;
+            // 世界座標裡的雨滴頭：起點加上落下的位移（CPU 已對方塊取模），再以鏡頭為中心的方塊取模
+            vec3 head = seed * box + offset;
             vec3 corner = eye - box * 0.5;
             vec3 p = corner + mod(head - corner, box);
             // 底端是雨滴頭，頂端沿速度反方向拉出一條
@@ -122,8 +128,10 @@ export class Rain {
   update(timeSec: number, camera: THREE.Camera): void {
     if (this.count === 0) return
     const u = this.material.uniforms
-    // 時間取模，避免長時間執行後 float 精度不夠讓雨絲抖動（週期取整數倍的方塊高度落下時間）
-    u.time!.value = timeSec % ((BOX.y / FALL_SPEED) * 300)
+    // 落下的位移在 JS（雙精度）裡逐軸對方塊取模再傳進去：著色器的 float 不會因時間變大而失準，
+    // 也不會像「時間取模」那樣在週期接回時因斜吹的位移不是方塊的整數倍而整片橫移一下
+    const o = u.offset!.value as THREE.Vector3
+    o.set(wrap(VELOCITY.x * timeSec, BOX.x), wrap(VELOCITY.y * timeSec, BOX.y), wrap(VELOCITY.z * timeSec, BOX.z))
     u.eye!.value.copy(camera.position)
   }
 

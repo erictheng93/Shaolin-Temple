@@ -78,7 +78,6 @@ struct Client {
     token: String,
     zone: String,
     outfit: u8,
-    merit: u32,
     x: f64,
     z: f64,
 }
@@ -97,7 +96,6 @@ impl Client {
             room: room.clone(),
             n: me.n,
             outfit: me.outfit,
-            merit: me.merit,
             x: me.x,
             z: me.z,
             zone: me.zone.clone().unwrap(),
@@ -1207,7 +1205,7 @@ async fn merit_change_is_stored_and_broadcast_to_everyone_across_zones() {
     sleep(TICK).await;
     assert!(merit_of(&a.drain()).is_empty());
     assert!(merit_of(&b.drain()).is_empty());
-    // hello 帶 7：welcome 快照與 join 廣播都帶 7
+    // hello 帶 7：welcome 快照不帶功德（全是 0），welcome 之後補送 merit；其他人收到的 join 廣播帶 7
     let (out, mut rx) = mpsc::channel(64);
     let who = join_with_merit(&room, "新", 7, out).await.unwrap();
     let ServerMessage::Welcome { players, .. } = rx.try_recv().unwrap() else {
@@ -1274,7 +1272,7 @@ async fn resume_keeps_the_merit_and_a_different_hello_merit_wins_and_is_announce
     assert_eq!(merit_of(&a3.drain()), vec![(a.who.id.clone(), 40)]);
     sleep(TICK).await;
     assert!(merit_of(&b.drain()).is_empty());
-    // 帶不同的值：以 hello 為準，welcome 已含新值，其他人收到廣播
+    // 帶不同的值：以 hello 為準，welcome 之後補送的 merit 是新值，其他人收到廣播
     a3.disconnect().await;
     sleep(Duration::from_secs(1)).await;
     let a4 = resume_merit(&room, &a3.token, Some(55)).await.unwrap();
@@ -1625,7 +1623,6 @@ async fn resume_renames_share_the_per_player_rename_budget() {
         token: resume_token,
         zone: a.zone.clone(),
         outfit: a.outfit,
-        merit: a.merit,
         x: a.x,
         z: a.z,
     };

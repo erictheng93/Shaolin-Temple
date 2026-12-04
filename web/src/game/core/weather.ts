@@ -28,11 +28,24 @@ function hash01(a: number, b: number): number {
   return (h >>> 0) / 4294967296
 }
 
-/** 第 day 個遊戲日（floor(伺服器時間 / DAY_MS)）的暴雨時段；那天沒有暴雨時為 null。時段完全落在當天之內。 */
-export function stormWindow(day: number): { start: number; end: number } | null {
-  if (hash01(day, 0) >= STORM_CHANCE) return null
-  const start = day * DAY_MS + Math.floor(hash01(day, 1) * (DAY_MS - STORM_MS))
-  return { start, end: start + STORM_MS }
+/** stormWindow 的快取（每幀都會問同一天，不要每幀配置新物件）。 */
+let cachedDay = NaN
+let cachedWindow: { readonly start: number; readonly end: number } | null = null
+
+/**
+ * 第 day 個遊戲日（floor(伺服器時間 / DAY_MS)）的暴雨時段；那天沒有暴雨時為 null。時段完全落在當天之內。
+ * 回傳的物件會被快取重用，不可修改。
+ */
+export function stormWindow(day: number): { readonly start: number; readonly end: number } | null {
+  if (day === cachedDay) return cachedWindow
+  cachedDay = day
+  if (hash01(day, 0) >= STORM_CHANCE) {
+    cachedWindow = null
+  } else {
+    const start = day * DAY_MS + Math.floor(hash01(day, 1) * (DAY_MS - STORM_MS))
+    cachedWindow = { start, end: start + STORM_MS }
+  }
+  return cachedWindow
 }
 
 /** 暴雨強度 0～1（漸變用 smoothstep）：伺服器時間（Unix 毫秒）相同，結果就相同。 */
@@ -52,17 +65,37 @@ export function flashesBetween(t0: number, t1: number, forced = false): number[]
   if (t1 <= t0) return out
   const lastDay = Math.floor((t1 - 1) / DAY_MS)
   for (let day = Math.floor(t0 / DAY_MS); day <= lastDay; day++) {
-    const w = forced ? { start: day * DAY_MS - STORM_RAMP_MS, end: (day + 1) * DAY_MS + STORM_RAMP_MS } : stormWindow(day)
-    if (!w) continue
-    const end = w.end - STORM_RAMP_MS
-    let f = w.start + STORM_RAMP_MS
+    const w = forced ? null : stormWindow(day)
+    if (!forced && !w) continue
+    // 強制暴雨時整天都當暴雨（前後的漸變落在前一天與後一天）
+    const end = forced ? (day + 1) * DAY_MS : w!.end - STORM_RAMP_MS
+    let f = forced ? day * DAY_MS : w!.start + STORM_RAMP_MS
     for (let k = 0; ; k++) {
-      f += FLASH_GAP_MS[0] + Math.floor(hash01(day, 100 + k) * (FLASH_GAP_MS[1] - FLASH_GAP_MS[0]))
+      f += flashGap(day, k)
       if (f >= end || f >= t1) break
       if (f >= t0) out.push(f)
     }
   }
   return out
+}
+
+/** 第 day 天第 k 道閃電與前一道（或暴雨漸變完成）的間隔。 */
+function flashGap(day: number, k: number): number {
+  return FLASH_GAP_MS[0] + Math.floor(hash01(day, 100 + k) * (FLASH_GAP_MS[1] - FLASH_GAP_MS[0]))
+}
+
+/** 第 day 天、早於 t1 的最後一道閃電（伺服器毫秒）；沒有時為 -Infinity。與 flashesBetween 同一個排程，但不配置陣列。 */
+function lastFlashBefore(day: number, t1: number, forced: boolean): number {
+  const w = forced ? null : stormWindow(day)
+  if (!forced && !w) return -Infinity
+  const end = forced ? (day + 1) * DAY_MS : w!.end - STORM_RAMP_MS
+  let f = forced ? day * DAY_MS : w!.start + STORM_RAMP_MS
+  let last = -Infinity
+  for (let k = 0; ; k++) {
+    f += flashGap(day, k)
+    if (f >= end || f >= t1) return last
+    last = f
+  }
 }
 
 /** 一道閃電開始後 ms 毫秒的亮度（0～1）：瞬間亮起、閃白兩下，共約 FLASH_MS。被劈的那一下也用同一個形狀。 */
@@ -77,9 +110,13 @@ export function doubleFlash(ms: number): number {
 
 /** 此刻遠處閃電造成的閃白（0～1）。 */
 export function flashIntensity(serverNow: number, forced = false): number {
-  const recent = flashesBetween(serverNow - FLASH_MS, serverNow + 1, forced)
-  const last = recent[recent.length - 1]
-  return last === undefined ? 0 : doubleFlash(serverNow - last)
+  // 等同 flashesBetween(serverNow - FLASH_MS, serverNow + 1) 的最後一道，但每幀不配置陣列
+  const t0 = serverNow - FLASH_MS
+  for (let day = Math.floor(serverNow / DAY_MS); day >= Math.floor(t0 / DAY_MS); day--) {
+    const last = lastFlashBefore(day, serverNow + 1, forced)
+    if (last >= t0) return doubleFlash(serverNow - last)
+  }
+  return 0
 }
 
 /** 閃電之後多久聽到雷聲（1～3 秒，依閃電時刻雜湊，全房一致）。 */
