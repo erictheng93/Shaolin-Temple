@@ -36,7 +36,10 @@ import { DIZZY_MS } from './gameplay/modules/dodgeball'
 import { ARENA_LAYOUTS, normalizeArenaLayout } from './world/arena'
 import { SPORT_ACTIONS } from './world/sports/match'
 import { HALL_ENV, OUTDOOR_ENV, SceneRenderer } from './render/SceneRenderer'
-import { DAY_MS, skyClock } from './core/skyClock'
+import { DAY_MS, nightExposure, skyClock } from './core/skyClock'
+import { flashIntensity, flashesBetween, storm, thunderDelayMs } from './core/weather'
+import { Rain } from './render/Rain'
+import { BELL_HALL_LOWPASS_HZ } from './world/bell'
 import { buildTempleScene, type TempleScene } from './render/TempleScene'
 import { canHoldBroom, poseHeldBroom } from './render/toolShed'
 import { TOOL_SHED_ENTRANCE } from './world/layout'
@@ -201,6 +204,17 @@ const SKY_DEBUG = import.meta.env.DEV && new URLSearchParams(location.search).ha
   ? Number(new URLSearchParams(location.search).get('sky')) * DAY_MS
   : null
 
+/** 開發用：網址加 ?storm=<0～1> 固定暴雨強度（?storm=1 強制暴雨，遠處閃電整天都有）。 */
+const STORM_DEBUG = import.meta.env.DEV && new URLSearchParams(location.search).has('storm')
+  ? Math.min(1, Math.max(0, Number(new URLSearchParams(location.search).get('storm')) || 0))
+  : null
+
+/** 雨絲數量上限（暴雨強度 1 時）：依畫質；動態畫質降級時再減半。 */
+const RAIN_CAP: Record<QualityLevel, number> = { low: 400, medium: 900, high: 1800 }
+/** 遠雷的音量；殿內的再乘 THUNDER_HALL_GAIN 並低通（同殿內鐘聲）。 */
+const THUNDER_FAR_GAIN = 0.55
+const THUNDER_HALL_GAIN = 0.6
+
 const moveConfigFor = (zone: ZoneId): MoveConfig => ({ speed: MOVE_SPEED, bounds: ZONES[zone].bounds, obstacles: ZONES[zone].obstacles })
 
 /**
@@ -275,6 +289,12 @@ export class GameCore {
   private incense: IncenseSystem
   /** 鐘亭的撞木（只在庭院顯示）。 */
   private striker: BellStriker
+  /** 暴雨的雨絲（只在戶外場景，沒雨時不在場景裡）。 */
+  private rain: Rain
+  /** 遠處閃電已經排過雷聲的時刻（伺服器時間），下一幀從這裡接著找。 */
+  private flashScanAt = 0
+  /** 動態畫質的等級下限（adaptiveFloor 的快取）：等級高於它表示已降級，雨絲減半。 */
+  private adaptiveMin = 0
   /** 演武場比賽的球（Sports 決定畫什麼）。 */
   private ballMesh: BallMesh
   /** 比賽的場邊器材（羽球的球拍架與一籃羽毛球；Sports 決定畫什麼）。 */
@@ -400,6 +420,7 @@ export class GameCore {
     // 自動畫質且為觸控裝置：固定從等級 1 起、最高也只到等級 1。幀率有上限時「順暢」量不出 GPU 餘裕，升到完整解析度只是多發熱。
     const floor = this.adaptiveFloor(opts.settings)
     this.adaptive = new AdaptiveQuality(floor, floor)
+    this.adaptiveMin = floor
     const preset = this.assetPreset()
     this.preset = preset
 
@@ -430,6 +451,7 @@ export class GameCore {
     this.renderer.scene.add(this.temple.root)
     this.incense = new IncenseSystem(this.renderer.scene, this.tracker, CENSERS)
     this.striker = new BellStriker(this.renderer.scene, this.tracker)
+    this.rain = new Rain(this.renderer.scene, this.tracker)
     this.ballMesh = new BallMesh(this.renderer.scene, this.tracker)
     this.sportsProps = new SportsProps(this.renderer.scene, this.tracker)
 
@@ -999,7 +1021,8 @@ export class GameCore {
       this.players.maxVisible = this.maxVisibleFor(q)
     }
     // 自動 ↔ 手動切換時動態畫質的下限也要跟著變；下限拉高時等級被推上去，同步解析度與完整模型範圍。
-    if (settingChanged && this.adaptive.setMinLevel(this.adaptiveFloor(settings))) {
+    if (settingChanged) this.adaptiveMin = this.adaptiveFloor(settings)
+    if (settingChanged && this.adaptive.setMinLevel(this.adaptiveMin)) {
       const level = ADAPTIVE_LEVELS[this.adaptive.level]!
       this.renderer.setResolutionScale(level.resolution)
       this.players.nearRadius = level.nearRadius
@@ -1026,6 +1049,7 @@ export class GameCore {
     this.input.dispose()
     this.incense.dispose()
     this.striker.dispose()
+    this.rain.dispose()
     this.ballMesh.dispose()
     this.sportsProps.dispose()
     this.vehicles.dispose()
@@ -1292,12 +1316,15 @@ export class GameCore {
     this.temple.setSky(sky.season, sky.night)
     this.arena?.setSeason(sky.season)
     this.audio.setNight(sky.night > 0.5)
+    const outdoor = !this.zoneViews[this.zone].indoor
+    this.updateStorm(now, outdoor, sky.night)
     if (this.zone === 'hall') this.hall?.update(t, dt)
     else if (this.zone === 'courtyard') this.temple.update(t, dt)
     // 殿內越靠近神龕（z 從 1 到 -3.5），鏡頭注視點越往上抬，像抬頭仰望神像。
     const lookUp = this.zone === 'hall' ? Math.min(1, Math.max(0, (1 - local.mover.z) / 4.5)) : 0
     const cameraMoving = this.renderer.follow(local.mover.x, local.mover.z, dt, this.snapCamera, 1.1 + lookUp * 1.6)
     this.snapCamera = false
+    this.rain.update(t, this.renderer.camera)
 
     let markerActive = false
     if (this.marker.visible) {
@@ -1317,6 +1344,31 @@ export class GameCore {
       this.zone === 'courtyard' && (this.temple.hasTransientMotion() || striking || vehiclesActive)
     if (moving || wantsMove) this.lastInputAt = now
     return moving || wantsMove || playersActive || cameraMoving || markerActive || sceneMotion
+  }
+
+  /**
+   * 暴雨（全房一致，core/weather.ts）：戶外的暗化、遠處閃電的閃白與雨絲；雷聲在閃電後 1～3 秒傳來，殿內只聽到悶雷（低通）。
+   * 雨聲跟著暴雨強度，不分室內外（殿內由 AudioManager 壓低）。
+   */
+  private updateStorm(now: number, outdoor: boolean, night: number): void {
+    const serverNow = this.serverOffset ? now + this.serverOffset : Date.now()
+    const forced = STORM_DEBUG !== null && STORM_DEBUG > 0
+    const level = STORM_DEBUG ?? storm(serverNow)
+    const flash = outdoor && level > 0 ? flashIntensity(serverNow, forced) : 0
+    this.renderer.setStorm(outdoor ? level : 0, flash)
+    const cap = RAIN_CAP[this.quality] / (this.adaptive.level > this.adaptiveMin ? 2 : 1)
+    this.rain.setLevel(outdoor ? level : 0, cap)
+    this.rain.setBrightness(nightExposure(night))
+    this.audio.setStorm(level)
+    // 只排剛發生的閃電（回前景或時間校正後不補一串雷聲）
+    const from = Math.max(this.flashScanAt, serverNow - 1000)
+    if (level > 0 && from < serverNow) {
+      for (const f of flashesBetween(from, serverNow, forced)) {
+        const at = f - serverNow + now + thunderDelayMs(f)
+        this.audio.play('thunderFar', outdoor ? { at, gain: THUNDER_FAR_GAIN } : { at, gain: THUNDER_FAR_GAIN * THUNDER_HALL_GAIN, lowpass: BELL_HALL_LOWPASS_HZ })
+      }
+    }
+    this.flashScanAt = serverNow
   }
 
   private countFrame(cpuMs: number, time: number): void {

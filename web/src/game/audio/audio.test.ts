@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FAR_BELL_MAX_MS, FAR_BELL_MIN_MS, nextFarBellDelayMs, runState, synthesizeBirdCall, synthesizeBow, synthesizeIncenseOffering, synthesizeMuyu, synthesizeQing } from './AudioManager'
+import { FAR_BELL_MAX_MS, FAR_BELL_MIN_MS, nextFarBellDelayMs, runState, synthesizeBirdCall, synthesizeBow, synthesizeIncenseOffering, synthesizeMuyu, synthesizeQing, synthesizeThunder } from './AudioManager'
 
 // 只實作 synthesizeBirdCall 用到的 createBuffer，node 環境沒有 Web Audio。
 const fakeCtx = (sampleRate = 8000) =>
@@ -72,6 +72,23 @@ describe('synthesizeBow', () => {
     expect(peak(0, 0.66)).toBeLessThan(0.15)
     expect(peak(0.66, 0.9)).toBeCloseTo(0.4, 1)
     expect(Math.abs(data[data.length - 1]!)).toBeLessThan(0.01)
+  })
+})
+
+describe('synthesizeThunder', () => {
+  const rms = (d: Float32Array, a: number, b: number) => Math.sqrt(d.slice(a, b).reduce((s, v) => s + v * v, 0) / (b - a))
+  it('近雷開頭有尖銳的爆裂，遠雷慢慢湧上來；都已正規化、尾端收乾淨', () => {
+    const sr = 8000
+    const near = synthesizeThunder(fakeCtx(sr), true, seeded(11)).getChannelData(0)
+    const far = synthesizeThunder(fakeCtx(sr), false, seeded(11)).getChannelData(0)
+    for (const d of [near, far]) {
+      expect(Math.max(...d.map(Math.abs))).toBeLessThanOrEqual(1)
+      expect(Math.abs(d[d.length - 1]!)).toBeLessThan(0.01)
+    }
+    // 前 50 ms：近雷有爆裂、遠雷幾乎無聲
+    expect(rms(near, 0, sr * 0.05)).toBeGreaterThan(rms(far, 0, sr * 0.05) * 5)
+    // 遠雷在 0.5～1.5 秒最響（湧上來）
+    expect(rms(far, sr * 0.5, sr * 1.5)).toBeGreaterThan(rms(far, 0, sr * 0.2) * 2)
   })
 })
 
