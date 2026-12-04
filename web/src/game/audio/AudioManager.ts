@@ -720,6 +720,8 @@ export class AudioManager {
     const ctx = this.ctx
     if (fadeSeconds > 0 && ctx && ctx.state === 'running') {
       rain.gain.gain.cancelScheduledValues(ctx.currentTime)
+      // 取消排程後先釘住目前的音量，否則會落回建立時的 0、一下子斷掉（同 fadeMaster）
+      rain.gain.gain.setValueAtTime(rain.gain.gain.value, ctx.currentTime)
       rain.gain.gain.setTargetAtTime(0, ctx.currentTime, fadeSeconds / 3)
       setTimeout(end, fadeSeconds * 1000 + 50)
     } else {
