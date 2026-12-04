@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { QualityPreset } from '../core/settings'
 import { ARENA_LAYOUTS, normalizeArenaLayout } from '../world/arena'
 import { buildArenaLayout } from './arenaLayouts'
+import { ARENA_WALL, forestSpots, forestTree, nearTreeSpots, treeInstances, type ForestTree } from './arenaOutskirts'
 import { ARENA_BAKED_FINGERPRINT } from './arenaBake.generated'
 import { collectBakeSetup, lightmapUrl, patchBakedSun, prepareLightmapUvs, type CourtyardBakeSetup } from './courtyardBake'
 import type { PlanarBounds } from './lightmapUv'
@@ -31,16 +32,7 @@ export interface ArenaScene {
 
 type V3 = [number, number, number]
 
-/** 牆離可走範圍約 3 公尺（比照庭院），鏡頭在牆外時不擋角色。 */
-const WALL = { x: 21, back: -13.5, front: 15, gate: 2.6 }
-const TREE_SPOTS: ReadonlyArray<{ x: number; z: number; scale: number }> = [
-  { x: -25, z: -6, scale: 1.1 },
-  { x: -25, z: 7, scale: 1 },
-  { x: 25, z: -4, scale: 1 },
-  { x: 25, z: 8, scale: 1.15 },
-  { x: -9, z: 19, scale: 1 },
-  { x: 8, z: 20, scale: 1.1 },
-]
+const WALL = ARENA_WALL
 
 /**
  * 地面貼圖的投影範圍：涵蓋牆與牆外的樹。影子朝 -x、-z 落下（太陽在 +x、+z），
@@ -124,7 +116,7 @@ export function buildArena(m: ArenaSurfaces, tracker: ResourceTracker): Arena {
 
   // 牆邊的樹：與外圈樹林同款（同一個幾何與材質），只擋光（影子烘在地面與牆上），本身不接收烘焙
   const tree = forestTree(tracker)
-  const nearTrees = treeInstances(tree, TREE_SPOTS.map((t, i) => ({ x: t.x, z: t.z, s: t.scale * 1.25, shade: i % 2 ? 0.95 : 1.08 })), 'arena-near-trees')
+  const nearTrees = treeInstances(tree, nearTreeSpots(), 'arena-near-trees')
   root.add(nearTrees)
 
   const groundMaterials = new Set<THREE.Material>([m.paving.material, m.grass.material])
@@ -155,48 +147,6 @@ export function buildPlainArena(tracker: ResourceTracker): Arena {
     { paving: plain('paving'), grass: plain('grass'), stone: plain('stone'), plaster: plain('plaster'), roof: plain('roof') },
     tracker,
   )
-}
-
-interface ForestTree {
-  geometry: THREE.BufferGeometry
-  material: THREE.MeshStandardMaterial
-}
-
-/** 樹幹與樹冠合成一個頂點色的幾何（低面數、平面著色）；牆邊的樹與外圈樹林共用，材質不與烘焙接收者共用。 */
-function forestTree(tracker: ResourceTracker): ForestTree {
-  const paint = (g: THREE.BufferGeometry, color: string) => {
-    const x = g.index ? g.toNonIndexed() : g
-    if (x !== g) g.dispose()
-    const c = new THREE.Color(color)
-    const rgb = new Float32Array(x.attributes.position!.count * 3)
-    for (let i = 0; i < rgb.length; i += 3) c.toArray(rgb, i)
-    x.setAttribute('color', new THREE.BufferAttribute(rgb, 3))
-    return x
-  }
-  const parts = [
-    paint(new THREE.CylinderGeometry(0.2, 0.3, 2.4, 6).translate(0, 1.2, 0), '#5a4434'),
-    paint(new THREE.IcosahedronGeometry(1.7, 1).scale(1, 1.1, 1).translate(0, 3.6, 0), '#4f7a3a'),
-  ]
-  const geometry = tracker.track(mergeGeometries(parts, false)!)
-  for (const g of parts) g.dispose()
-  return { geometry, material: tracker.trackMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true })) }
-}
-
-function treeInstances(tree: ForestTree, spots: ReadonlyArray<{ x: number; z: number; s: number; shade: number }>, name: string): THREE.InstancedMesh {
-  const trees = new THREE.InstancedMesh(tree.geometry, tree.material, spots.length)
-  const tmp = new THREE.Object3D()
-  spots.forEach((t, i) => {
-    tmp.position.set(t.x, 0, t.z)
-    tmp.scale.setScalar(t.s)
-    tmp.rotation.set(0, i, 0)
-    tmp.updateMatrix()
-    trees.setMatrixAt(i, tmp.matrix)
-    trees.setColorAt(i, new THREE.Color(t.shade, t.shade, t.shade))
-  })
-  trees.computeBoundingSphere()
-  trees.matrixAutoUpdate = false
-  trees.name = name
-  return trees
 }
 
 /**
@@ -284,18 +234,7 @@ function addBackdrop(root: THREE.Group, tracker: ResourceTracker, tree: ForestTr
   root.add(far)
 
   // 牆外的樹林：以實例色彩略作深淺變化。不進牆內與山門後的庭院。
-  const spots: Array<{ x: number; z: number; s: number; shade: number }> = []
-  let seed = 7
-  const rnd = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296
-  for (let guard = 0; spots.length < 56 && guard < 2000; guard++) {
-    const a = rnd() * Math.PI * 2
-    const r = 27 + rnd() * 55
-    const x = Math.cos(a) * r
-    const z = Math.sin(a) * r
-    if (Math.abs(x) < 27 && z > -62 && z < 24) continue // 牆內外圈、山門後的庭院
-    spots.push({ x, z, s: 1.1 + rnd() * 1.1, shade: 0.8 + rnd() * 0.35 })
-  }
-  const trees = treeInstances(tree, spots, 'arena-trees')
+  const trees = treeInstances(tree, forestSpots(), 'arena-trees')
   root.add(trees)
 }
 
