@@ -112,7 +112,7 @@ export const applyMerit = (v: number, delta: number) => Math.min(MERIT_MAX, Math
 
 ## 實作者決定的細節（審閱後補）
 
-- `struck` 走一般動作路徑：等 ack 才由 `actionPerformed` 播效果（本機與遠端同一路徑）；ack 失敗（含伺服器的 `knocked`、限速）就不播，等下一次間隔再試。離線模式照現有動作路徑本機直接播。
+- `struck` 走一般動作路徑：本機在 `beginAction` 時就播效果（與其他本機動作一樣，不等 ack），遠端在收到 `action` 時播（同一條 `actionPerformed`）；ack 失敗（含伺服器的 `knocked`、限速）時本機已播的效果不收回，下一次間隔再試。離線模式本機直接播。
 - 被劈時若正在做有 `endAction` 的鎖定動作（誦經），先經 `interruptLocal()` 送出 `endAction`，再送 `struck`，別人的畫面不會留著跪坐的人；走向定點與就位等候以新的取消原因 `struck` 取消（加進 `APPROACH_CANCELS`）。
 - 暴雨可在夜裡發生，暗化乘在夜色之上；比賽中照樣會被劈，只有開車時不劈。
 
