@@ -36,9 +36,10 @@ export interface ZoneDef {
   cameraBounds: { minX: number; maxX: number; minZ: number; maxZ: number; maxY: number } | null
   /**
    * 鏡頭預設距離與允許範圍。yaw 有值時，進入場景一律用這個水平角度（庭院固定從外面看向主殿）；
-   * 沒有時放在角色背後。
+   * 沒有時放在角色背後。minPitch 是鏡頭仰角下限（弧度，預設 `CAMERA_PITCH.min`）；
+   * 負值表示鏡頭可以低於注視點、往上仰望。
    */
-  camera: { distance: number; min: number; max: number; yaw?: number }
+  camera: { distance: number; min: number; max: number; yaw?: number; minPitch?: number }
   /** 離開後再回來時，是否還原離開前的鏡頭（出殿後回到進殿前的視角）。 */
   restoreCamera: boolean
 }
@@ -197,7 +198,8 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     // 出殿落點離殿門入口（maxZ -5.0）約 1.4 公尺，避免一出殿又往前走就立刻再次進殿；仍在香爐（z ≥ -2.75）前方
     portals: [{ rect: HALL_DOOR, to: 'courtyard', spawn: { x: 0, z: -3.6, heading: 0 } }],
     cameraBounds: { minX: -7.6, maxX: 7.6, minZ: -8.6, maxZ: 8.7, maxY: 6.4 },
-    camera: { distance: 7, min: 3.5, max: 9 },
+    // 殿內可以壓低鏡頭仰望神像（約 20°）
+    camera: { distance: 7, min: 3.5, max: 9, minPitch: -0.35 },
     restoreCamera: false,
   },
   arena: {
@@ -215,6 +217,14 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
 
 const inside = (r: Rect, x: number, z: number) => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ
 
+/** 鏡頭仰角（弧度）的預設下限與共同上限。 */
+export const CAMERA_PITCH = { min: 0.25, max: 1.2 } as const
+
+/** 場景允許的仰角範圍。 */
+export function pitchRange(zone: ZoneId): { min: number; max: number } {
+  return { min: ZONES[zone].camera.minPitch ?? CAMERA_PITCH.min, max: CAMERA_PITCH.max }
+}
+
 export interface CameraPose {
   yaw: number
   pitch: number
@@ -227,10 +237,13 @@ export interface CameraPose {
  */
 export function entryCamera(zone: ZoneId, pose: Pose, saved: CameraPose | undefined, currentPitch: number): CameraPose {
   const def = ZONES[zone]
+  // 仰角限制在這個場景的範圍內：殿內仰望（負仰角）出殿後不能帶進庭院
+  const range = pitchRange(zone)
+  const clampPitch = (p: number) => Math.min(range.max, Math.max(range.min, p))
   if (def.restoreCamera && saved) {
-    return { ...saved, distance: Math.min(def.camera.max, Math.max(def.camera.min, saved.distance)) }
+    return { ...saved, pitch: clampPitch(saved.pitch), distance: Math.min(def.camera.max, Math.max(def.camera.min, saved.distance)) }
   }
-  return { yaw: def.camera.yaw ?? pose.heading + Math.PI, pitch: currentPitch, distance: def.camera.distance }
+  return { yaw: def.camera.yaw ?? pose.heading + Math.PI, pitch: clampPitch(currentPitch), distance: def.camera.distance }
 }
 
 /** 出入口範圍中最靠近可走區的點（玩家走向這裡即可觸發）。 */

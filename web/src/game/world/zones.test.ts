@@ -15,6 +15,8 @@ import {
   ZONES,
   ZONE_IDS,
   entryCamera,
+  pitchRange,
+  CAMERA_PITCH,
   isZoneId,
   portalApproach,
   portalAt,
@@ -92,6 +94,14 @@ describe('zones', () => {
     const oldCamZ = exit.z + Math.cos(exit.heading + Math.PI) * Math.cos(pitch) * distance
     expect(oldCamZ).toBeGreaterThan(HALL.minZ)
     expect(oldCamZ).toBeLessThan(HALL.maxZ)
+  })
+
+  it('殿內可仰望；出殿時負仰角不帶進庭院', () => {
+    expect(pitchRange('hall').min).toBeLessThan(0)
+    expect(pitchRange('courtyard').min).toBe(CAMERA_PITCH.min)
+    const exit = ZONES.hall.portals[0]!.spawn
+    expect(entryCamera('courtyard', exit, undefined, -0.3).pitch).toBe(CAMERA_PITCH.min)
+    expect(entryCamera('courtyard', exit, { yaw: 0, pitch: -0.3, distance: 10 }, 0.4).pitch).toBe(CAMERA_PITCH.min)
   })
 
   it('進殿：一律放在角色背後看向神龕，不還原', () => {

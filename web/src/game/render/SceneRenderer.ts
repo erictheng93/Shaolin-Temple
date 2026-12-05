@@ -44,9 +44,12 @@ export type CameraBounds ={ minX: number; maxX: number; minZ: number; maxZ: numb
 
 type P3 = { x: number; y: number; z: number }
 
+/** 室內鏡頭的最低高度（地板上方），仰望時鏡頭不會沉進地板。 */
+export const CAMERA_MIN_Y = 0.3
+
 /**
  * 把理想鏡頭位置 d 限制在室內範圍 b：水平方向沿焦點 f 到 d 的連線拉近（不穿牆），
- * 高度保持不變、只受天花板限制。靠牆時鏡頭因此變成較高的俯視角，而不是壓低到角色頭部。
+ * 高度保持不變、只受天花板與 `CAMERA_MIN_Y` 限制。靠牆時鏡頭因此變成較高的俯視角，而不是壓低到角色頭部。
  * 焦點本身應在範圍內。
  */
 export function clampCamera(f: P3, d: P3, b: CameraBounds): P3 {
@@ -58,7 +61,7 @@ export function clampCamera(f: P3, d: P3, b: CameraBounds): P3 {
   limit(f.x, d.x, b.minX, b.maxX)
   limit(f.z, d.z, b.minZ, b.maxZ)
   t = Math.max(0, t)
-  return { x: f.x + (d.x - f.x) * t, y: Math.min(d.y, b.maxY), z: f.z + (d.z - f.z) * t }
+  return { x: f.x + (d.x - f.x) * t, y: Math.max(CAMERA_MIN_Y, Math.min(d.y, b.maxY)), z: f.z + (d.z - f.z) * t }
 }
 
 export interface RendererCallbacks {
@@ -85,6 +88,9 @@ export class SceneRenderer {
   distance = 10
   minDistance = 5
   maxDistance = 20
+  /** 仰角範圍（弧度），由場景決定（`setCameraLimits`）。 */
+  minPitch = 0.25
+  maxPitch = 1.2
   /** 室內鏡頭範圍；鏡頭理想位置在範圍外時沿視線拉近，避免穿牆。 */
   cameraBounds: CameraBounds | null = null
   private focus = new THREE.Vector3()
@@ -197,8 +203,14 @@ export class SceneRenderer {
     this.sky.material.uniforms.rayleigh!.value = SKY_RAYLEIGH * (1 - 0.96 * night)
   }
 
-  /** 設定鏡頭距離範圍與室內邊界（切換場景時呼叫）。 */
-  setCameraLimits(limits: { distance: number; min: number; max: number }, bounds: CameraBounds | null): void {
+  /** 設定鏡頭距離與仰角範圍、室內邊界（切換場景時呼叫）。 */
+  setCameraLimits(
+    limits: { distance: number; min: number; max: number },
+    bounds: CameraBounds | null,
+    pitch: { min: number; max: number },
+  ): void {
+    this.minPitch = pitch.min
+    this.maxPitch = pitch.max
     this.minDistance = limits.min
     this.maxDistance = limits.max
     this.distance = limits.distance
@@ -281,7 +293,7 @@ export class SceneRenderer {
 
   rotate(dYaw: number, dPitch: number): void {
     this.yaw += dYaw
-    this.pitch = THREE.MathUtils.clamp(this.pitch + dPitch, 0.25, 1.2)
+    this.pitch = THREE.MathUtils.clamp(this.pitch + dPitch, this.minPitch, this.maxPitch)
   }
 
   render(): void {
