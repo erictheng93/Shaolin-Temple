@@ -66,7 +66,10 @@ const ja: Record<MessageKey, string> = {
   'action.bearShake': 'クマの身震い',
   'action.flashStep': '閃身歩',
   'action.jump': 'ジャンプ',
-  'stat.worship': 'お参り',
+  'action.struck': '落雷',
+  'toast.struck': '功徳がゼロで雷に打たれた。善行を積みましょう',
+  'stat.merit': '功徳',
+  'nameplate.merit': '功徳 {n}',
 
   'reason.prostrateInHall': '礼拝は本堂の座布団の上で行います',
   'reason.chantInHall': '読経は本堂の座布団の上で行います。まず本堂にお入りください',

@@ -39,6 +39,9 @@ const DUSK_SUN = new THREE.Color('#ff7a3c')
 /** 月光：暖色的主光配冷色的環境光。 */
 const NIGHT_SUN = new THREE.Color('#ffd49a')
 const NIGHT_SKY = new THREE.Color('#5c74b8')
+/** 暴雨：霧與天空往陰天的灰靠，太陽光色變灰。 */
+const STORM_FOG = new THREE.Color('#5a5f66')
+const STORM_SUN = new THREE.Color('#9aa0a8')
 
 export type CameraBounds ={ minX: number; maxX: number; minZ: number; maxZ: number; maxY: number }
 
@@ -103,6 +106,9 @@ export class SceneRenderer {
   private env: Environment = OUTDOOR_ENV
   private night = 0
   private glow = 0
+  private stormLevel = 0
+  private flash = 0
+  private stormFog = new THREE.Color()
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -164,7 +170,7 @@ export class SceneRenderer {
 
   setEnvironment(env: Environment): void {
     this.env = env
-    this.night = this.glow = 0 // 以下重設為白天的數值，下一次 setDaylight 再套上
+    this.night = this.glow = this.stormLevel = this.flash = 0 // 以下重設為白天、沒有暴雨的數值，下一次 setDaylight／setStorm 再套上
     this.sky.material.uniforms.rayleigh!.value = SKY_RAYLEIGH
     this.sky.visible = env.outdoor !== null
     this.scene.environment = env.outdoor ? (this.skyEnv?.texture ?? this.bakeSkyEnvironment()) : null
@@ -190,17 +196,42 @@ export class SceneRenderer {
    * 可以每幀呼叫，數值沒變就不做事。
    */
   setDaylight(night: number, glow: number): void {
-    const env = this.env
-    if (!env.outdoor || (night === this.night && glow === this.glow)) return
+    if (!this.env.outdoor || (night === this.night && glow === this.glow)) return
     this.night = night
     this.glow = glow
-    this.renderer.toneMappingExposure = env.outdoor.exposure * nightExposure(night)
-    this.sun.color.set(env.sun.color).lerp(DUSK_SUN, glow * 0.6).lerp(NIGHT_SUN, night)
+    this.applyLight()
+  }
+
+  /**
+   * 暴雨（core/weather.ts）：乘在 setDaylight 的結果上（夜裡的暴雨更暗）。level 0～1：曝光 ×(1 − 0.55·level)、
+   * 霧往灰色靠並拉近、天空的 rayleigh ×(1 − 0.7·level)、太陽光色變灰；flash 0～1 是閃電的閃白（曝光瞬間 ×(1 + 2·flash)）。
+   * 只在戶外；室內不受影響。可以每幀呼叫，數值沒變就不做事。
+   */
+  setStorm(level: number, flash: number): void {
+    if (!this.env.outdoor || (level === this.stormLevel && flash === this.flash)) return
+    this.stormLevel = level
+    this.flash = flash
+    this.applyLight()
+  }
+
+  /** 依目前的夜色、晨昏、暴雨與閃白重算戶外的曝光、光色、霧與天空。 */
+  private applyLight(): void {
+    const env = this.env
+    if (!env.outdoor) return
+    const { night, glow, stormLevel: storm, flash } = this
+    this.renderer.toneMappingExposure = env.outdoor.exposure * nightExposure(night) * (1 - 0.55 * storm) * (1 + 2 * flash)
+    this.sun.color.set(env.sun.color).lerp(DUSK_SUN, glow * 0.6).lerp(NIGHT_SUN, night).lerp(STORM_SUN, storm * 0.7)
     this.sun.intensity = env.sun.intensity * (1 - 0.45 * night)
     this.hemi.color.set(env.hemi.sky).lerp(NIGHT_SKY, night)
     // 天空與霧不吃燈光：霧直接換色，天空把大氣散射降到幾乎沒有（只剩「月亮」周圍的光暈）
-    this.scene.fog?.color.set(env.background).lerp(NIGHT_FOG, night)
-    this.sky.material.uniforms.rayleigh!.value = SKY_RAYLEIGH * (1 - 0.96 * night)
+    const fog = this.scene.fog
+    if (fog instanceof THREE.Fog && env.fog) {
+      // 夜裡的暴雨霧色也跟著暗（灰色乘上夜色的曝光）
+      fog.color.set(env.background).lerp(NIGHT_FOG, night).lerp(this.stormFog.copy(STORM_FOG).multiplyScalar(nightExposure(night)), storm * 0.85)
+      fog.near = env.fog.near * (1 - 0.5 * storm)
+      fog.far = env.fog.far * (1 - 0.45 * storm)
+    }
+    this.sky.material.uniforms.rayleigh!.value = SKY_RAYLEIGH * (1 - 0.96 * night) * (1 - 0.7 * storm)
   }
 
   /** 設定鏡頭距離與仰角範圍、室內邊界（切換場景時呼叫）。 */

@@ -149,6 +149,7 @@ describe('走向定點與就位等候（ApproachFlow）', () => {
     ['伺服器位置糾正', 'correction'],
     ['騎車', 'ride'],
     ['被人擋住走不動', 'blocked'],
+    ['被雷劈', 'struck'],
   ]
 
   it('causes 涵蓋 APPROACH_CANCELS 的每一個原因（新增原因時這裡要補）', () => {

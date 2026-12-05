@@ -211,7 +211,7 @@ impl Client {
 
 async fn connect(room: &RoomTx) -> Client {
     let (out, rx) = mpsc::channel(2048);
-    let who = super::join(room, "測試", AuthKind::Guest, 0, out)
+    let who = super::join(room, "測試", AuthKind::Guest, 0, 0, out)
         .await
         .unwrap();
     Client::from_welcome(room, who, rx)
@@ -232,6 +232,7 @@ async fn resume_with_cars(room: &RoomTx, token: &str) -> Option<(Client, Vec<Car
         name: "測試".into(),
         auth: AuthKind::Guest,
         outfit: None,
+        merit: None,
         outbound,
         reply,
     })
@@ -283,7 +284,7 @@ fn find_car_msg(msgs: &[ServerMessage]) -> Option<CarMsg> {
 
 async fn connect_with_welcome(room: &RoomTx) -> (Client, Vec<PlayerSnapshot>) {
     let (out, mut rx) = mpsc::channel(2048);
-    let who = super::join(room, "測試", AuthKind::Guest, 0, out)
+    let who = super::join(room, "測試", AuthKind::Guest, 0, 0, out)
         .await
         .unwrap();
     let ServerMessage::Welcome {
@@ -933,7 +934,9 @@ async fn dormant_room_does_not_tick_physics() {
     // 生車並騎乘
     let now = Instant::now();
     let (tx, _rx) = mpsc::channel(64);
-    let who = room.join("p1".into(), AuthKind::Guest, 0, tx, now).unwrap();
+    let who = room
+        .join("p1".into(), AuthKind::Guest, 0, 0, tx, now)
+        .unwrap();
     let p = room.players.get_mut(&who.id).unwrap();
     p.x = -11.0;
     p.z = 11.5;
@@ -1252,7 +1255,7 @@ fn room_with_rider_at_bay0() -> (Room, Who, u8, Instant, Outbound) {
     let now = Instant::now();
     let (tx, rx) = mpsc::channel(4096);
     let rider = room
-        .join("rider".into(), AuthKind::Guest, 0, tx, now)
+        .join("rider".into(), AuthKind::Guest, 0, 0, tx, now)
         .unwrap();
     let p = room.players.get_mut(&rider.id).unwrap();
     (p.x, p.z) = (-11.0, 11.5);
@@ -1265,7 +1268,7 @@ fn room_with_rider_at_bay0() -> (Room, Who, u8, Instant, Outbound) {
 fn add_walker(room: &mut Room, x: f64, z: f64, now: Instant) -> (Who, Outbound) {
     let (tx, rx) = mpsc::channel(4096);
     let who = room
-        .join("walker".into(), AuthKind::Guest, 0, tx, now)
+        .join("walker".into(), AuthKind::Guest, 0, 0, tx, now)
         .unwrap();
     let p = room.players.get_mut(&who.id).unwrap();
     (p.x, p.z) = (x, z);
@@ -1611,7 +1614,7 @@ fn dismount_falls_back_to_the_car_position_when_all_sides_are_blocked() {
     let (tx, _rx) = mpsc::channel(2048);
     let now = Instant::now();
     let who = room
-        .join("blocked".into(), AuthKind::Guest, 0, tx, now)
+        .join("blocked".into(), AuthKind::Guest, 0, 0, tx, now)
         .expect("join");
 
     let c = room.vehicles.spawn(100.0, 100.0, 0.0).expect("spawn car");
@@ -1682,7 +1685,7 @@ fn walker_can_push_a_sleeping_empty_car() {
     let (tx, _rx) = mpsc::channel(2048);
     let now = Instant::now();
     let who = room
-        .join("walker".into(), AuthKind::Guest, 0, tx, now)
+        .join("walker".into(), AuthKind::Guest, 0, 0, tx, now)
         .expect("join");
 
     let c = room.vehicles.spawn(-12.0, 7.5, 0.0).expect("spawn car");
@@ -2076,7 +2079,7 @@ fn claim_assigns_a_random_kind_and_never_exceeds_stock() {
     for i in 0..=total {
         let (tx, mut rx) = mpsc::channel(8192);
         let who = room
-            .join(format!("p{i}"), AuthKind::Guest, 0, tx, now)
+            .join(format!("p{i}"), AuthKind::Guest, 0, 0, tx, now)
             .unwrap();
         let pl = room.players.get_mut(&who.id).unwrap();
         (pl.x, pl.z) = (-11.0, 9.25);
@@ -2221,7 +2224,9 @@ fn car_dismounted_while_moving_falls_asleep() {
     let now = Instant::now();
     let mut room = Room::new(1, cfg(), Arc::new(Metrics::default()));
     let (tx, _rx) = mpsc::channel(256);
-    let who = room.join("A".into(), AuthKind::Guest, 0, tx, now).unwrap();
+    let who = room
+        .join("A".into(), AuthKind::Guest, 0, 0, tx, now)
+        .unwrap();
     let counter = &params().booth.counter;
     {
         let p = room.live(&who).unwrap();

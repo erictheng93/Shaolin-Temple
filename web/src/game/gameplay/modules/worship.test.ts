@@ -10,6 +10,13 @@ afterEach(() => {
 })
 
 describe('worship 模組', () => {
+  it('伺服器確認後各自加功德，不再有 worship.count 計數', () => {
+    const { actions, merits, stats } = setup()
+    for (const id of ['bow', 'prostrate', 'chant', 'incense', 'bell']) actions.get(id)!.onConfirmed!()
+    expect(merits).toEqual(['bow', 'prostrate', 'chant', 'incense', 'bell'])
+    expect(stats.has('worship.count')).toBe(false)
+  })
+
   it('註冊合十、跪拜、誦經（與不顯示的起身）、上香、敲鐘；uninstall 清除全部註冊', () => {
     const { anim, actions, sfx, uninstall } = setup()
     expect(actions.list().map((a) => a.id)).toEqual(['bow', 'prostrate', 'chant', 'chant_end', 'incense', 'bell'])

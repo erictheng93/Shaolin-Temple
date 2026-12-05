@@ -45,6 +45,9 @@ pub enum ClientMessage {
         /// 衣裝編號。缺少或無效（非整數、超出範圍）一律當作 0，見 [`parse_outfit`]。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         outfit: Option<Value>,
+        /// 功德值（斷線恢復時帶回本機帳本）。缺少或無效一律當作 0，見 [`parse_merit`]。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        merit: Option<Value>,
         /// 登入後取得的 session 權杖；缺少或驗證不過都當訪客，不拒絕連線。
         #[serde(skip_serializing_if = "Option::is_none")]
         session: Option<String>,
@@ -89,6 +92,10 @@ pub enum ClientMessage {
     /// 更換衣裝。值不在範圍內時伺服器直接丟棄（見 [`parse_outfit`]）。
     Outfit {
         outfit: Value,
+    },
+    /// 更新功德值（本機帳本的結果）。無效值（非整數、負數、超過 [`MERIT_MAX`]）直接丟棄。
+    Merit {
+        merit: Value,
     },
     /// 領車：車種由伺服器依權重隨機分配，訊息不帶欄位。
     Claim,
@@ -154,6 +161,21 @@ pub fn parse_outfit(value: &Value) -> Option<u8> {
         .map(|v| v as u8)
 }
 
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
+
+/// 功德值上限。與前端 `protocol.ts` 的 `MERIT_MAX` 相同，由固定資料鎖住。
+pub const MERIT_MAX: u32 = 999_999;
+
+/// 功德值驗證：必須是 `0..=MERIT_MAX` 內的整數（JSON 數字），否則回 `None`。
+pub fn parse_merit(value: &Value) -> Option<u32> {
+    value
+        .as_u64()
+        .filter(|v| *v <= u64::from(MERIT_MAX))
+        .map(|v| v as u32)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerAction {
@@ -181,6 +203,9 @@ pub struct PlayerSnapshot {
     pub team: u8,
     #[serde(default)]
     pub hold: u8,
+    /// 功德值（0～[`MERIT_MAX`]）。0 時省略（前端視缺少為 0）。`welcome` 一律不帶，改由之後的 `merit` 訊息補送。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub merit: u32,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
@@ -386,6 +411,11 @@ pub enum ServerMessage {
         id: String,
         outfit: u8,
     },
+    /// 某玩家的功德值變動。廣播給同房所有在線玩家（不分場景、含本人）。
+    Merit {
+        id: String,
+        merit: u32,
+    },
     /// 玩家改名（含斷線恢復時帶了新名字）：送給同房所有人（含本人、不分場景），`name` 是清理後的結果。
     Name {
         id: String,
@@ -551,6 +581,7 @@ impl ClientMessage {
             Self::Arena { layout } => *layout < ARENA_LAYOUT_COUNT,
             Self::Team { team } => *team < TEAM_COUNT,
             Self::Claim | Self::Drive { .. } | Self::Fair { .. } | Self::Match { .. } => true,
+            Self::Merit { merit } => parse_merit(merit).is_some(),
             Self::Move { .. } | Self::Stop { .. } | Self::Ping { .. } | Self::Outfit { .. } => true,
         }
     }
@@ -1188,6 +1219,31 @@ mod tests {
         ] {
             assert_eq!(parse_outfit(&bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn merit_validation() {
+        use serde_json::json;
+        assert_eq!(parse_merit(&json!(0)), Some(0));
+        assert_eq!(parse_merit(&json!(MERIT_MAX)), Some(MERIT_MAX));
+        for bad in [
+            json!(MERIT_MAX + 1),
+            json!(-1),
+            json!(1.5),
+            json!("3"),
+            json!(null),
+            json!(true),
+            json!(1e30),
+        ] {
+            assert_eq!(parse_merit(&bad), None, "{bad}");
+        }
+        assert!(!ClientMessage::Merit { merit: json!(-1) }.within_limits());
+        assert!(
+            ClientMessage::Merit {
+                merit: json!(MERIT_MAX)
+            }
+            .within_limits()
+        );
     }
 
     #[test]

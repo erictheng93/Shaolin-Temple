@@ -3,6 +3,7 @@ import { AnimationSystem, createAnimState, type AnimState } from '../anim/Animat
 import { AvatarFactory, type Avatar } from '../render/AvatarFactory'
 import type { PlayerSnapshot } from '../net/protocol'
 import { canHoldBroom } from '../render/toolShed'
+import { sootLevel } from '../render/Lightning'
 import { SPAWN } from './layout'
 import { DEFAULT_OUTFIT, normalizeOutfit } from './outfits'
 import { REMOTE_MOVE_TIMEOUT_MS, REMOTE_SNAP_DISTANCE, sampleBetween, stepDuration, type Sample } from './interp'
@@ -71,6 +72,8 @@ export class Players {
   /** 本機玩家所在場景；只顯示同場景的遠端玩家。 */
   localZone = 'courtyard'
   private npcs: Array<{ avatar: Avatar; anim: ReturnType<typeof createAnimState>; zone: string }> = []
+  /** 被雷劈而焦黑的角色：焦黑到何時（performance.now 毫秒），每幀由 sootLevel 算出深淺，恢復後移除。 */
+  private soot = new Map<Avatar, number>()
   /** 復用篩選陣列，避免 cull() 每半秒分配新陣列。 */
   private cullList: RemotePlayer[] = []
 
@@ -129,6 +132,7 @@ export class Players {
       }
       if (p.team !== undefined) this.setTeam(p.id, p.team)
       if (p.hold !== undefined) this.setHold(p.id, p.hold)
+      this.setMerit(p.id, p.merit ?? 0)
       this.rename(p.id, p.name)
       this.snapTo(existing, p.x, p.z, p.heading, now)
       return existing
@@ -158,6 +162,7 @@ export class Players {
     }
     this.remotes.set(p.id, r)
     this.byN.set(p.n, r)
+    this.setMerit(p.id, p.merit ?? 0)
     if (p.team !== undefined) this.setTeam(p.id, p.team)
     if (p.hold !== undefined) this.setHold(p.id, p.hold)
     this.cullTimer = CULL_INTERVAL_S // 下一幀重新計算可見性
@@ -177,12 +182,16 @@ export class Players {
     const r = this.remotes.get(id)
     if (!r) return
     r.avatar.dispose()
+    this.soot.delete(r.avatar)
     this.remotes.delete(id)
     if (this.byN.get(r.n) === r) this.byN.delete(r.n)
   }
 
   clearRemotes(): void {
-    for (const r of this.remotes.values()) r.avatar.dispose()
+    for (const r of this.remotes.values()) {
+      r.avatar.dispose()
+      this.soot.delete(r.avatar)
+    }
     this.remotes.clear()
     this.byN.clear()
   }
@@ -315,6 +324,18 @@ export class Players {
     return true
   }
 
+  /** 設定頭上名牌的功德（playerId 為 null 是本機玩家，找不到的遠端玩家忽略）。 */
+  setMerit(playerId: string | null, merit: number): void {
+    const p = playerId === null ? this.local : this.remotes.get(playerId)
+    p?.avatar.setMerit(merit)
+  }
+
+  /** 語言切換：全部名牌重畫（第二行的文字隨語言變）。 */
+  refreshLabels(): void {
+    this.local.avatar.refreshLabel()
+    for (const r of this.remotes.values()) r.avatar.refreshLabel()
+  }
+
   /** 設定隊伍（0 觀戰、1 龍隊、2 虎隊；playerId 為 null 是本機玩家）：衣服換成隊伍顏色。不認得的值當觀戰。回傳是否改變。 */
   setTeam(playerId: string | null, team: number): boolean {
     const p = playerId === null ? this.local : this.remotes.get(playerId)
@@ -337,6 +358,12 @@ export class Players {
     return true
   }
 
+  /** 被雷劈：焦黑到 until（performance.now 毫秒），最後 2 秒漸漸恢復（playerId 為 null 是本機玩家，找不到的遠端玩家忽略）。 */
+  setSoot(playerId: string | null, until: number): void {
+    const p = playerId === null ? this.local : this.remotes.get(playerId)
+    if (p) this.soot.set(p.avatar, until)
+  }
+
   /** 伺服器廣播的遠端玩家衣裝。只作用於遠端玩家：本機玩家（含自己的回音）與未知 id 都忽略。回傳是否有改變。 */
   setRemoteOutfit(playerId: string, outfit: number): boolean {
     return this.remotes.has(playerId) && this.setOutfit(playerId, outfit)
@@ -350,6 +377,11 @@ export class Players {
     riderLookup?: (playerId: string) => { x: number; z: number; heading: number } | null,
   ): boolean {
     let active = false
+    for (const [avatar, until] of this.soot) {
+      avatar.setSoot(sootLevel(until, now))
+      if (now >= until) this.soot.delete(avatar)
+      else active = true
+    }
     for (const r of this.remotes.values()) {
       const car = riderLookup?.(r.id)
       if (car) {

@@ -17,10 +17,10 @@ use std::{
 };
 
 /// 伺服器訊息種類，順序對應 `kind_index`。
-const KINDS: [&str; 27] = [
+const KINDS: [&str; 28] = [
     "welcome", "join", "leave", "move", "moves", "sync", "action", "ack", "zone", "pong", "error",
     "chat", "outfit", "name", "car", "carGone", "knock", "cars", "fair", "arena", "match", "score",
-    "team", "balls", "hold", "round", "broom",
+    "team", "balls", "hold", "round", "broom", "merit",
 ];
 fn kind_index(message: &ServerMessage) -> usize {
     match message {
@@ -51,6 +51,7 @@ fn kind_index(message: &ServerMessage) -> usize {
         ServerMessage::Hold { .. } => 24,
         ServerMessage::Broom { .. } => 26,
         ServerMessage::Round { .. } => 25,
+        ServerMessage::Merit { .. } => 27,
     }
 }
 

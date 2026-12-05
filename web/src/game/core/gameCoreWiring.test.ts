@@ -41,6 +41,30 @@ describe('GameCore 的接線（原始碼檢查）', () => {
     )
   })
 
+  it('玩法 API 的 trigger（雷擊）：開車、切換場景中或冷卻中不做事；先取消走向定點、interruptLocal（誦經先送 chant_end）再 beginAction', () => {
+    const api = code.slice(code.indexOf('private installGameplay()'), code.indexOf('for (const mod of gameplayModules)'))
+    expect(api).toMatch(/trigger:\s*\(actionId\)\s*=>\s*this\.triggerAction\(actionId\)/)
+    const body = code.slice(code.indexOf('private triggerAction('), code.indexOf('private offlineSportAction('))
+    expect(body).toMatch(/this\.vehicles\.riding !== null/)
+    expect(body).toMatch(/this\.fading/)
+    const cancel = body.indexOf("this.approach.cancel('struck')")
+    // 冷卻檢查在清任何狀態之前
+    const cooldown = body.indexOf('this.actions.cooldownLeft(actionId, performance.now()) > 0) return')
+    expect(cooldown).toBeGreaterThan(0)
+    expect(cancel).toBeGreaterThan(cooldown)
+    const interrupt = body.indexOf('this.interruptLocal()')
+    const begin = body.indexOf('this.beginAction(actionId, null)')
+    expect(cancel).toBeGreaterThan(0)
+    expect(interrupt).toBeGreaterThan(cancel)
+    expect(begin).toBeGreaterThan(interrupt)
+  })
+
+  it('雷擊效果進行中保持全幀率；戶外看得到雨時 frameCap 帶 raining（不降到久放的 10 FPS）', () => {
+    expect(code).toMatch(/if \(lightningActive\) this\.lastInputAt = now/)
+    const cap = code.slice(code.indexOf('const fps = frameCap({'), code.indexOf('const minInterval'))
+    expect(cap).toMatch(/raining: this\.rain\.active/)
+  })
+
   it('掃帚的 E 鍵順序、挑選收件人與 broom 訊息委派給 core/broom', () => {
     expect(code).toMatch(/import\s*\{\s*applyBroomMessage,\s*broomInteract,\s*pickBroomRecipient\s*\}\s*from\s*'\.\/core\/broom'/)
     const interact = code.slice(code.indexOf('private interact()'), code.indexOf('private canGarden()'))

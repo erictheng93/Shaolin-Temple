@@ -82,4 +82,28 @@ describe('SceneRenderer 日夜重設', () => {
     renderer.setEnvironment(OUTDOOR_ENV)
     expect(bakes).toEqual([day, day])
   })
+
+  it('暴雨乘在日夜上：曝光、天空變暗、霧拉近；閃白提亮；殿內不受影響；換環境後重設', () => {
+    const { renderer, rayleigh } = makeRenderer()
+    const gl = renderer.renderer
+    const fog = () => renderer.scene.fog as import('three').Fog
+    const day = gl.toneMappingExposure
+    const dayFar = fog().far
+    renderer.setDaylight(0.5, 0)
+    const dusk = gl.toneMappingExposure
+    const duskSky = rayleigh()
+    renderer.setStorm(1, 0)
+    expect(gl.toneMappingExposure).toBeCloseTo(dusk * 0.45)
+    expect(rayleigh()).toBeCloseTo(duskSky * 0.3)
+    expect(fog().far).toBeLessThan(dayFar)
+    renderer.setStorm(1, 1)
+    expect(gl.toneMappingExposure).toBeCloseTo(dusk * 0.45 * 3)
+    renderer.setEnvironment(HALL_ENV)
+    const hall = gl.toneMappingExposure
+    renderer.setStorm(0.5, 1)
+    expect(gl.toneMappingExposure).toBe(hall)
+    renderer.setEnvironment(OUTDOOR_ENV)
+    expect(gl.toneMappingExposure).toBe(day)
+    expect(fog().far).toBe(dayFar)
+  })
 })

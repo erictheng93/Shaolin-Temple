@@ -11,6 +11,7 @@ import { decideRename, isRenamePending } from './core/rename'
 import { ADAPTIVE_LEVELS, AdaptiveQuality } from './core/AdaptiveQuality'
 import { ApproachFlow } from './core/approachFlow'
 import { retimePlayerAction } from './core/retime'
+import { MeritLedger, shouldApplyMeritEcho } from './core/merit'
 import { applyBroomMessage, broomInteract, pickBroomRecipient } from './core/broom'
 import { freezeForZoneFade } from './core/zoneTransition'
 import { effectivePreset, readDeviceInfo, readNetworkInfo, resolveQuality, saveSettings, type QualityLevel, type QualityPreset, type Settings } from './core/settings'
@@ -35,7 +36,11 @@ import { DIZZY_MS } from './gameplay/modules/dodgeball'
 import { ARENA_LAYOUTS, normalizeArenaLayout } from './world/arena'
 import { SPORT_ACTIONS } from './world/sports/match'
 import { HALL_ENV, OUTDOOR_ENV, SceneRenderer } from './render/SceneRenderer'
-import { DAY_MS, skyClock } from './core/skyClock'
+import { DAY_MS, nightExposure, skyClock } from './core/skyClock'
+import { doubleFlash, flashIntensity, flashesBetween, storm, thunderDelayMs } from './core/weather'
+import { Rain } from './render/Rain'
+import { Lightning, SOOT_MS } from './render/Lightning'
+import { BELL_HALL_LOWPASS_HZ } from './world/bell'
 import { buildTempleScene, type TempleScene } from './render/TempleScene'
 import { canHoldBroom, poseHeldBroom } from './render/toolShed'
 import { TOOL_SHED_ENTRANCE } from './world/layout'
@@ -48,6 +53,7 @@ import { handleKnock, type KnockFlight } from './vehicles/knock'
 import { resolveCollisions, stepMover, type MoveConfig } from './world/movement'
 import { findPath, type Point } from './world/pathfind'
 import { normalizeOutfit } from './world/outfits'
+import { isKnockDriver } from './world/merit'
 import { Players } from './world/Players'
 import type { SpotContext } from './world/worship'
 import { CENSERS, ZONES, entryCamera, isZoneId, pitchRange, portalApproach, portalAt, portalForTap, type CameraPose, type Portal, type Pose, type ZoneId } from './world/zones'
@@ -199,6 +205,19 @@ const SKY_DEBUG = import.meta.env.DEV && new URLSearchParams(location.search).ha
   ? Number(new URLSearchParams(location.search).get('sky')) * DAY_MS
   : null
 
+/** 開發用：網址加 ?storm=<0～1> 固定暴雨強度（?storm=1 強制暴雨，遠處閃電整天都有）。 */
+const STORM_DEBUG = import.meta.env.DEV && new URLSearchParams(location.search).has('storm')
+  ? Math.min(1, Math.max(0, Number(new URLSearchParams(location.search).get('storm')) || 0))
+  : null
+
+/** 雨絲數量上限（暴雨強度 1 時）：依畫質；動態畫質降級時再減半。 */
+const RAIN_CAP: Record<QualityLevel, number> = { low: 400, medium: 900, high: 1800 }
+/** 自己被劈時鏡頭震動的時間。 */
+const STRUCK_SHAKE_MS = 300
+/** 遠雷的音量；殿內的再乘 THUNDER_HALL_GAIN 並低通（同殿內鐘聲）。 */
+const THUNDER_FAR_GAIN = 0.55
+const THUNDER_HALL_GAIN = 0.6
+
 const moveConfigFor = (zone: ZoneId): MoveConfig => ({ speed: MOVE_SPEED, bounds: ZONES[zone].bounds, obstacles: ZONES[zone].obstacles })
 
 /**
@@ -273,6 +292,21 @@ export class GameCore {
   private incense: IncenseSystem
   /** 鐘亭的撞木（只在庭院顯示）。 */
   private striker: BellStriker
+  /** 暴雨的雨絲（只在戶外場景，沒雨時不在場景裡）。 */
+  private rain: Rain
+  /** 雷擊的閃電本體與頭頂黑煙。 */
+  private lightning: Lightning
+  /** 目前的暴雨強度（core/weather.ts，或開發用的 ?storm=）。 */
+  private stormLevel = 0
+  /** 最近一次（看得到的）雷擊開始的時刻（performance.now 毫秒），閃白用。 */
+  private strikeFlashAt = -Infinity
+  private readonly strikeView = new THREE.Vector3()
+  /** 自己被劈時鏡頭震動到何時（performance.now 毫秒）。 */
+  private shakeUntil = 0
+  /** 遠處閃電已經排過雷聲的時刻（伺服器時間），下一幀從這裡接著找。 */
+  private flashScanAt = 0
+  /** 動態畫質的等級下限（adaptiveFloor 的快取）：等級高於它表示已降級，雨絲減半。 */
+  private adaptiveMin = 0
   /** 演武場比賽的球（Sports 決定畫什麼）。 */
   private ballMesh: BallMesh
   /** 比賽的場邊器材（羽球的球拍架與一籃羽毛球；Sports 決定畫什麼）。 */
@@ -289,6 +323,8 @@ export class GameCore {
   private players: Players
   private input: InputController
   private net: NetworkClient
+  /** 本機功德帳本（localStorage）；本機為準，伺服器只負責轉送給其他人看。 */
+  private merit = new MeritLedger()
   private audio = new AudioManager()
   private actions = new ActionRegistry()
   /**
@@ -396,6 +432,7 @@ export class GameCore {
     // 自動畫質且為觸控裝置：固定從等級 1 起、最高也只到等級 1。幀率有上限時「順暢」量不出 GPU 餘裕，升到完整解析度只是多發熱。
     const floor = this.adaptiveFloor(opts.settings)
     this.adaptive = new AdaptiveQuality(floor, floor)
+    this.adaptiveMin = floor
     const preset = this.assetPreset()
     this.preset = preset
 
@@ -426,6 +463,8 @@ export class GameCore {
     this.renderer.scene.add(this.temple.root)
     this.incense = new IncenseSystem(this.renderer.scene, this.tracker, CENSERS)
     this.striker = new BellStriker(this.renderer.scene, this.tracker)
+    this.rain = new Rain(this.renderer.scene, this.tracker)
+    this.lightning = new Lightning(this.renderer.scene, this.tracker)
     this.ballMesh = new BallMesh(this.renderer.scene, this.tracker)
     this.sportsProps = new SportsProps(this.renderer.scene, this.tracker)
 
@@ -480,7 +519,7 @@ export class GameCore {
 
     this.watchBattery()
 
-    this.net = new NetworkClient({ url: opts.wsUrl, name: '', outfit: this.players.local.outfit })
+    this.net = new NetworkClient({ url: opts.wsUrl, name: '', outfit: this.players.local.outfit, merit: this.merit.value })
     this.sports = new Sports({
       online: this.net.enabled,
       now: () => performance.now(),
@@ -544,6 +583,19 @@ export class GameCore {
     this.audio.setVolumes(this.volumes())
     this.uninstallers.push(this.anim.registerClip('sweep', poseHeldBroom))
     this.installGameplay()
+    // 功德：頭上名牌、HUD 與伺服器都跟著帳本；啟動時先套用保存的值
+    const showMerit = (v: number) => {
+      this.players.setMerit(null, v)
+      this.setStatValue('merit', 'stat.merit', v)
+    }
+    showMerit(this.merit.value)
+    this.uninstallers.push(
+      this.merit.onChange((v) => {
+        showMerit(v)
+        this.net.setMerit(v)
+        this.wake()
+      }),
+    )
     this.actions.subscribe(() => this.pushUi(true))
 
     document.addEventListener('visibilitychange', this.onVisibility)
@@ -903,6 +955,52 @@ export class GameCore {
     })
   }
 
+  /**
+   * 玩法以程式觸發動作（GameplayApi.trigger，包含 hidden 的動作，例如被雷劈的 struck）：開車中、場景切換中、被車撞飛中或該動作還在冷卻時不做事。
+   * 先取消走向定點與就位等候、提前結束可結束的鎖定動作（誦經先送出 endAction，別人的畫面才不會留著跪坐），
+   * 清掉其他鎖定與尋路（同被車撞飛），再照一般路徑開始（冷卻、動畫、送出與 ack）。
+   */
+  private triggerAction(actionId: string): void {
+    if (this.vehicles.riding !== null || this.fading || this.knockFlight !== null) return
+    if (!this.actions.get(actionId)) return
+    // 還在冷卻中就什麼都不動（不要先清掉走向定點、鎖定與尋路，結果 beginAction 又不做事）
+    if (this.actions.cooldownLeft(actionId, performance.now()) > 0) return
+    this.approach.cancel('struck')
+    this.cancelSweep()
+    this.interruptLocal()
+    const local = this.players.local
+    this.path = []
+    local.mover.target = null
+    this.marker.visible = false
+    this.lockedAction = null
+    local.lockedUntil = 0
+    local.anim.clip = null
+    this.beginAction(actionId, null)
+  }
+
+  /** 在玩家身上畫雷擊（GameplayApi.scene.lightning）：閃電、閃白、頭頂冒煙與焦黑；自己被劈時鏡頭震動。 */
+  private strikeLightning(playerId: string, startedAt: number): void {
+    const self = playerId === 'local' || playerId === this.selfId
+    const r = self ? null : this.players.remotes.get(playerId)
+    if (!self && (!r || r.zone !== this.zone)) return
+    const x = r ? r.x : this.players.local.mover.x
+    const z = r ? r.z : this.players.local.mover.z
+    // 最後一段從鏡頭的左邊或右邊斜打進頭頂，不從名牌正後方或正前方落下
+    const view = this.renderer.camera.getWorldDirection(this.strikeView)
+    this.lightning.strike(self ? 'local' : playerId, x, z, startedAt, this.zone, Math.atan2(view.x, -view.z))
+    this.players.setSoot(self ? null : playerId, startedAt + SOOT_MS)
+    this.strikeFlashAt = startedAt
+    if (self) this.shakeUntil = startedAt + STRUCK_SHAKE_MS
+    this.wake()
+  }
+
+  /** 雷擊黑煙跟著的位置：自己（'local'）或同場景、畫得出來的遠端玩家（畫面上的位置）。 */
+  private lightningTarget(key: string): { x: number; z: number } | null {
+    if (key === 'local') return this.players.local.mover
+    const r = this.players.remotes.get(key)
+    return r && r.zone === this.zone && r.avatar.root.visible ? r : null
+  }
+
   private offlineSportAction(id: string, data: Record<string, unknown> | undefined): { ok: boolean; reason?: string } {
     const dir = typeof data?.dir === 'number' ? data.dir : this.players.local.mover.heading
     const reason = this.sports.offlineAction(id, dir)
@@ -971,7 +1069,8 @@ export class GameCore {
   applySettings(settings: Settings): void {
     // 等級相同但 auto ↔ 手動切換時，網路降級與否會變（例如 auto 的 high 因 3G 降到 512 貼圖，改選手動 high），也要更新預設。
     const settingChanged = settings.quality !== this.settings.quality
-    if (settings.locale !== this.settings.locale) this.boothNpc.setName(t('ride.npcName'))
+    const prevLocale = this.settings.locale
+    if (settings.locale !== prevLocale) this.boothNpc.setName(t('ride.npcName'))
     this.settings = settings
     const q = resolveQuality(settings.quality)
     if (q !== this.quality || settingChanged) {
@@ -981,12 +1080,14 @@ export class GameCore {
       this.players.maxVisible = this.maxVisibleFor(q)
     }
     // 自動 ↔ 手動切換時動態畫質的下限也要跟著變；下限拉高時等級被推上去，同步解析度與完整模型範圍。
-    if (settingChanged && this.adaptive.setMinLevel(this.adaptiveFloor(settings))) {
+    if (settingChanged) this.adaptiveMin = this.adaptiveFloor(settings)
+    if (settingChanged && this.adaptive.setMinLevel(this.adaptiveMin)) {
       const level = ADAPTIVE_LEVELS[this.adaptive.level]!
       this.renderer.setResolutionScale(level.resolution)
       this.players.nearRadius = level.nearRadius
     }
     this.audio.setVolumes(this.volumes())
+    if (settings.locale !== prevLocale) this.players.refreshLabels()
     // 設定面板的衣裝選擇也可能經由這裡進來（App 的 settings 與 UiState.outfit 同步）
     if (settings.outfit !== this.players.local.outfit) this.setOutfit(settings.outfit)
     this.wake()
@@ -1007,6 +1108,8 @@ export class GameCore {
     this.input.dispose()
     this.incense.dispose()
     this.striker.dispose()
+    this.rain.dispose()
+    this.lightning.dispose()
     this.ballMesh.dispose()
     this.sportsProps.dispose()
     this.vehicles.dispose()
@@ -1071,6 +1174,7 @@ export class GameCore {
       idleMs: time - this.lastInputAt,
       lowBattery: this.lowBattery,
       touch: this.isTouch,
+      raining: this.rain.active,
     })
     const minInterval = 1000 / fps - 1
     if (!this.dirty && time - this.lastRender < minInterval) {
@@ -1273,12 +1377,25 @@ export class GameCore {
     this.temple.setSky(sky.season, sky.night)
     this.arena?.setSeason(sky.season)
     this.audio.setNight(sky.night > 0.5)
+    const outdoor = !this.zoneViews[this.zone].indoor
+    this.updateStorm(now, outdoor, sky.night)
     if (this.zone === 'hall') this.hall?.update(t, dt)
     else if (this.zone === 'courtyard') this.temple.update(t, dt)
     // 殿內越靠近神龕（z 從 1 到 -3.5），鏡頭注視點越往上抬，像抬頭仰望神像。
     const lookUp = this.zone === 'hall' ? Math.min(1, Math.max(0, (1 - local.mover.z) / 4.5)) : 0
     const cameraMoving = this.renderer.follow(local.mover.x, local.mover.z, dt, this.snapCamera, 1.1 + lookUp * 1.6)
     this.snapCamera = false
+    if (now < this.shakeUntil) {
+      // 被劈的鏡頭震動：每幀亂推一下，下一幀 follow 會把它拉回來
+      const a = 0.14 * Math.min(1, (this.shakeUntil - now) / STRUCK_SHAKE_MS)
+      this.renderer.camera.position.x += (Math.random() - 0.5) * 2 * a
+      this.renderer.camera.position.y += (Math.random() - 0.5) * 2 * a
+      this.renderer.camera.position.z += (Math.random() - 0.5) * 2 * a
+    }
+    this.rain.update(t, this.renderer.camera)
+    const lightningActive = this.lightning.update(now, this.zone, (key) => this.lightningTarget(key))
+    // 雷擊效果（閃兩下、閃白、震動、觸電抖動）都很短：進行中照「有操作」處理，不降到閒置幀率
+    if (lightningActive) this.lastInputAt = now
 
     let markerActive = false
     if (this.marker.visible) {
@@ -1297,7 +1414,34 @@ export class GameCore {
     const sceneMotion =
       this.zone === 'courtyard' && (this.temple.hasTransientMotion() || striking || vehiclesActive)
     if (moving || wantsMove) this.lastInputAt = now
-    return moving || wantsMove || playersActive || cameraMoving || markerActive || sceneMotion
+    return moving || wantsMove || playersActive || cameraMoving || markerActive || sceneMotion || lightningActive
+  }
+
+  /**
+   * 暴雨（全房一致，core/weather.ts）：戶外的暗化、遠處閃電的閃白與雨絲；雷聲在閃電後 1～3 秒傳來，殿內只聽到悶雷（低通）。
+   * 雨聲跟著暴雨強度，不分室內外（殿內由 AudioManager 壓低）。
+   */
+  private updateStorm(now: number, outdoor: boolean, night: number): void {
+    const serverNow = this.serverOffset ? now + this.serverOffset : Date.now()
+    const forced = STORM_DEBUG !== null && STORM_DEBUG > 0
+    const level = STORM_DEBUG ?? storm(serverNow)
+    this.stormLevel = level
+    const ambientFlash = outdoor && level > 0 ? flashIntensity(serverNow, forced) : 0
+    const flash = outdoor ? Math.max(ambientFlash, doubleFlash(now - this.strikeFlashAt)) : 0
+    this.renderer.setStorm(outdoor ? level : 0, flash)
+    const cap = RAIN_CAP[this.quality] / (this.adaptive.level > this.adaptiveMin ? 2 : 1)
+    this.rain.setLevel(outdoor ? level : 0, cap)
+    this.rain.setBrightness(nightExposure(night))
+    this.audio.setStorm(level)
+    // 只排剛發生的閃電（回前景或時間校正後不補一串雷聲）
+    const from = Math.max(this.flashScanAt, serverNow - 1000)
+    if (level > 0 && from < serverNow) {
+      for (const f of flashesBetween(from, serverNow, forced)) {
+        const at = f - serverNow + now + thunderDelayMs(f)
+        this.audio.play('thunderFar', outdoor ? { at, gain: THUNDER_FAR_GAIN } : { at, gain: THUNDER_FAR_GAIN * THUNDER_HALL_GAIN, lowpass: BELL_HALL_LOWPASS_HZ })
+      }
+    }
+    this.flashScanAt = serverNow
   }
 
   private countFrame(cpuMs: number, time: number): void {
@@ -1629,6 +1773,10 @@ export class GameCore {
         // 自己的回音一律忽略：本機已立即套用，較舊的回音晚到不可把外觀改回去（setRemoteOutfit 只動遠端玩家）。
         if (m.id !== this.selfId) this.players.setRemoteOutfit(m.id, m.outfit)
         break
+      case 'merit':
+        // 自己的回音一律忽略（含 welcome 後補送的那一則）：本機帳本為準
+        if (shouldApplyMeritEcho(this.selfId, m.id)) this.players.setMerit(m.id, m.merit)
+        break
       case 'name':
         if (m.id === this.selfId) {
           this.applySelfName(m.name, isRenamePending(this.renameSentAt, performance.now()) || m.name !== this.selfName)
@@ -1722,6 +1870,10 @@ export class GameCore {
   private onKnock(m: Extract<ServerMessage, { t: 'knock' }>): void {
     const now = performance.now()
     if (m.id === this.selfId) this.cancelSweep()
+    else if (this.vehicles.riding !== null && isKnockDriver(this.vehicles.riderCar(this.selfId ?? 'local'), { x: m.x, z: m.z })) {
+      // 別人被我開的車撞飛（撞擊位置離本機車輛夠近）：扣功德
+      this.merit.add('hitPedestrian')
+    }
     handleKnock(
       {
         selfId: this.selfId,
@@ -1787,6 +1939,12 @@ export class GameCore {
 
   // ---------- 玩法模組 ----------
 
+  private setStatValue(key: string, label: MessageKey, value: string | number | null): void {
+    if (value === null) this.stats.delete(key)
+    else this.stats.set(key, { label, value })
+    this.pushUi(true)
+  }
+
   private installGameplay(): void {
     const api: GameplayApi = {
       actions: this.actions,
@@ -1806,7 +1964,15 @@ export class GameCore {
         offerIncense: (censerId) => {
           if (this.incense.add(censerId, performance.now())) this.wake()
         },
+        lightning: (playerId, startedAt) => this.strikeLightning(playerId, startedAt),
       },
+      trigger: (actionId) => this.triggerAction(actionId),
+      weather: () => ({
+        level: this.stormLevel,
+        outdoor: !this.zoneViews[this.zone].indoor,
+        riding: this.vehicles.riding !== null,
+        visible: !this.paused && !document.hidden && !this.fading,
+      }),
       sport: {
         current: () => (this.zone === 'arena' ? this.sports.sportKey : null),
         aimDir: () => this.aimDir(),
@@ -1815,10 +1981,11 @@ export class GameCore {
         nearBall: () => this.sports.nearBall(),
         team: () => this.sports.myTeam,
       },
-      setStat: (key, label, value) => {
-        if (value === null) this.stats.delete(key)
-        else this.stats.set(key, { label, value })
-        this.pushUi(true)
+      setStat: (key, label, value) => this.setStatValue(key, label, value),
+      merit: {
+        value: () => this.merit.value,
+        add: (reason) => void this.merit.add(reason),
+        onChange: (cb) => this.merit.onChange(cb),
       },
       clockOffset: () => this.serverOffset,
       localPosition: () => ({ x: this.players.local.mover.x, z: this.players.local.mover.z }),

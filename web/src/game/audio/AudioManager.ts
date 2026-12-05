@@ -5,6 +5,8 @@
  * - 風聲：一段幾秒的循環雜訊 AudioBuffer，經 lowpass，增益與截止頻率由兩個極慢的 LFO 起伏成陣風。
  * - 鐘、木魚、頌缽、鳥叫是一次性合成的短 AudioBuffer，只在觸發時播放。
  * - 遠處鐘聲：隨機間隔響一聲低音量、壓暗高頻的鐘，純本機，不經網路也不連動庭院鐘亭。
+ * - 暴雨（setStorm）：風聲的雜訊 buffer 再循環一份，加高通當雨聲，音量隨暴雨強度；殿內壓低並濾掉高頻。
+ * - 雷聲（thunderNear／thunderFar）：一次性合成，近的有尖銳爆裂，遠的只有低沉滾動。
  * - 靜音或總音量為 0 時暫停整個 AudioContext；環境音量為 0 時停止風聲、鳥叫與遠處鐘聲；切到背景時同樣暫停。
  *   暫停後音訊執行緒不再運算，才真正省電。
  * - AudioContext 只能在使用者操作後建立／恢復，因此 unlock() 必須在點擊事件中呼叫。
@@ -33,6 +35,13 @@ export const FAR_BELL_MAX_MS = 210_000
 const FAR_BELL_GAIN = 0.1
 const FAR_BELL_CUTOFF_HZ = 500
 const FAR_BELL_RATE = 0.85
+
+/** 雨聲：增益（暴雨強度 1 時）、高通截止頻率、殿內的音量倍率與低通截止頻率（隔著牆）。 */
+const RAIN_GAIN = 0.22
+const RAIN_HIGHPASS_HZ = 900
+const RAIN_INDOOR_GAIN = 0.35
+const RAIN_INDOOR_LOWPASS_HZ = 700
+const RAIN_OUTDOOR_LOWPASS_HZ = 7000
 
 export interface Volumes {
   master: number
@@ -283,6 +292,53 @@ export function synthesizeBirdCall(ctx: BaseAudioContext, random: () => number =
 const BIRD_VARIANTS = 5
 
 /** 下一聲遠鐘的等待時間（毫秒）；random 可注入。 */
+/**
+ * 雷聲：near（落在附近、被劈）是一聲尖銳的爆裂（高頻白噪音，幾十毫秒衰減）接低沉的轟隆；
+ * 遠雷只有慢慢湧上來的低沉滾動。轟隆是兩級 lowpass 的白噪音（近似棕噪音），振幅以緩慢的隨機起伏做出滾動感。
+ */
+export function synthesizeThunder(ctx: BaseAudioContext, near: boolean, random: () => number = Math.random): AudioBuffer {
+  const sr = ctx.sampleRate
+  const seconds = near ? 4.5 : 5.5
+  const len = Math.floor(sr * seconds)
+  const buffer = ctx.createBuffer(1, len, sr)
+  const data = buffer.getChannelData(0)
+  // 轟隆的截止：近雷較亮（≈ 160 Hz）、遠雷更悶（≈ 80 Hz）
+  const a = near ? 0.022 : 0.011
+  const attack = near ? 0.06 : 0.45
+  const decay = near ? 1.3 : 1.7
+  const start = near ? 0.05 : 0
+  let y1 = 0
+  let y2 = 0
+  let roll = 0.6
+  let rollTarget = 0.6
+  let crackLow = 0
+  let peak = 0
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    const white = random() * 2 - 1
+    y1 += a * (white - y1)
+    y2 += a * (y1 - y2)
+    // 滾動：每 0.1 秒左右換一個目標，平滑地靠過去
+    if (i % Math.floor(sr * 0.1) === 0) rollTarget = 0.35 + random() * 0.65
+    roll += (rollTarget - roll) * 0.0008
+    const tr = t - start
+    const env = tr < 0 ? 0 : tr < attack ? tr / attack : Math.exp(-(tr - attack) / decay)
+    let v = y2 * 14 * env * roll
+    if (near && t < 0.35) {
+      // 爆裂：白噪音去掉低頻，指數衰減
+      crackLow += 0.08 * (white - crackLow)
+      v += (white - crackLow) * Math.exp(-t / 0.05) * 1.2
+    }
+    data[i] = v
+    peak = Math.max(peak, Math.abs(v))
+  }
+  const norm = peak > 0 ? (near ? 0.95 : 0.75) / peak : 1
+  // 收尾 50 ms 淡出，避免截斷的爆音
+  const tail = Math.floor(sr * 0.05)
+  for (let i = 0; i < len; i++) data[i]! *= norm * Math.min(1, (len - i) / tail)
+  return buffer
+}
+
 export function nextFarBellDelayMs(random: () => number = Math.random): number {
   return FAR_BELL_MIN_MS + random() * (FAR_BELL_MAX_MS - FAR_BELL_MIN_MS)
 }
@@ -341,6 +397,10 @@ export class AudioManager {
   private farBellTimer: ReturnType<typeof setTimeout> | null = null
   private windBuffer: AudioBuffer | null = null
   private wind: { sources: AudioScheduledSourceNode[]; nodes: AudioNode[] } | null = null
+  /** 暴雨的雨聲（循環雜訊 → 高通 → 低通 → 增益 → 環境音軌）；沒有暴雨或環境音關閉時為 null。 */
+  private rain: { src: AudioBufferSourceNode; lowpass: BiquadFilterNode; gain: GainNode; nodes: AudioNode[] } | null = null
+  private stormLevel = 0
+  private musicOn = false
   private ambientStarted = false
   private volumes: Volumes = { master: 0.8, music: 0.6, sfx: 0.8, muted: false }
   private hidden = false
@@ -384,6 +444,8 @@ export class AudioManager {
       this.buffers.set('bumpTree', synthesizeBumpTree(ctx))
       this.buffers.set('knock', synthesizeKnock(ctx))
       this.buffers.set('wood', synthesizeMuyu(ctx))
+      this.buffers.set('thunderNear', synthesizeThunder(ctx, true))
+      this.buffers.set('thunderFar', synthesizeThunder(ctx, false))
       this.birdBuffers = Array.from({ length: BIRD_VARIANTS }, () => synthesizeBirdCall(ctx))
       this.windBuffer = synthesizeWindNoise(ctx)
       for (const [name, url] of this.pendingUrls) void this.loadSfx(name, url)
@@ -474,8 +536,10 @@ export class AudioManager {
 
   stopAmbient(): void {
     this.ambientStarted = false
+    this.musicOn = false
     this.stopAmbientTimers()
     this.stopWind()
+    this.stopRain()
   }
 
   /** 入夜後暫停鳥鳴。 */
@@ -485,6 +549,14 @@ export class AudioManager {
 
   setIndoor(indoor: boolean): void {
     this.indoor = indoor
+    this.updateRain()
+  }
+
+  /** 暴雨強度 0～1（可以每幀呼叫，變化很小時不做事）：雨聲的音量跟著它，0 時停止。 */
+  setStorm(level: number): void {
+    if (Math.abs(level - this.stormLevel) < 0.01 && (level > 0) === (this.stormLevel > 0)) return
+    this.stormLevel = level
+    this.updateRain()
   }
 
   /** 進入背景：淡出後暫停 AudioContext。 */
@@ -526,6 +598,9 @@ export class AudioManager {
       this.fadeMaster(0, fadeSeconds)
     }
 
+    this.musicOn = musicOn
+    // 環境音關掉時雨聲跟著主音量一起淡出，淡完才停（同風聲）
+    this.updateRain(fadeSeconds)
     if (musicOn) {
       this.startWind()
       if (!this.birdTimer) this.scheduleBirds()
@@ -594,6 +669,64 @@ export class AudioManager {
       }
     }
     for (const n of wind.nodes) n.disconnect()
+  }
+
+  /** 依暴雨強度、環境音是否開著與室內外，開始、調整或停止雨聲；停止時花 fadeSeconds 淡出再停。 */
+  private updateRain(fadeSeconds = 0.3): void {
+    const ctx = this.ctx
+    if (!ctx || !this.musicBus || !this.windBuffer || !this.musicOn || this.stormLevel <= 0) {
+      this.stopRain(fadeSeconds)
+      return
+    }
+    if (!this.rain) {
+      const src = ctx.createBufferSource()
+      src.buffer = this.windBuffer
+      src.loop = true
+      // 雨比風快：放快播放速率，雜訊的頻譜整體往上
+      src.playbackRate.value = 1.7
+      const highpass = ctx.createBiquadFilter()
+      highpass.type = 'highpass'
+      highpass.frequency.value = RAIN_HIGHPASS_HZ
+      const lowpass = ctx.createBiquadFilter()
+      lowpass.type = 'lowpass'
+      lowpass.frequency.value = RAIN_OUTDOOR_LOWPASS_HZ
+      const gain = ctx.createGain()
+      gain.gain.value = 0
+      src.connect(highpass).connect(lowpass).connect(gain).connect(this.musicBus)
+      src.start(0, Math.random() * this.windBuffer.duration)
+      this.rain = { src, lowpass, gain, nodes: [src, highpass, lowpass, gain] }
+    }
+    const now = ctx.currentTime
+    this.rain.gain.gain.setTargetAtTime(this.stormLevel * RAIN_GAIN * (this.indoor ? RAIN_INDOOR_GAIN : 1), now, 0.4)
+    this.rain.lowpass.frequency.setTargetAtTime(this.indoor ? RAIN_INDOOR_LOWPASS_HZ : RAIN_OUTDOOR_LOWPASS_HZ, now, 0.2)
+  }
+
+  /**
+   * 停止雨聲。fadeSeconds > 0 時先把這組節點的音量降到 0、時間到才停止並斷開（這組節點已和 this.rain 脫鉤，
+   * 期間又開始下雨會建立新的一組，互不影響）；0 時立即停止。
+   */
+  private stopRain(fadeSeconds = 0): void {
+    const rain = this.rain
+    if (!rain) return
+    this.rain = null
+    const end = () => {
+      try {
+        rain.src.stop()
+      } catch {
+        // AudioContext 已關閉時忽略。
+      }
+      for (const n of rain.nodes) n.disconnect()
+    }
+    const ctx = this.ctx
+    if (fadeSeconds > 0 && ctx && ctx.state === 'running') {
+      rain.gain.gain.cancelScheduledValues(ctx.currentTime)
+      // 取消排程後先釘住目前的音量，否則會落回建立時的 0、一下子斷掉（同 fadeMaster）
+      rain.gain.gain.setValueAtTime(rain.gain.gain.value, ctx.currentTime)
+      rain.gain.gain.setTargetAtTime(0, ctx.currentTime, fadeSeconds / 3)
+      setTimeout(end, fadeSeconds * 1000 + 50)
+    } else {
+      end()
+    }
   }
 
   /** 每隔 90–210 秒一聲遠處鐘聲。AudioContext 暫停時計時器已被清除，恢復後重新排程，不累積。 */

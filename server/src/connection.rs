@@ -2,7 +2,7 @@ use crate::{
     metrics::Metrics,
     protocol::{
         AuthKind, ClientMessage, Frame, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, ServerMessage,
-        action_direction, clean_chat, clean_name, parse_outfit,
+        action_direction, clean_chat, clean_name, parse_merit, parse_outfit,
     },
     rate_limit::{RateLimiter, Verdict},
 };
@@ -194,6 +194,7 @@ async fn session_inner(
                 name: requested,
                 resume_token,
                 outfit,
+                merit,
                 session,
             }) if membership.is_none() => {
                 if v != PROTOCOL_VERSION {
@@ -225,6 +226,7 @@ async fn session_inner(
                         auth,
                         resume_token,
                         outfit.as_ref().and_then(parse_outfit),
+                        merit.as_ref().and_then(parse_merit),
                     )
                     .await;
                 if membership.is_none() {
@@ -306,6 +308,12 @@ async fn session_inner(
                         // 無效值直接丟棄；與目前相同的值由房間判斷、不廣播。
                         if let Some(outfit) = parse_outfit(&outfit) {
                             member.outfit(outfit).await;
+                        }
+                    }
+                    ClientMessage::Merit { merit } => {
+                        // 無效值直接丟棄；與目前相同的值由房間判斷、不廣播。
+                        if let Some(merit) = parse_merit(&merit) {
+                            member.merit(merit).await;
                         }
                     }
                     ClientMessage::Broom { op } => member.broom(op).await,

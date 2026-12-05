@@ -341,7 +341,7 @@ pub fn zone(id: &str) -> Option<&'static Zone> {
 ///
 /// 索引就是 action 二進位幀的動作編號（協定的一部分）：只能在尾端新增（舊客戶端收到不認得的編號會整則忽略），
 /// 改順序或刪除要升協定版本。
-pub const ACTIONS: [&str; 16] = [
+pub const ACTIONS: [&str; 17] = [
     "bow",
     "prostrate",
     "chant",
@@ -358,6 +358,7 @@ pub const ACTIONS: [&str; 16] = [
     "bear_shake",
     "flash_step_left",
     "flash_step_right",
+    "struck",
 ];
 const _: () = assert!(ACTIONS.len() <= 256);
 

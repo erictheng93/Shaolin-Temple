@@ -79,6 +79,11 @@
       "outfit": 3
     },
     {
+      "t": "merit",
+      "id": "p1",
+      "merit": 12
+    },
+    {
       "t": "leave",
       "id": "a"
     },
@@ -352,6 +357,20 @@
         "team": 1,
         "hold": 1
       }
+    },
+    {
+      "t": "join",
+      "player": {
+        "id": "p10",
+        "n": 10,
+        "name": "功德",
+        "x": 1,
+        "z": 2,
+        "heading": 0,
+        "zone": "courtyard",
+        "outfit": 2,
+        "merit": 12
+      }
     }
   ],
   "client": [
@@ -366,6 +385,20 @@
     {
       "t": "outfit",
       "outfit": 4
+    },
+    {
+      "t": "merit",
+      "merit": 12
+    },
+    {
+      "t": "merit",
+      "merit": 999999
+    },
+    {
+      "t": "hello",
+      "v": 6,
+      "name": "n",
+      "merit": 12
     },
     {
       "t": "hello",
@@ -501,6 +534,10 @@
   ],
   "invalid": {
     "server": [
+      {"name": "merit 負數", "message": {"t": "merit", "id": "a", "merit": -1}},
+      {"name": "merit 小數", "message": {"t": "merit", "id": "a", "merit": 1.5}},
+      {"name": "merit 字串", "message": {"t": "merit", "id": "a", "merit": "3"}},
+      {"name": "snapshot 負數 merit", "message": {"t": "join", "player": {"id": "a", "n": 0, "name": "n", "x": 0, "z": 0, "heading": 0, "zone": "courtyard", "merit": -1}}},
       {"name": "broom missing id", "message": {"t": "broom", "held": true}},
       {"name": "broom nonboolean held", "message": {"t": "broom", "id": "a", "held": 1}},
       {"name": "broom invalid recipient", "message": {"t": "broom", "id": "a", "held": false, "to": 1}},
@@ -1121,6 +1158,10 @@
       }
     ],
     "client": [
+      {"name": "merit 負數", "message": {"t": "merit", "merit": -1}},
+      {"name": "merit 小數", "message": {"t": "merit", "merit": 1.5}},
+      {"name": "merit 字串", "message": {"t": "merit", "merit": "3"}},
+      {"name": "merit 超過上限", "message": {"t": "merit", "merit": 1000000}},
       {"name": "broom unknown op", "message": {"t": "broom", "op": "give"}},
       {"name": "broom invalid take", "message": {"t": "broom", "op": {"take": true}}},
       {"name": "broom invalid return", "message": {"t": "broom", "op": {"return": true}}},
@@ -4369,7 +4410,8 @@
         "wanderer_kick_right",
         "bear_shake",
         "flash_step_left",
-        "flash_step_right"
+        "flash_step_right",
+        "struck"
       ],
       "valid": [
         {
@@ -4595,6 +4637,20 @@
             "id": "flash_step_right",
             "startedAtLow": 3785845568
           }
+        },
+        {
+          "name": "雷擊（struck）",
+          "input": {
+            "n": 12,
+            "id": "struck",
+            "startedAt": 1794787209000
+          },
+          "hex": "030c10286fa7e1",
+          "decoded": {
+            "n": 12,
+            "id": "struck",
+            "startedAtLow": 3785846568
+          }
         }
       ],
       "invalid": [
@@ -4619,8 +4675,8 @@
           "hex": "03ff00004ca7e1"
         },
         {
-          "name": "未知動作編號 16（對照表之外）",
-          "hex": "030010004ca7e1"
+          "name": "未知動作編號 17（對照表之外）",
+          "hex": "030011004ca7e1"
         },
         {
           "name": "未知動作編號 255",

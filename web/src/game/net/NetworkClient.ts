@@ -1,5 +1,6 @@
 import { Emitter } from '../core/Emitter'
 import { quantizeDrive } from '../vehicles/drive'
+import { isMerit } from '../world/merit'
 import { backoffDelay } from './backoff'
 import { OutboundQueue } from './OutboundQueue'
 import {
@@ -30,6 +31,10 @@ const OUTFIT_RETRY_MS = 250
 const OUTFIT_CONFIRM_MS = 3000
 /** 同一個衣裝值等不到回音時最多重送幾次（伺服器已是同值時不廣播，回音可能永遠不來）。 */
 const OUTFIT_MAX_RESENDS = 2
+/** 功德限速的補充間隔（毫秒）：與衣裝相同，伺服器每 2 秒補 1 個額度。 */
+const MERIT_REFILL_MS = 2200
+/** 被限速擋下的功德，每隔這段時間檢查一次額度。 */
+const MERIT_RETRY_MS = 250
 const round2 = (v: number): number => Math.round(v * 100) / 100
 /**
  * resumeToken 存在 sessionStorage：重新整理後的新頁面以它接回原本的玩家，
@@ -66,6 +71,8 @@ export interface NetworkOptions {
   name: string
   /** 初始衣裝（0..OUTFIT_COUNT-1）；每次 hello 都帶。未給時 hello 不帶，伺服器當作 0（恢復連線時沿用保存的）。 */
   outfit?: number
+  /** 初始功德（0..MERIT_MAX）；每次 hello 都帶。未給時 hello 不帶。 */
+  merit?: number
   /** 登入後的權杖（hello.session）；沒有登入就省略。 */
   session?: string
   /** 位置訊息送出頻率，與渲染頻率分開。 */
@@ -99,6 +106,11 @@ export class NetworkClient {
    */
   private outfitLimiter = new ChatLimiter(() => performance.now(), 3, OUTFIT_REFILL_MS)
   private outfit: number | undefined
+  /** 功德：限速規則同衣裝，但不做確認重送（下次變動或重連的 hello 會帶最新值）。 */
+  private meritLimiter = new ChatLimiter(() => performance.now(), 3, MERIT_REFILL_MS)
+  private merit: number | undefined
+  private meritPending = false
+  private meritTimer: ReturnType<typeof setTimeout> | null = null
   /**
    * 目前的衣裝還沒送給伺服器（被限速擋下或尚未連線）：只留最新的一個值，額度恢復後補送。
    * 送出後還要等自己 id、相同值的回音才算送達（outfitConfirmTimer），逾時就再設回待送。
@@ -133,7 +145,7 @@ export class NetworkClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private flushTimer: ReturnType<typeof setInterval> | null = null
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
-  private readonly opts: Required<Omit<NetworkOptions, 'url' | 'outfit' | 'session'>> & { url: string | undefined }
+  private readonly opts: Required<Omit<NetworkOptions, 'url' | 'outfit' | 'merit' | 'session'>> & { url: string | undefined }
 
   constructor(options: NetworkOptions) {
     const { session, ...rest } = options
@@ -145,6 +157,7 @@ export class NetworkClient {
       ...rest,
     }
     if (isOutfit(options.outfit)) this.outfit = options.outfit
+    if (isMerit(options.merit)) this.merit = options.merit
     this.session = session || undefined
     window.addEventListener('online', this.onBrowserOnline)
   }
@@ -194,12 +207,16 @@ export class NetworkClient {
         name: this.opts.name,
         resumeToken: this.resumeToken,
         outfit: this.outfit,
+        merit: this.merit,
         ...(this.session ? { session: this.session } : {}),
       })
       // hello 已帶最新衣裝，斷線期間或被限速而待送的值不必再送，也不等回音（hello 不會有回音）。
       this.outfitPending = false
       this.outfitResends = 0
       this.clearOutfitTimer()
+      // 功德同理：hello 已帶最新值。
+      this.meritPending = false
+      this.clearMeritTimer()
       // 重送尚未確認的操作；伺服器以 reqId 去重。
       for (const p of this.pending.values()) this.sendNow(p.msg)
       this.setStatus('online')
@@ -350,6 +367,34 @@ export class NetworkClient {
     if (this.outfitPending) this.trySendOutfit()
   }
 
+  /**
+   * 回報功德。記住目前值（之後每次 hello 都帶）；已連線時送出 merit 訊息。
+   * 超過限速時只保留最新值、不排隊，額度恢復後補送；斷線時不送（重連的 hello 會帶）；不等回音。無效值忽略。
+   */
+  setMerit(merit: number): void {
+    if (!isMerit(merit) || this.disposed) return
+    const changed = merit !== this.merit
+    this.merit = merit
+    if (!this.enabled) return
+    if (changed) this.meritPending = true
+    if (this.meritPending) this.trySendMerit()
+  }
+
+  private trySendMerit(): void {
+    this.clearMeritTimer()
+    if (!this.meritPending || this.merit === undefined || this.status !== 'online') return
+    if (this.meritLimiter.tryTake() && this.sendNow({ t: 'merit', merit: this.merit })) {
+      this.meritPending = false
+      return
+    }
+    this.meritTimer = setTimeout(() => this.trySendMerit(), MERIT_RETRY_MS)
+  }
+
+  private clearMeritTimer(): void {
+    if (this.meritTimer) clearTimeout(this.meritTimer)
+    this.meritTimer = null
+  }
+
   /** 送出待送的衣裝；被限速擋下就稍後再試，送出後開始等回音。 */
   private trySendOutfit(): void {
     this.clearOutfitTimer()
@@ -428,6 +473,7 @@ export class NetworkClient {
     window.removeEventListener('online', this.onBrowserOnline)
     this.clearReconnectTimer()
     this.clearOutfitTimer()
+    this.clearMeritTimer()
     this.stopTimers()
     for (const p of this.pending.values()) {
       clearTimeout(p.timer)
@@ -502,6 +548,7 @@ export class NetworkClient {
     this.stopTimers()
     // 重連的 hello 會帶最新衣裝，斷線前的補送與等回音都不必留。
     this.clearOutfitTimer()
+    this.clearMeritTimer()
     if (this.disposed) return
     if (this.versionRejected) {
       this.setStatus('closed')
