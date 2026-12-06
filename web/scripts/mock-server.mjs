@@ -47,6 +47,7 @@ import { VEHICLES, knockLanding, sessionState } from '../src/game/world/vehicles
 import { BELL_STATIONS, SOLIDS, TREE_SOLIDS, WORLD_BOUNDS } from '../src/game/world/layout.ts'
 import { randomTempleName } from '../src/game/core/names.ts'
 import { ACTION_CODES, MAX_CARS, MAX_MOVES_PER_MESSAGE, MAX_SHORT_ID, decodeBalls, encodeAction, encodeBatch, encodeCars } from '../src/game/net/binaryFrame.ts'
+import { isTitleTrack, tierOf } from '../src/game/world/titles.ts'
 import { isMerit } from '../src/game/world/merit.ts'
 import { Match, SPORT_ACTIONS } from '../src/game/world/sports/match.ts'
 import { BADMINTON, BASKETBALL, DODGEBALL, FOOTBALL, VOLLEYBALL } from '../src/game/world/courts.ts'
@@ -169,7 +170,36 @@ const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 16 * 10
 http.listen(PORT)
 const STOP_WATCHDOG_MS = 1000
 const players = new Map() // id -> { id, n, name, x, z, heading, zone, moving, lastPosAt, riding?, lastDriveSeq?, lastActiveDrive?, claimAt?, ws?, bot? }
-const seenReq = new Map() // reqId -> ack（模擬伺服器去重）
+const fastTitles = process.env.MOCK_TITLES === 'fast'
+
+function award(p, track) {
+  p.counts ??= {}
+  const before = p.counts[track] ?? 0
+  const count = Math.min(0xffffffff, before + 1)
+  p.counts[track] = count
+  const tier = tierOf(track, count, fastTitles)
+  if (tier === tierOf(track, before, fastTitles)) return
+  p.unlocked ??= {}
+  p.unlocked[track] = tier
+  if (p.ws) send(p.ws, { t: 'titles', unlocked: p.unlocked })
+  if (!p.titleManual || p.title?.track === track) {
+    p.title = { track, tier }
+    broadcast({ t: 'title', id: p.id, ...p.title })
+  }
+}
+
+function settleChant(p, t) {
+  if (p.chantAt == null || t - p.chantAt < 24_000) return
+  p.chantAt = null
+  award(p, 'chant')
+}
+
+function sendTitles(me) {
+  for (const p of players.values()) {
+    if (p.title) send(me.ws, { t: 'title', id: p.id, ...p.title })
+  }
+  send(me.ws, { t: 'titles', unlocked: me.unlocked ?? {} })
+}
 const dirty = new Set() // 本 tick 有變動的玩家，tick 內合併成 moves
 const r2 = (v) => Math.round(v * 100) / 100
 const queueMove = (p, moving) => {
@@ -360,6 +390,8 @@ function knockPlayer(p, dx, dz, distance, t) {
   const toX = Math.round(landing.x * 100) / 100
   const toZ = Math.round(landing.z * 100) / 100
   const msg = { t: 'knock', id: p.id, x: p.x, z: p.z, toX, toZ, at: t }
+  settleChant(p, t)
+  p.chantAt = null
   p.knockedUntil = t + VEHICLES.knock.flightMs + VEHICLES.knock.recoverMs
   p.immuneUntil = p.knockedUntil + VEHICLES.knock.immuneMs
   Object.assign(p, { x: toX, z: toZ, moving: false, trail: [] })
@@ -381,7 +413,10 @@ function kickForward(from, t) {
     nearest = d
     target = p
   }
-  if (target) knockPlayer(target, (target.x - from.x) / nearest, (target.z - from.z) / nearest, 1.5, t)
+  if (target) {
+    knockPlayer(target, (target.x - from.x) / nearest, (target.z - from.z) / nearest, 1.5, t)
+    award(from, 'kicker')
+  }
 }
 
 const mountCar = (p, c) => {
@@ -554,14 +589,23 @@ const physicsStep = () => {
 
     for (const pl of players.values()) {
       if (pl.zone !== 'courtyard' || (pl.riding !== null && pl.riding !== undefined)) continue
-      if (!collides(pl) || t < pl.immuneUntil || t < pl.flashAt + 600) continue
+      if (!collides(pl) || t < pl.immuneUntil) continue
       if (inBoothZone(pl)) continue
       if (distanceToCar(st, pl.x, pl.z) <= VEHICLES.knock.hitRadius) {
+        if (t < pl.flashAt + 600) {
+          if (!pl.dodged.has(car.c)) {
+            pl.dodged.add(car.c)
+            award(pl, 'dodge')
+          }
+          continue
+        }
         const dist = Math.min(
           VEHICLES.knock.maxDistance,
           Math.max(VEHICLES.knock.minDistance, speed * VEHICLES.knock.distancePerSpeed),
         )
         knockPlayer(pl, dirX, dirZ, dist, t)
+        award(pl, 'pin')
+        award(players.get(car.driver), 'driver')
       }
     }
   }
@@ -617,6 +661,11 @@ const broadcast = (msg, exceptId) => {
 const broadcastAction = (from, id) => {
   const frame = encodeAction({ n: from.n, id, startedAt: now() })
   if (!frame) return
+  const t = now()
+  settleChant(from, t)
+  from.chantAt = id === 'chant' ? t : null
+  if (id === 'bear_shake') award(from, 'bear')
+  if (id === 'bell' || id === 'struck') award(from, id)
   const wholeRoom = id === 'bell' && from.zone === 'courtyard'
   for (const p of players.values()) {
     if (p.ws && (wholeRoom || p.zone === from.zone) && p !== from && p.ws.readyState === 1) p.ws.send(frame)
@@ -629,10 +678,10 @@ const sendTuples = (ws, t, list) => {
     if (frame && ws.readyState === 1) ws.send(frame)
   }
 }
-const snapshot = (p) => ({ id: p.id, n: p.n, name: p.name, x: p.x, z: p.z, heading: p.heading, zone: p.zone, outfit: p.outfit, merit: p.merit ?? 0, broom: p.broom || undefined, team: p.team ?? 0, hold: p.hold ?? 0 })
+const snapshot = (p) => ({ id: p.id, n: p.n, name: p.name, x: p.x, z: p.z, heading: p.heading, zone: p.zone, outfit: p.outfit, title: p.title ?? undefined, merit: p.merit ?? 0, broom: p.broom || undefined, team: p.team ?? 0, hold: p.hold ?? 0 })
 // welcome 的快照不帶功德（與正式伺服器相同，整房快照要放進 16 KB）；之後逐人補送 merit > 0 的玩家（含自己）。
 const welcomeSnapshot = (p) => {
-  const { merit: _merit, ...rest } = snapshot(p)
+  const { merit: _merit, title: _title, ...rest } = snapshot(p)
   return rest
 }
 const sendMerits = (ws) => {
@@ -741,6 +790,10 @@ const runMatchTick = (extraMs = 0) => {
   const arenaOnline = [...players.values()].filter((p) => p.ws && p.zone === 'arena').length
   const { msgs, sendBalls } = match.tick(t, matchViews(t), arenaOnline)
   for (const msg of msgs) {
+    if (msg.t === 'score' && msg.reason === 'goal' && msg.by) {
+      const p = players.get(msg.by)
+      if (p) award(p, p.foot ??= Math.random() < 0.5 ? 'goal_left' : 'goal_right')
+    }
     if (msg.t === 'match') announceMatch(msg)
     else if (msg.t === 'hold') {
       // 規則回報的 hold 晚一步才到：玩家已離開演武場或離線就不套用（離開時已清掉）
@@ -1267,6 +1320,7 @@ setInterval(() => {
   }
   // 停止看門狗：真人最後一則位置是 move 且超過 1 秒沒有新位置，視為停止。
   const t = now()
+  for (const p of players.values()) settleChant(p, t)
   for (const p of players.values()) if (p.ws && p.moving && t - p.lastPosAt > STOP_WATCHDOG_MS) queueMove(p, false)
   // 每個 tick 對每位真人送一則批次位置：只含有變動、且與收件人同場景的其他未騎乘玩家。
   if (dirty.size) {
@@ -1318,6 +1372,7 @@ wss.on('connection', (ws) => {
         if (renamed) old.name = name
         send(ws, { t: 'welcome', selfId: old.id, room: 'mock-1', resumeToken: old.token, serverTime: now(), players: [...players.values()].map(welcomeSnapshot), cars: carSnapshots(), auth })
         sendMerits(ws)
+        sendTitles(me)
         if (renamed) for (const p of players.values()) if (p.ws) send(p.ws, { t: 'name', id: old.id, name })
         if (changed) broadcast({ t: 'outfit', id: old.id, outfit: old.outfit }, old.id)
         if (meritChanged) broadcast({ t: 'merit', id: old.id, merit: old.merit }, old.id)
@@ -1359,6 +1414,7 @@ wss.on('connection', (ws) => {
         auth,
       })
       sendMerits(ws)
+      sendTitles(me)
       if (welcomeFair() !== null) send(ws, { t: 'fair', open: welcomeFair() })
       if (arenaLayout !== 0) send(ws, { t: 'arena', layout: arenaLayout })
       if (match.on) send(ws, match.message())
@@ -1391,6 +1447,8 @@ wss.on('connection', (ws) => {
         resetVel(me)
         const leftArena = me.zone === 'arena' && m.zone !== 'arena'
         // 位置歷史是舊場景的座標，換場景就清掉，碰撞才不會撞到舊場景的殘影
+        settleChant(me, now())
+        me.chantAt = null
         Object.assign(me, { zone: m.zone, x: m.x, z: m.z, heading: m.heading, trail: [] })
         me.moving = false
         dirty.delete(me)
@@ -1400,8 +1458,10 @@ wss.on('connection', (ws) => {
         sendTuples(ws, 'sync', [...players.values()].filter((p) => p !== me && p.zone === me.zone && !p.riding).map(tuple))
         break
       case 'action': {
+        const seenReq = me.seenReq ??= new Map()
         const cached = seenReq.get(m.reqId)
         if (cached) return send(ws, cached)
+        if (seenReq.size >= 64) seenReq.delete(seenReq.keys().next().value)
         const reject = (reason) => {
           const ack = { t: 'ack', reqId: m.reqId, ok: false, reason }
           seenReq.set(m.reqId, ack)
@@ -1416,7 +1476,10 @@ wss.on('connection', (ws) => {
         if (flash || kick) {
           if (me.riding != null) return reject('riding')
           if (t < me.kickAt + 850 || t < me.flashAt + (flash ? 800 : 600)) return reject('rate_limited')
-          if (flash) me.flashAt = t
+          if (flash) {
+            me.flashAt = t
+            me.dodged = new Set()
+          }
           if (kick) me.kickAt = t
         }
         if (SPORT_ACTIONS.includes(m.id)) {
@@ -1504,8 +1567,16 @@ wss.on('connection', (ws) => {
         me.outfit = m.outfit
         broadcast({ t: 'outfit', id: me.id, outfit: me.outfit })
         break
+      case 'title': {
+        if (!takeToken(me, 'outfit') || (m.track !== null && (!isTitleTrack(m.track) || !me.unlocked?.[m.track]))) break
+        me.titleManual = true
+        if (m.track === (me.title?.track ?? null)) break
+        me.title = m.track === null ? null : { track: m.track, tier: me.unlocked[m.track] }
+        broadcast({ t: 'title', id: me.id, ...(me.title ?? { track: null }) })
+        break
+      }
       case 'merit':
-        if (!takeToken(me, 'merit') || !validMerit(m.merit) || m.merit === (me.merit ?? 0)) break
+        if (!takeToken(me, 'outfit') || !validMerit(m.merit) || m.merit === (me.merit ?? 0)) break
         me.merit = m.merit
         broadcast({ t: 'merit', id: me.id, merit: me.merit })
         break
@@ -1574,6 +1645,8 @@ wss.on('connection', (ws) => {
     }
     // 斷線保留：保留期內可用 resumeToken 恢復，期滿才廣播 leave。
     p.ws = null
+    settleChant(p, now())
+    p.chantAt = null
     // 隊伍不等保留期：不讓不在線的人佔著隊伍（ws 先清掉，廣播不會送回這條已關的連線）
     clearTeam(p)
     clearHold(p)
