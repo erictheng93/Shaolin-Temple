@@ -54,6 +54,7 @@ pub(super) fn knock_player(
         to_z,
         at: now_ms(),
     };
+    pl.chant_at = None;
     pl.knocked_until = Some(knocked_until);
     pl.immune_until = Some(immune_until);
     pl.x = to_x;
@@ -645,12 +646,11 @@ impl Room {
         // 每個物理步，對每台有人開且速率 ≥ minSpeed 的車、每位庭院在線且未騎乘、
         // now ≥ knocked_until、now ≥ immune_until 的玩家：distance_to_car ≤ hitRadius 即撞飛。
         let mut knocks = Vec::new();
+        let mut awards = Vec::new();
         let game_zone = &p_params.booth.zone;
 
         for (&c, car) in &self.cars {
-            if car.driver.is_none() {
-                continue;
-            }
+            let Some(driver) = &car.driver else { continue };
             let Some(st) = self.vehicles.car(c) else {
                 continue;
             };
@@ -668,7 +668,6 @@ impl Room {
                     || pl.riding.is_some()
                     || pl.knocked_until.is_some_and(|t| now < t)
                     || pl.immune_until.is_some_and(|t| now < t)
-                    || pl.dodging(now)
                     || game_zone.contains(pl.x, pl.z)
                 {
                     continue;
@@ -679,6 +678,18 @@ impl Room {
                     .distance_to_car(c, pl.x as f32, pl.z as f32)
                     .is_some_and(|d| d <= p_params.knock.hit_radius)
                 {
+                    if pl.dodging(now) {
+                        if !pl.dodged.contains(&c) {
+                            pl.dodged.push(c);
+                            awards.push((pl.id.clone(), "dodge"));
+                        }
+                        continue;
+                    }
+                    if pl.take_finished_chant(now) {
+                        awards.push((pl.id.clone(), "chant"));
+                    }
+                    awards.push((driver.clone(), "driver"));
+                    awards.push((pl.id.clone(), "pin"));
                     let dist = crate::vehicles::knock_distance(speed, &p_params.knock);
                     knocks.push(knock_player(pl, dx, dz, dist as f64, now));
                 }
@@ -687,6 +698,10 @@ impl Room {
 
         for msg in knocks {
             self.broadcast(msg, now, |_| true);
+        }
+
+        for (id, track) in awards {
+            self.count_title(&id, track, now);
         }
 
         // 6. 空車清理

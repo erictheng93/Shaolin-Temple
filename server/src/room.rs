@@ -17,6 +17,7 @@ use std::{
 };
 
 mod arena;
+mod titles;
 mod vehicles;
 use tokio::{
     sync::{
@@ -84,7 +85,7 @@ impl RoomConfig {
             capacity,
             tick: Duration::from_millis(100),
             resume_grace: Duration::from_secs(30),
-            outbound_capacity: 64,
+            outbound_capacity: 128,
             stale_move: Duration::from_secs(1),
             session_clock: SessionClock::Wall,
         }
@@ -157,6 +158,10 @@ enum RoomCommand {
         who: Who,
         outfit: u8,
     },
+    Title {
+        who: Who,
+        track: Option<usize>,
+    },
     Merit {
         who: Who,
         merit: u32,
@@ -212,6 +217,12 @@ pub(crate) struct Player {
     team: u8,
     hold: u8,
     jumped_at: Option<Instant>,
+    counts: [u32; crate::titles::TRACK_COUNT],
+    foot: Option<usize>,
+    title: Option<usize>,
+    title_manual: bool,
+    chant_at: Option<Instant>,
+    dodged: Vec<u8>,
     flash_at: Option<Instant>,
     kick_at: Option<Instant>,
     sport_bucket: crate::rate_limit::Bucket,
@@ -688,7 +699,7 @@ impl Room {
             action: p.action.clone(),
             outfit: p.outfit,
             merit: p.merit,
-            title: None,
+            title: p.display_title(),
             broom: p.broom,
             team: p.team,
             hold: p.hold,
@@ -707,6 +718,7 @@ impl Room {
                 .values()
                 .map(|q| PlayerSnapshot {
                     merit: 0,
+                    title: None,
                     ..Self::snapshot(q)
                 })
                 .collect(),
@@ -766,6 +778,12 @@ impl Room {
             team: 0,
             hold: 0,
             jumped_at: None,
+            counts: Default::default(),
+            foot: None,
+            title: None,
+            title_manual: false,
+            chant_at: None,
+            dodged: Vec::new(),
             flash_at: None,
             kick_at: None,
             velocity: (0., 0.),
@@ -830,6 +848,7 @@ impl Room {
             .find(|p| p.token == token && p.grace_until.is_none_or(|t| t > now))?
             .id
             .clone();
+        self.settle_chant(&id, now);
         if self.players.get(&id).is_some_and(|p| p.riding.is_some()) {
             self.dismount(&id, now);
         }
@@ -841,6 +860,7 @@ impl Room {
         let p = self.players.get_mut(&id)?;
         p.sport_position = None;
         p.velocity = (0., 0.);
+        p.chant_at = None;
         p.token = token;
         p.auth = auth;
         let renamed = p.name != name && p.take_rename(now);
@@ -945,6 +965,12 @@ impl Room {
                         .game
                         .round_message(self.session_ms(now) as u64)
                         .is_none_or(|round| link.tx.try_send(round).is_ok())))
+            && self
+                .players
+                .values()
+                .filter(|q| q.title.is_some())
+                .all(|q| link.tx.try_send(q.title_message()).is_ok())
+            && link.tx.try_send(p.unlocked_message()).is_ok()
     }
 
     /// 通知同房（連線中、符合 `to`）的玩家。不可丟棄的訊息放不進佇列代表慢速接收者，
@@ -974,6 +1000,7 @@ impl Room {
 
     /// 連線中斷：保留玩家 `resume_grace`，立即視為停止（下個 tick 廣播一次），不廣播 leave。
     fn detach(&mut self, id: &str, now: Instant) {
+        self.settle_chant(id, now);
         let Some(p) = self.players.get_mut(id) else {
             return;
         };
@@ -984,6 +1011,7 @@ impl Room {
             return;
         };
         self.vehicles.set_walker(p.n, None);
+        p.chant_at = None;
         if p.link.take().is_some() {
             p.grace_until = Some(now + self.config.resume_grace);
             if p.moving {
@@ -1139,6 +1167,7 @@ impl Room {
         direction: Option<f64>,
         now: Instant,
     ) {
+        self.settle_chant(&who.id, now);
         let bell_open = self.bell_open;
         let mut ring_start = None;
         let Some(p) = self
@@ -1202,7 +1231,9 @@ impl Room {
         }
         p.acks.push_back((req_id, ack.clone()));
         if let (None, Some(id), Some(code)) = (reason, known, world::action_code(&action)) {
+            p.chant_at = (id == "chant").then_some(now);
             if flash {
+                p.dodged.clear();
                 p.flash_at = Some(now);
             }
             if kick {
@@ -1244,6 +1275,11 @@ impl Room {
             self.broadcast(message, now, |q| {
                 (everywhere || q.zone.id == zone) && q.id != who.id
             });
+            match action.as_str() {
+                "bear_shake" => self.count_title(&who.id, "bear", now),
+                "bell" | "struck" => self.count_title(&who.id, &action, now),
+                _ => {}
+            }
             if kick {
                 self.kick_forward(&who.id, now);
             }
@@ -1280,9 +1316,12 @@ impl Room {
                 Some((distance, p.n, p.id.clone(), dx, dz))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        if let Some((_, _, id, dx, dz)) = target {
-            let msg = vehicles::knock_player(self.players.get_mut(&id).unwrap(), dx, dz, 1.5, now);
+        if let Some((_, _, victim, dx, dz)) = target {
+            self.settle_chant(&victim, now);
+            let msg =
+                vehicles::knock_player(self.players.get_mut(&victim).unwrap(), dx, dz, 1.5, now);
             self.broadcast(msg, now, |p| p.zone.id == zone.id);
+            self.count_title(id, "kicker", now);
         }
     }
 
@@ -1419,6 +1458,7 @@ impl Room {
     }
 
     fn switch_zone(&mut self, who: &Who, target: &str, now: Instant) {
+        self.settle_chant(&who.id, now);
         let Some(p) = self.live(who) else { return };
         if p.riding.is_some() {
             let error = ServerMessage::Error {
@@ -1446,6 +1486,7 @@ impl Room {
             return;
         };
         // 位置改為伺服器端的出入口落點，不採用客戶端送來的座標。
+        p.chant_at = None;
         (p.zone, p.x, p.z, p.heading) = (zone, spawn.x, spawn.z, spawn.heading);
         p.budget = BUDGET_START;
         p.moving = false;
@@ -1542,6 +1583,14 @@ impl Room {
             .collect();
         for id in closed {
             self.detach(&id, now);
+        }
+        let finished: Vec<_> = self
+            .players
+            .values_mut()
+            .filter_map(|p| p.take_finished_chant(now).then(|| p.id.clone()))
+            .collect();
+        for id in finished {
+            self.count_title(&id, "chant", now);
         }
         let expired: Vec<String> = self
             .players
@@ -1693,7 +1742,8 @@ async fn run_room(
                     RoomCommand::Rename { who, name } => room.rename(&who, name, now),
                     RoomCommand::Chat { who, text } => room.chat(&who, text, now),
                     RoomCommand::Outfit { who, outfit } => room.set_outfit(&who, outfit, now),
-                    RoomCommand::Merit { who, merit } => room.set_merit(&who, merit, now),
+                                          RoomCommand::Title { who, track } => room.set_title(&who, track, now),
+                      RoomCommand::Merit { who, merit } => room.set_merit(&who, merit, now),
                     RoomCommand::Fair { who, open } => room.set_fair(&who, open, now),
                     RoomCommand::Team { who, team } => room.set_team(&who, team, now),
                     RoomCommand::Match { who, on } => room.set_match(&who, on, now),

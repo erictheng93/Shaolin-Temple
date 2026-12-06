@@ -310,7 +310,11 @@ async fn session_inner(
                             member.outfit(outfit).await;
                         }
                     }
-                    ClientMessage::Title { .. } => {}
+                    ClientMessage::Title { track } => {
+                        member
+                            .title(track.as_str().and_then(crate::titles::track_index))
+                            .await
+                    }
                     ClientMessage::Merit { merit } => {
                         // 無效值直接丟棄；與目前相同的值由房間判斷、不廣播。
                         if let Some(merit) = parse_merit(&merit) {
