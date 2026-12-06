@@ -294,3 +294,10 @@ describe('balls 二進位幀（與 Rust 共用的測試向量）', () => {
 it('工具間入口與伺服器共用固定資料', () => {
   expect(TOOL_SHED_ENTRANCE).toEqual(fixtures.toolShedEntrance)
 })
+
+it('舊分頁接受未識別稱號並只保留已知的解鎖線', () => {
+  const title = { t: 'title', id: 'a', track: 'future', tier: 2 }
+  expect(decode(JSON.stringify(title))).toEqual(title)
+  expect(decode(JSON.stringify({ t: 'titles', unlocked: { future: 3, bear: 1 } })))
+    .toEqual({ t: 'titles', unlocked: { bear: 1 } })
+})

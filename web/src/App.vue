@@ -225,6 +225,9 @@ function toggleMute() {
     <SettingsPanel
       v-if="settingsOpen"
       :settings="settings"
+      :unlocked="ui?.status === 'online' ? ui.unlockedTitles : {}"
+      :selected-title="ui?.selectedTitle ?? null"
+      @title="(track) => core?.setTitle(track)"
       :active-quality="ui?.quality ?? 'medium'"
       :loaded-preset="loadedPreset"
       :auth="ui?.auth ?? 'guest'"

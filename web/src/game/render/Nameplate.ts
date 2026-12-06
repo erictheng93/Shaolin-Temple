@@ -1,9 +1,13 @@
 import * as THREE from 'three'
+import type { Title } from '../net/protocol'
+import { titleKey } from '../world/titles'
 import { t } from '../../i18n'
 
 /** 名牌高度（公尺）；寬度依文字長度。 */
 const LABEL_HEIGHT = 0.28
 /** 貼圖的像素高度：名字一行 44 px（字級 28 px），功德一行 34 px（字級 25 px）。 */
+const TITLE_PX = 28
+const TITLE_COLORS = ['#d9a066', '#d8dde3', '#ffd54f'] as const
 const NAME_PX = 44
 const MERIT_PX = 34
 /** 功德那一行的世界高度（公尺）；泡泡與名牌的位置要為它多升高一行。 */
@@ -11,7 +15,7 @@ export const MERIT_LINE_HEIGHT = (MERIT_PX / NAME_PX) * LABEL_HEIGHT
 /** 功德為 0 時第二行的顏色（亮一點的紅，在深色底上讀得清楚）。 */
 const MERIT_ZERO_COLOR = '#ff8a80'
 
-function makeLabelTexture(text: string, merit: number): THREE.CanvasTexture {
+function makeLabelTexture(text: string, merit: number, title?: Title): THREE.CanvasTexture {
   const c = document.createElement('canvas')
   const ctx = c.getContext('2d')!
   const font = '500 28px system-ui, "Noto Sans TC", sans-serif'
@@ -21,7 +25,8 @@ function makeLabelTexture(text: string, merit: number): THREE.CanvasTexture {
   const nameW = ctx.measureText(text).width
   ctx.font = meritFont
   const w = Math.ceil(Math.max(nameW, ctx.measureText(meritText).width)) + 24
-  const h = NAME_PX + MERIT_PX
+  const top = title ? TITLE_PX : 0
+  const h = top + NAME_PX + MERIT_PX
   c.width = w
   c.height = h
   ctx.fillStyle = 'rgba(20,22,28,0.55)'
@@ -30,12 +35,21 @@ function makeLabelTexture(text: string, merit: number): THREE.CanvasTexture {
   ctx.fill()
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
+  if (title) {
+    const name = t(titleKey(title.track, title.tier))
+    ctx.font = '700 21px system-ui, "Noto Sans TC", sans-serif'
+    ctx.lineWidth = 3
+    ctx.strokeStyle = '#252125'
+    ctx.strokeText(name, w / 2, top / 2, w - 8)
+    ctx.fillStyle = TITLE_COLORS[title.tier - 1]!
+    ctx.fillText(name, w / 2, top / 2, w - 8)
+  }
   ctx.font = font
   ctx.fillStyle = '#f4efe6'
-  ctx.fillText(text, w / 2, 23)
+  ctx.fillText(text, w / 2, top + 23)
   ctx.font = meritFont
   ctx.fillStyle = merit === 0 ? MERIT_ZERO_COLOR : '#e8d6a0'
-  ctx.fillText(meritText, w / 2, NAME_PX + MERIT_PX / 2 - 1)
+  ctx.fillText(meritText, w / 2, top + NAME_PX + MERIT_PX / 2 - 1)
   const tex = new THREE.CanvasTexture(c)
   tex.colorSpace = THREE.SRGBColorSpace
   return tex
@@ -50,6 +64,16 @@ export class Nameplate {
   private material: THREE.SpriteMaterial | null = null
   private texture: THREE.CanvasTexture | null = null
   private text = ''
+  private title?: Title
+  get titleHeight(): number {
+    return this.title ? TITLE_PX / NAME_PX * LABEL_HEIGHT : 0
+  }
+
+  setTitle(title?: Title): void {
+    this.title = title
+    this.redraw()
+  }
+
   private merit = 0
   private visible = true
   private y = 0
@@ -64,7 +88,7 @@ export class Nameplate {
   /** 名牌的高度（公尺，相對於 parent）；戴斗笠的衣裝會升高，換衣裝時重新設定。 */
   setY(y: number): void {
     this.y = y
-    if (this.sprite) this.sprite.position.y = y + MERIT_LINE_HEIGHT / 2
+    if (this.sprite) this.sprite.position.y = y + (MERIT_LINE_HEIGHT + this.titleHeight) / 2
   }
 
   get name(): string {
@@ -98,18 +122,18 @@ export class Nameplate {
       if (this.sprite) this.sprite.visible = false
       return
     }
-    const tex = makeLabelTexture(name, this.merit)
+    const tex = makeLabelTexture(name, this.merit, this.title)
     this.texture = tex
     if (!this.material || !this.sprite) {
       this.material = new THREE.SpriteMaterial({ map: tex, depthWrite: false, transparent: true })
       this.sprite = new THREE.Sprite(this.material)
-      this.sprite.position.y = this.y + MERIT_LINE_HEIGHT / 2
       this.parent.add(this.sprite)
     } else {
       // 從沒有貼圖（名字曾被清空）換回有貼圖時 shader 的 USE_MAP 會變，要重新編譯
       if (!this.material.map) this.material.needsUpdate = true
       this.material.map = tex
     }
+    this.setY(this.y)
     const img = tex.image as HTMLCanvasElement
     // 名牌底邊維持在原來的高度，多出來的功德那一行往上長（見 setY 的 + MERIT_LINE_HEIGHT / 2）
     const h = (img.height / NAME_PX) * LABEL_HEIGHT
