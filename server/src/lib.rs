@@ -9,6 +9,7 @@ pub mod rate_limit;
 pub mod room;
 pub mod shutdown;
 pub mod sports;
+pub mod titles;
 pub mod vehicles;
 pub mod world;
 
