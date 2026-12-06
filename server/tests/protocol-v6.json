@@ -6,6 +6,9 @@
   "teamCount": 3,
   "kindCount": 4,
   "server": [
+    {"t": "title", "id": "a", "track": "bear", "tier": 2},
+    {"t": "title", "id": "a", "track": null},
+    {"t": "titles", "unlocked": {"bear": 2}},
     {"t": "broom", "id": "a", "held": true},
     {"t": "broom", "id": "a", "held": false},
     {"t": "broom", "id": "a", "held": false, "to": "b"},
@@ -374,6 +377,8 @@
     }
   ],
   "client": [
+    {"t": "title", "track": "bear"},
+    {"t": "title", "track": null},
     {"t": "broom", "op": "take"},
     {"t": "broom", "op": "return"},
     {"t": "broom", "op": "drop"},
@@ -534,6 +539,11 @@
   ],
   "invalid": {
     "server": [
+      {"name": "title tier 0", "message": {"t": "title", "id": "a", "track": "bear", "tier": 0}},
+      {"name": "title tier 4", "message": {"t": "title", "id": "a", "track": "bear", "tier": 4}},
+      {"name": "title tier 1.5", "message": {"t": "title", "id": "a", "track": "bear", "tier": 1.5}},
+      {"name": "title missing id", "message": {"t": "title", "track": null}},
+      {"name": "titles invalid tier", "message": {"t": "titles", "unlocked": {"bear": 4}}},
       {"name": "merit 負數", "message": {"t": "merit", "id": "a", "merit": -1}},
       {"name": "merit 小數", "message": {"t": "merit", "id": "a", "merit": 1.5}},
       {"name": "merit 字串", "message": {"t": "merit", "id": "a", "merit": "3"}},
@@ -1158,6 +1168,7 @@
       }
     ],
     "client": [
+      {"name": "title unknown", "message": {"t": "title", "track": "future"}},
       {"name": "merit 負數", "message": {"t": "merit", "merit": -1}},
       {"name": "merit 小數", "message": {"t": "merit", "merit": 1.5}},
       {"name": "merit 字串", "message": {"t": "merit", "merit": "3"}},

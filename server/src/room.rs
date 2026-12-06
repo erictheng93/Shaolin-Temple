@@ -688,6 +688,7 @@ impl Room {
             action: p.action.clone(),
             outfit: p.outfit,
             merit: p.merit,
+            title: None,
             broom: p.broom,
             team: p.team,
             hold: p.hold,

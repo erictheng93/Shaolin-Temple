@@ -33,6 +33,7 @@ fn full_room_welcome_fits_message_limit() {
         outfit: crate::protocol::OUTFIT_COUNT - 1,
         // welcome 不帶功德（以後續 merit 訊息補送），所以最壞情境沒有 merit 欄位。
         merit: 0,
+        title: None,
         broom: true,
         team: 2,
         hold: 1,

@@ -94,6 +94,9 @@ pub enum ClientMessage {
         outfit: Value,
     },
     /// 更新功德值（本機帳本的結果）。無效值（非整數、負數、超過 [`MERIT_MAX`]）直接丟棄。
+    Title {
+        track: Value,
+    },
     Merit {
         merit: Value,
     },
@@ -182,6 +185,28 @@ pub struct PlayerAction {
     pub id: String,
     pub started_at: f64,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+pub struct TitleTier(u8);
+impl TryFrom<u8> for TitleTier {
+    type Error = &'static str;
+    fn try_from(tier: u8) -> Result<Self, Self::Error> {
+        (1..=3)
+            .contains(&tier)
+            .then_some(Self(tier))
+            .ok_or("invalid title tier")
+    }
+}
+impl From<TitleTier> for u8 {
+    fn from(tier: TitleTier) -> Self {
+        tier.0
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Title {
+    pub track: String,
+    pub tier: TitleTier,
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -206,6 +231,8 @@ pub struct PlayerSnapshot {
     /// 功德值（0～[`MERIT_MAX`]）。0 時省略（前端視缺少為 0）。`welcome` 一律不帶，改由之後的 `merit` 訊息補送。
     #[serde(default, skip_serializing_if = "is_zero")]
     pub merit: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<Title>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
@@ -412,6 +439,15 @@ pub enum ServerMessage {
         outfit: u8,
     },
     /// 某玩家的功德值變動。廣播給同房所有在線玩家（不分場景、含本人）。
+    Title {
+        id: String,
+        track: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tier: Option<TitleTier>,
+    },
+    Titles {
+        unlocked: std::collections::BTreeMap<String, TitleTier>,
+    },
     Merit {
         id: String,
         merit: u32,
@@ -581,6 +617,13 @@ impl ClientMessage {
             Self::Arena { layout } => *layout < ARENA_LAYOUT_COUNT,
             Self::Team { team } => *team < TEAM_COUNT,
             Self::Claim | Self::Drive { .. } | Self::Fair { .. } | Self::Match { .. } => true,
+            Self::Title { track } => {
+                track.is_null()
+                    || track
+                        .as_str()
+                        .and_then(crate::titles::track_index)
+                        .is_some()
+            }
             Self::Merit { merit } => parse_merit(merit).is_some(),
             Self::Move { .. } | Self::Stop { .. } | Self::Ping { .. } | Self::Outfit { .. } => true,
         }
