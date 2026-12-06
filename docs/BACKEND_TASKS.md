@@ -170,7 +170,7 @@
 - 房間 tick 預設 10 Hz（設定值 `TICK_HZ`）。tick 內只送「本 tick 有變動」的玩家，合併成一則 `moves`；座標與 heading 四捨五入到 0.01。靜止的玩家完全不送。
 - 依場景過濾：`moves` 與 `action` 只送給同場景的玩家（`zone`、`join`、`leave` 送給同房所有人，讓客戶端維持名單）；庭院的 `bell` 例外，送給所有場景（見上方第 4 點）。
 - 停下時送一次 `moving: 0`，之後不再重送。
-- 每條連線的發送佇列有上限（預設 64 則）。佇列滿時：
+- 每條連線的發送佇列有上限（預設 128 則，容納滿房補送的 50 則功德、50 則稱號及入房狀態）。佇列滿時：
   - `moves` 可丟棄（下一個 tick 會有更新的位置）。
   - `welcome`／`join`／`leave`／`ack`／`action` 不可丟棄；若這些也放不進去，判定為慢速接收者並關閉連線（close code 1013）。
 - 房間 task 不能因為任何單一連線的寫入而阻塞（只用 `try_send`）。
@@ -870,6 +870,17 @@ Dokploy 上部署伺服器映像與前端靜態檔；前端建置設定 `VITE_WS
 - **已準備**（細節與步驟見 [DEPLOY.md](DEPLOY.md)）：`web/Dockerfile`＋`web/deploy/nginx.conf`（SPA 回退、MIME、快取、gzip）、`deploy/docker-compose.yml`＋`deploy/.env.example`（Dokploy Domains 分頁設網域，不手寫 Traefik 標籤；healthcheck、記憶體上限、日誌輪替、`stop_grace_period: 5s`）、伺服器 `--healthcheck` 子命令（distroless 沒有 curl）、CI 的 web 映像建置檢查。兩個映像已在本機 Docker 建置並實測回應標頭與健康檢查。
 - **尚未做**：主機、網域與 Dokploy 皆未提供，沒有實際部署；Traefik 路由／TLS／wss、`/metrics` 不外洩、正式環境壓測與 1 vCPU／2 GiB 餘裕判斷都未執行。`loadtest` 不支援 `wss://`（壓測改走暫時的 HTTP 測試網域，TLS 成本未計）。
 
+## 玩家稱號 `title`
+
+房間在記憶體內保存十條稱號線的次數，以 `shared/titles.json` 的順序與門檻判級。每筆成功動作只記一次。誦經需完成 24 秒，足球依首次有效進球決定慣用腳，烏龍球略過。車輛撞飛分別為駕駛與行人記次，閃身只計本來會撞上的車，同一次閃身對同一台車最多一次。訪客與登入玩家都可在保留期內以 `resumeToken` 接回記錄。
+
+- 上行 `{t:'title', track}` 與衣裝、功德共用限速。玩家可選已解鎖線的最高級，或以 `null` 隱藏；有效選擇會記為手動。
+- 下行 `{t:'title', id, track, tier}` 送給同房所有在線玩家，隱藏時送 `track: null` 並省略 `tier`。自動模式掛剛升級的線，手動模式只更新目前所掛線的等級。
+- `{t:'titles', unlocked}` 僅送本人，加入、恢復及升級時提供完整清單。`welcome` 後逐人補送所掛稱號，`join` 的玩家快照直接帶稱號。首次清單只還原畫面。
+- 在 `web/` 執行 `MOCK_TITLES=fast npm run mock -- 5`，所有線門檻暫用 1／2／3。正式門檻與測試邊界共用 JSON。
+
 ## T10 持久化（P2）
+
+第二期在 PostgreSQL 以登入身分 `provider:sub` 保存各線累計次數、首次進球決定的 `foot`、目前所掛稱號線（可空）及是否已手動選擇。訪客沿用記憶體保留期。同一期將功德裁定移至伺服器。
 
 等玩法定案：決定要保存的資料（例如帳號、累計次數）後再設計資料表、連線池大小與寫入批次策略。**註記（2026-12-04）：功德目前是客戶端權威**（本機 localStorage、可被竄改，見「玩家功德 `merit` 與雷擊動作 `struck`」）；T10 要把功德改為伺服器保存與裁定（`world/merit.ts` 的 `MERIT_RULES` 搬到伺服器，雷擊判定亦可改由伺服器發動），前端只換 `MeritLedger` 的資料來源。在此之前不建立 PostgreSQL 依賴。
