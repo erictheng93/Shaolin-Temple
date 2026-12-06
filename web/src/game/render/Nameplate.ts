@@ -20,11 +20,16 @@ function makeLabelTexture(text: string, merit: number, title?: Title): THREE.Can
   const ctx = c.getContext('2d')!
   const font = '500 28px system-ui, "Noto Sans TC", sans-serif'
   const meritFont = '600 25px system-ui, "Noto Sans TC", sans-serif'
+  const titleFont = '700 21px system-ui, "Noto Sans TC", sans-serif'
+  const titleText = title ? t(titleKey(title.track, title.tier)) : ''
   const meritText = t('nameplate.merit', { n: merit })
   ctx.font = font
   const nameW = ctx.measureText(text).width
   ctx.font = meritFont
-  const w = Math.ceil(Math.max(nameW, ctx.measureText(meritText).width)) + 24
+  const meritW = ctx.measureText(meritText).width
+  ctx.font = titleFont
+  const titleW = title ? ctx.measureText(titleText).width : 0
+  const w = Math.ceil(Math.max(nameW, meritW, titleW)) + 24
   const top = title ? TITLE_PX : 0
   const h = top + NAME_PX + MERIT_PX
   c.width = w
@@ -36,13 +41,12 @@ function makeLabelTexture(text: string, merit: number, title?: Title): THREE.Can
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   if (title) {
-    const name = t(titleKey(title.track, title.tier))
-    ctx.font = '700 21px system-ui, "Noto Sans TC", sans-serif'
+    ctx.font = titleFont
     ctx.lineWidth = 3
     ctx.strokeStyle = '#252125'
-    ctx.strokeText(name, w / 2, top / 2, w - 8)
+    ctx.strokeText(titleText, w / 2, top / 2)
     ctx.fillStyle = TITLE_COLORS[title.tier - 1]!
-    ctx.fillText(name, w / 2, top / 2, w - 8)
+    ctx.fillText(titleText, w / 2, top / 2)
   }
   ctx.font = font
   ctx.fillStyle = '#f4efe6'

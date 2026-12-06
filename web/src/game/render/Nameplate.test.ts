@@ -89,7 +89,7 @@ describe('Nameplate', () => {
   })
 })
 
-it('稱號第三行沿用同一個 sprite 與寬度，移除後恢復原高度', () => {
+it('長稱號以原字寬顯示在同一個 sprite，移除後恢復原尺寸', () => {
   const parent = new THREE.Group()
   const plate = new Nameplate(parent, '慧明')
   const sprite = spriteOf(parent)!
@@ -99,7 +99,10 @@ it('稱號第三行沿用同一個 sprite 與寬度，移除後恢復原高度',
   plate.setTitle({ track: 'bell', tier: 2 })
   expect(old).toHaveBeenCalledOnce()
   expect(parent.children).toEqual([sprite])
-  expect(sprite.scale.x).toBeCloseTo(size.x)
+  const canvas = sprite.material.map!.image as HTMLCanvasElement
+  const titleWidth = canvas.getContext('2d')!.measureText('做一天和尚撞一天鐘').width
+  expect(canvas.width).toBeGreaterThanOrEqual(titleWidth + 24)
+  expect(sprite.scale.x).toBeGreaterThan(size.x)
   expect(sprite.scale.y).toBeGreaterThan(size.y)
   expect(sprite.position.y - y).toBeCloseTo((sprite.scale.y - size.y) / 2)
   plate.setTitle()
