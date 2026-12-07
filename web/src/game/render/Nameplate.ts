@@ -12,7 +12,7 @@ const NAME_PX = 44
 const MERIT_PX = 34
 /** 功德那一行的世界高度（公尺）；泡泡與名牌的位置要為它多升高一行。 */
 export const MERIT_LINE_HEIGHT = (MERIT_PX / NAME_PX) * LABEL_HEIGHT
-/** 功德為 0 時第二行的顏色（亮一點的紅，在深色底上讀得清楚）。 */
+/** 功德為 0 時那一行的顏色（亮一點的紅，在深色底上讀得清楚）。 */
 const MERIT_ZERO_COLOR = '#ff8a80'
 
 function makeLabelTexture(text: string, merit: number, title?: Title): THREE.CanvasTexture {
@@ -48,12 +48,13 @@ function makeLabelTexture(text: string, merit: number, title?: Title): THREE.Can
     ctx.fillStyle = TITLE_COLORS[title.tier - 1]!
     ctx.fillText(titleText, w / 2, top / 2)
   }
-  ctx.font = font
-  ctx.fillStyle = '#f4efe6'
-  ctx.fillText(text, w / 2, top + 23)
+  // 由上到下：稱號、功德、名字（名字貼著頭頂）
   ctx.font = meritFont
   ctx.fillStyle = merit === 0 ? MERIT_ZERO_COLOR : '#e8d6a0'
-  ctx.fillText(meritText, w / 2, top + NAME_PX + MERIT_PX / 2 - 1)
+  ctx.fillText(meritText, w / 2, top + MERIT_PX / 2 + 1)
+  ctx.font = font
+  ctx.fillStyle = '#f4efe6'
+  ctx.fillText(text, w / 2, top + MERIT_PX + NAME_PX / 2 - 1)
   const tex = new THREE.CanvasTexture(c)
   tex.colorSpace = THREE.SRGBColorSpace
   return tex
@@ -112,7 +113,7 @@ export class Nameplate {
     this.set(this.text, merit)
   }
 
-  /** 以目前的名字與功德重畫（語言切換時第二行的文字會變）。 */
+  /** 以目前的名字與功德重畫（語言切換時功德那一行的文字會變）。 */
   refresh(): void {
     if (this.text) this.redraw()
   }
