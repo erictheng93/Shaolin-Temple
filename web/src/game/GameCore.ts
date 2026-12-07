@@ -20,6 +20,7 @@ import { gameplayModules } from './gameplay/modules'
 import type { GameEvents, GameplayApi } from './gameplay/types'
 import { InputController } from './input/InputController'
 import { NetworkClient, type ConnectionStatus } from './net/NetworkClient'
+import { titleKey } from './world/titles'
 import { sanitizeChat, type AuthKind, type BroomOp, type ServerMessage } from './net/protocol'
 import { BellStriker } from './render/BellStriker'
 import { ResourceTracker } from './render/ResourceTracker'
@@ -108,6 +109,8 @@ const SERVER_ERRORS = new Map<string, MessageKey>([
 
 /** 給 Vue 的低頻狀態摘要。遊戲核心只在內容改變時推送；字串在推送當下以目前語言解析。 */
 export interface UiState {
+  unlockedTitles: Record<string, number>
+  selectedTitle: string | null
   status: ConnectionStatus
   networkEnabled: boolean
   room: string | null
@@ -324,6 +327,7 @@ export class GameCore {
   private input: InputController
   private net: NetworkClient
   /** 本機功德帳本（localStorage）；本機為準，伺服器只負責轉送給其他人看。 */
+  private unlockedTitles: Record<string, number> | null = null
   private merit = new MeritLedger()
   private audio = new AudioManager()
   private actions = new ActionRegistry()
@@ -631,6 +635,10 @@ export class GameCore {
       return 'sent'
     }
     return res
+  }
+
+  setTitle(track: string | null): void {
+    this.net.setTitle(track)
   }
 
   /**
@@ -1680,6 +1688,8 @@ export class GameCore {
   private onServerMessage(m: ServerMessage): void {
     switch (m.t) {
       case 'welcome': {
+        this.unlockedTitles = null
+        this.players.setTitle(null)
         this.selfId = m.selfId
         this.room = m.room
         this.auth = m.auth
@@ -1773,6 +1783,27 @@ export class GameCore {
         // 自己的回音一律忽略：本機已立即套用，較舊的回音晚到不可把外觀改回去（setRemoteOutfit 只動遠端玩家）。
         if (m.id !== this.selfId) this.players.setRemoteOutfit(m.id, m.outfit)
         break
+      case 'title': {
+        const self = m.id === this.selfId
+        const changed = this.players.setTitle(self ? null : m.id, m.track === null ? undefined : m)
+        if (self && changed) this.pushUi(true)
+        break
+      }
+      case 'titles': {
+        const previous = this.unlockedTitles
+        const entries = Object.entries(m.unlocked)
+        if (previous && entries.length === Object.keys(previous).length && entries.every(([id, tier]) => previous[id] === tier)) break
+        this.unlockedTitles = m.unlocked
+        if (previous) {
+          for (const [track, tier] of entries) {
+            if (tier <= (previous[track] ?? 0)) continue
+            this.toast('title.unlocked', { name: t(titleKey(track, tier)) })
+            this.audio.play('daqing')
+          }
+        }
+        this.pushUi(true)
+        break
+      }
       case 'merit':
         // 自己的回音一律忽略（含 welcome 後補送的那一則）：本機帳本為準
         if (shouldApplyMeritEcho(this.selfId, m.id)) this.players.setMerit(m.id, m.merit)
@@ -2140,6 +2171,8 @@ export class GameCore {
     this.lastUiPerfCorrectionP95 = curCorrectionP95
 
     const state: UiState = {
+      unlockedTitles: this.unlockedTitles ?? {},
+      selectedTitle: this.players.local.title?.track ?? null,
       status: curStatus,
       networkEnabled: curNetworkEnabled,
       room: curRoom,

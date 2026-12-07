@@ -4,7 +4,7 @@ import { MERIT_LINE_HEIGHT, Nameplate } from './Nameplate'
 
 // 測試環境沒有 DOM：canvas 換成只記錄尺寸的替身（名牌只用到 2D context 的這幾個方法）。
 beforeEach(() => {
-  const ctx = { measureText: (t: string) => ({ width: t.length * 28 }), beginPath() {}, roundRect() {}, fill() {}, fillText() {} }
+  const ctx = { measureText: (t: string) => ({ width: t.length * 28 }), beginPath() {}, roundRect() {}, fill() {}, fillText() {}, strokeText() {} }
   vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) })
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -87,4 +87,26 @@ describe('Nameplate', () => {
     expect(empty.name).toBe('')
     empty.dispose()
   })
+})
+
+it('長稱號以原字寬顯示在同一個 sprite，移除後恢復原尺寸', () => {
+  const parent = new THREE.Group()
+  const plate = new Nameplate(parent, '慧明')
+  const sprite = spriteOf(parent)!
+  const size = sprite.scale.clone()
+  const y = sprite.position.y
+  const old = vi.spyOn(sprite.material.map!, 'dispose')
+  plate.setTitle({ track: 'bell', tier: 2 })
+  expect(old).toHaveBeenCalledOnce()
+  expect(parent.children).toEqual([sprite])
+  const canvas = sprite.material.map!.image as HTMLCanvasElement
+  const titleWidth = canvas.getContext('2d')!.measureText('做一天和尚撞一天鐘').width
+  expect(canvas.width).toBeGreaterThanOrEqual(titleWidth + 24)
+  expect(sprite.scale.x).toBeGreaterThan(size.x)
+  expect(sprite.scale.y).toBeGreaterThan(size.y)
+  expect(sprite.position.y - y).toBeCloseTo((sprite.scale.y - size.y) / 2)
+  plate.setTitle()
+  expect(sprite.scale.toArray()).toEqual(size.toArray())
+  expect(sprite.position.y).toBe(y)
+  plate.dispose()
 })

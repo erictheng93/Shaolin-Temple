@@ -37,6 +37,7 @@ async fn text(ws: &mut Ws, raw: &str) {
     ws.send(Message::Text(raw.to_owned().into())).await.unwrap();
     if raw == HELLO {
         assert!(next(ws).await.to_text().unwrap().contains("welcome"));
+        assert!(next_text(ws).await.contains("titles"));
     }
 }
 async fn next(ws: &mut Ws) -> Message {
@@ -198,6 +199,7 @@ async fn fifty_one_players_split_and_leave_is_room_local() {
         let welcome: serde_json::Value =
             serde_json::from_str(next(&mut ws).await.to_text().unwrap()).unwrap();
         assert_eq!(welcome["t"], "welcome");
+        assert!(next_text(&mut ws).await.contains("titles"));
         assert_eq!(
             welcome["players"].as_array().unwrap().len(),
             if i < 50 { i + 1 } else { 1 }

@@ -211,7 +211,7 @@ mod tests {
         let room = config.room_config();
         assert_eq!(room.tick, Duration::from_millis(100));
         assert_eq!(room.resume_grace, Duration::from_secs(30));
-        assert_eq!(room.outbound_capacity, 64);
+        assert_eq!(room.outbound_capacity, 128);
         assert_eq!(room.session_clock, SessionClock::Wall);
         let always = Config::parse(|k| Ok((k == "VEHICLE_SESSION").then(|| "always".into())));
         assert_eq!(

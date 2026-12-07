@@ -33,6 +33,7 @@ fn full_room_welcome_fits_message_limit() {
         outfit: crate::protocol::OUTFIT_COUNT - 1,
         // welcome 不帶功德（以後續 merit 訊息補送），所以最壞情境沒有 merit 欄位。
         merit: 0,
+        title: None,
         broom: true,
         team: 2,
         hold: 1,
@@ -320,6 +321,8 @@ fn kind(m: &ServerMessage) -> &'static str {
         ServerMessage::Team { .. } => "team",
         ServerMessage::Hold { .. } => "hold",
         ServerMessage::Round { .. } => "round",
+        ServerMessage::Title { .. } => "title",
+        ServerMessage::Titles { .. } => "titles",
     }
 }
 fn kinds(messages: &[ServerMessage]) -> Vec<&'static str> {
@@ -636,6 +639,7 @@ async fn zone_change_broadcasts_zone_then_syncs_the_switcher() {
 async fn courtyard_gate_leads_to_arena_and_back() {
     let room = spawn_room(RoomConfig::new(50));
     let mut p = connect(&room).await;
+    assert_eq!(kinds(&p.drain()), ["titles"]);
     // 庭院中央不能直接進演武場
     p.zone("arena").await;
     sleep(TICK).await;
@@ -678,6 +682,7 @@ async fn courtyard_gate_leads_to_arena_and_back() {
 async fn only_portal_positions_may_change_zone() {
     let room = spawn_room(RoomConfig::new(50));
     let mut p = connect(&room).await;
+    assert_eq!(kinds(&p.drain()), ["titles"]);
     // 庭院中央、未知場景、同一場景：invalid_zone，維持原場景
     for zone in ["hall", "nowhere", "courtyard"] {
         p.zone(zone).await;
@@ -1723,8 +1728,12 @@ fn collision_corrections_coalesce_and_flush_after_the_last_push() {
         (p.x, p.z) = (x, 8.0);
         p.trail = [(x, 8.0); 4];
     }
-    a_rx.try_recv().unwrap();
-    b_rx.try_recv().unwrap();
+    for rx in [&mut a_rx, &mut b_rx] {
+        assert_eq!(
+            kinds(&std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>()),
+            ["welcome", "titles"]
+        );
+    }
 
     room.position(&a, -0.2, 8.0, 0.0, true, now);
     for (who, rx) in [(&a, &mut a_rx), (&b, &mut b_rx)] {
@@ -2424,7 +2433,8 @@ fn football_routes_frames_scores_and_actions_and_restores_the_current_match() {
     let spectator = &who[1];
     let outside = &who[2];
     for r in &mut rx {
-        r.try_recv().unwrap();
+        assert!(matches!(r.try_recv(), Ok(ServerMessage::Welcome { .. })));
+        assert!(matches!(r.try_recv(), Ok(ServerMessage::Titles { .. })));
     }
     for w in [player, spectator] {
         room.live(w).unwrap().zone = &world::ARENA;
@@ -2503,7 +2513,7 @@ fn football_routes_frames_scores_and_actions_and_restores_the_current_match() {
         let msgs: Vec<_> = std::iter::from_fn(|| r.try_recv().ok()).collect();
         assert!(msgs.iter().any(|m| matches!(m,ServerMessage::Score {score:[1,0],side:0,by:Some(id),..} if id==&player.id)));
         if i == 2 {
-            assert_eq!(kinds(&msgs), ["score"]);
+            assert_eq!(kinds(&msgs), ["title", "score"]);
         }
     }
     let t = start + Duration::from_secs(3);
@@ -3025,6 +3035,7 @@ fn dodgeball_room(now: Instant) -> (Room, Vec<Who>, Vec<mpsc::Receiver<ServerMes
             r.try_recv()
                 .is_ok_and(|m| matches!(m, ServerMessage::Welcome { .. }))
         );
+        assert!(matches!(r.try_recv(), Ok(ServerMessage::Titles { .. })));
         assert!(matches!(
             r.try_recv(),
             Ok(ServerMessage::Arena { layout: 5 })
@@ -3222,7 +3233,10 @@ fn dodgeball_round_replay_handles_full_queues_and_a_room_resuming_at_once() {
             id
         );
         let messages: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
-        assert_eq!(kinds(&messages), ["welcome", "arena", "match", "round"]);
+        assert_eq!(
+            kinds(&messages),
+            ["welcome", "arena", "match", "round", "titles"]
+        );
         links.push(rx);
     }
 }
@@ -3313,4 +3327,128 @@ fn slow_broom_receiver_recovers_with_the_room() {
         );
         links.push(rx);
     }
+}
+
+#[test]
+fn title_events_unlock_broadcast_and_respect_manual_selection() {
+    use crate::titles::{TRACKS, track_index};
+    let now = Instant::now();
+    let (mut room, who, mut rx) = bell_crew(now, 2);
+    let actor = &who[0];
+    let index = |s: &str| track_index(s).unwrap();
+    let prime = |room: &mut Room, id: &str| {
+        let i = index(id);
+        room.live(actor).unwrap().counts[i] = TRACKS[i].tiers[0] - 1;
+    };
+    room.set_title(actor, Some(index("bear")), now);
+    assert!(!room.players[&actor.id].title_manual);
+    for (id, action) in [
+        ("bear", "bear_shake"),
+        ("bell", "bell"),
+        ("struck", "struck"),
+        ("chant", "chant"),
+    ] {
+        prime(&mut room, id);
+        room.action(actor, id.into(), action.into(), Some(0.), now);
+        room.action(actor, id.into(), action.into(), Some(0.), now);
+        if id == "chant" {
+            room.action(actor, "end".into(), "chant_end".into(), Some(0.), now);
+            let later = now + Duration::from_secs(24);
+            room.tick(later);
+            assert_eq!(
+                room.players[&actor.id].counts[index(id)],
+                TRACKS[index(id)].tiers[0] - 1
+            );
+            room.action(actor, "again".into(), action.into(), Some(0.), later);
+            room.tick(later + Duration::from_secs(24));
+        }
+        assert_eq!(
+            room.players[&actor.id].counts[index(id)],
+            TRACKS[index(id)].tiers[0]
+        );
+        for (n, r) in rx.iter_mut().enumerate() {
+            let msgs: Vec<_> = std::iter::from_fn(|| r.try_recv().ok()).collect();
+            assert!(
+                msgs.iter()
+                    .any(|m| matches!(m,ServerMessage::Title{track:Some(s),..} if s==id))
+            );
+            assert_eq!(
+                msgs.iter().any(
+                    |m| matches!(m,ServerMessage::Titles{unlocked} if unlocked.contains_key(id))
+                ),
+                n == 0
+            );
+        }
+    }
+    room.set_title(actor, None, now);
+    for foot in ["goal_left", "goal_right"] {
+        room.live(actor).unwrap().foot = Some(index(foot));
+        let score = |by| ServerMessage::Score {
+            score: [1, 0],
+            side: 0,
+            reason: "goal".into(),
+            by,
+            target: None,
+        };
+        room.count_goal(&score(None), now);
+        assert_eq!(room.players[&actor.id].counts[index(foot)], 0);
+        room.count_goal(&score(Some(actor.id.clone())), now);
+        assert!(room.players[&actor.id].title.is_none());
+        room.set_title(actor, Some(index(foot)), now);
+        assert!(
+            std::iter::from_fn(|| rx[1].try_recv().ok())
+                .any(|m| matches!(m,ServerMessage::Title{track:Some(s),..} if s==foot))
+        );
+        room.set_title(actor, None, now);
+    }
+}
+
+#[test]
+fn full_room_resumes_with_all_titles_and_merits() {
+    let now = Instant::now();
+    let (mut room, who, _links) = bell_crew(now, MAX_ROOM_CAPACITY);
+    let i = crate::titles::track_index("struck").unwrap();
+    for p in room.players.values_mut() {
+        p.counts[i] = u32::MAX;
+        p.title = Some(i);
+        p.title_manual = true;
+        p.merit = 100;
+    }
+    let p = &room.players[&who[0].id];
+    let (token, name) = (p.token.clone(), p.name.clone());
+    let (tx, mut rx) = mpsc::channel(room.config.outbound_capacity);
+    let back = room
+        .resume(&token, name, AuthKind::Guest, None, None, tx, now)
+        .unwrap();
+    room.count_title(&back.id, "struck", now);
+    assert!(room.players[&back.id].title_manual);
+    let msgs: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    assert!(
+        matches!(&msgs[0],ServerMessage::Welcome{players,..} if players.iter().all(|p|p.title.is_none() && p.merit==0))
+    );
+    assert_eq!(
+        msgs.iter().filter(|m| kind(m) == "title").count(),
+        MAX_ROOM_CAPACITY
+    );
+    assert_eq!(
+        msgs.iter().filter(|m| kind(m) == "merit").count(),
+        MAX_ROOM_CAPACITY
+    );
+    assert!(
+        matches!(msgs.last(),Some(ServerMessage::Titles{unlocked}) if u8::from(unlocked["struck"])==3)
+    );
+}
+
+#[test]
+fn completed_chant_counts_when_next_action_arrives_before_tick() {
+    let now = Instant::now();
+    let (mut room, who, _rx) = bell_crew(now, 1);
+    room.action(&who[0], "start".into(), "chant".into(), Some(0.), now);
+    let finished = now + Duration::from_millis(24_001);
+    room.action(&who[0], "next".into(), "bow".into(), Some(0.), finished);
+    room.tick(finished);
+    assert_eq!(
+        room.players[&who[0].id].counts[crate::titles::track_index("chant").unwrap()],
+        1
+    );
 }

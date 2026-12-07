@@ -2250,16 +2250,32 @@ fn car_dismounted_while_moving_falls_asleep() {
 #[test]
 fn flash_step_evades_an_occupied_car_only_during_the_step() {
     for side in ["flash_step_left", "flash_step_right"] {
-        let (mut room, rider, c, now, _rx) = room_with_rider_at_bay0();
+        let (mut room, rider, c, now, mut rx) = room_with_rider_at_bay0();
         let (p, _rx2) = add_walker(&mut room, EAST_OF_BAY0.0, EAST_OF_BAY0.1, now);
+        for (who, track) in [(&p, "dodge"), (&p, "pin"), (&rider, "driver")] {
+            let i = crate::titles::track_index(track).unwrap();
+            room.live(who).unwrap().counts[i] = crate::titles::TRACKS[i].tiers[0] - 1;
+        }
         room.action(&p, "flash".into(), side.into(), Some(0.0), now);
         let mut seq = 0;
         let during = now + Duration::from_millis(599);
         let (hit, exposed) = drive_pass(&mut room, &rider, &mut seq, c, &p.id, during, 30);
         assert!(exposed && !hit);
+        let i = crate::titles::track_index("dodge").unwrap();
+        assert_eq!(
+            room.players[&p.id].counts[i],
+            crate::titles::TRACKS[i].tiers[0]
+        );
         place_ahead_of(&mut room, &p.id, c);
         let after = now + Duration::from_millis(600);
         assert!(drive_pass(&mut room, &rider, &mut seq, c, &p.id, after, 15).0);
+        let tracks: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|m| match m {
+                ServerMessage::Title { track, .. } => track,
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tracks, ["dodge", "driver", "pin"]);
     }
 }
 
@@ -2272,13 +2288,23 @@ fn kick_hits_only_nearest_in_front_once_and_recovers_without_cars() {
         room.players.get_mut(&actor.id).unwrap().heading = 0.0;
         let (behind, _b) = add_walker(&mut room, 3.0, 2.4, now);
         let (sideways, _s) = add_walker(&mut room, 3.8, 3.1, now);
-        let (near, _n) = add_walker(&mut room, 3.0, 3.8, now);
+        let (near, mut _n) = add_walker(&mut room, 3.0, 3.8, now);
         let (far, _f) = add_walker(&mut room, 3.0, 4.3, now);
         let (other, _o) = add_walker(&mut room, 3.0, 3.5, now);
         room.players.get_mut(&other.id).unwrap().zone = &world::HALL;
+        let i = crate::titles::track_index("kicker").unwrap();
+        room.live(&actor).unwrap().counts[i] = crate::titles::TRACKS[i].tiers[0] - 1;
         for req in ["kick", "kick", "retry-other-side"] {
             room.action(&actor, req.into(), side.into(), Some(0.0), now);
         }
+        assert_eq!(
+            room.players[&actor.id].counts[i],
+            crate::titles::TRACKS[i].tiers[0]
+        );
+        assert!(
+            std::iter::from_fn(|| _n.try_recv().ok())
+                .any(|m| matches!(m,ServerMessage::Title{track:Some(s),..} if s=="kicker"))
+        );
         assert_eq!(room.players[&near.id].z, 5.3);
         for p in [&behind, &sideways, &far, &other, &actor] {
             assert!(room.players[&p.id].knocked_until.is_none());

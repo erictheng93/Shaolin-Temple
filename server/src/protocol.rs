@@ -93,6 +93,10 @@ pub enum ClientMessage {
     Outfit {
         outfit: Value,
     },
+    /// 選擇已解鎖的稱號線；傳入 null 表示隱藏稱號。
+    Title {
+        track: Value,
+    },
     /// 更新功德值（本機帳本的結果）。無效值（非整數、負數、超過 [`MERIT_MAX`]）直接丟棄。
     Merit {
         merit: Value,
@@ -182,6 +186,30 @@ pub struct PlayerAction {
     pub id: String,
     pub started_at: f64,
 }
+/// 稱號等級：1 為銅、2 為銀、3 為金。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+pub struct TitleTier(u8);
+impl TryFrom<u8> for TitleTier {
+    type Error = &'static str;
+    fn try_from(tier: u8) -> Result<Self, Self::Error> {
+        (1..=3)
+            .contains(&tier)
+            .then_some(Self(tier))
+            .ok_or("invalid title tier")
+    }
+}
+impl From<TitleTier> for u8 {
+    fn from(tier: TitleTier) -> Self {
+        tier.0
+    }
+}
+/// 玩家快照中掛出的稱號線與等級。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Title {
+    pub track: String,
+    pub tier: TitleTier,
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -206,6 +234,8 @@ pub struct PlayerSnapshot {
     /// 功德值（0～[`MERIT_MAX`]）。0 時省略（前端視缺少為 0）。`welcome` 一律不帶，改由之後的 `merit` 訊息補送。
     #[serde(default, skip_serializing_if = "is_zero")]
     pub merit: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<Title>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
@@ -411,6 +441,17 @@ pub enum ServerMessage {
         id: String,
         outfit: u8,
     },
+    /// 向同房玩家廣播目前掛出的稱號，隱藏時 track 為 null。
+    Title {
+        id: String,
+        track: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tier: Option<TitleTier>,
+    },
+    /// 僅送給本人，列出每條已解鎖稱號線的最高等級。
+    Titles {
+        unlocked: std::collections::BTreeMap<String, TitleTier>,
+    },
     /// 某玩家的功德值變動。廣播給同房所有在線玩家（不分場景、含本人）。
     Merit {
         id: String,
@@ -581,6 +622,13 @@ impl ClientMessage {
             Self::Arena { layout } => *layout < ARENA_LAYOUT_COUNT,
             Self::Team { team } => *team < TEAM_COUNT,
             Self::Claim | Self::Drive { .. } | Self::Fair { .. } | Self::Match { .. } => true,
+            Self::Title { track } => {
+                track.is_null()
+                    || track
+                        .as_str()
+                        .and_then(crate::titles::track_index)
+                        .is_some()
+            }
             Self::Merit { merit } => parse_merit(merit).is_some(),
             Self::Move { .. } | Self::Stop { .. } | Self::Ping { .. } | Self::Outfit { .. } => true,
         }

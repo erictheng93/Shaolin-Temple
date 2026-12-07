@@ -46,6 +46,7 @@ import {
   type CarWireState,
   type MoveTuple,
 } from './binaryFrame'
+import { isTitleTrack } from '../world/titles'
 import { clampMeritWire } from '../world/merit'
 
 export { MAX_MOVES_PER_MESSAGE, MAX_SHORT_ID, MAX_CARS, type MoveTuple, type CarWireState, type BallWireState }
@@ -62,6 +63,8 @@ export const CLIENT_STRING_LIMITS = { reqId: 128, resumeToken: 128, actionId: 32
 /** 伺服器認定的身份（welcome.auth）。 */
 export type AuthKind = 'guest' | 'google' | 'line'
 const AUTH_KINDS: readonly string[] = ['guest', 'google', 'line']
+
+export interface Title { track: string; tier: number }
 
 export interface PlayerSnapshot {
   id: string
@@ -83,6 +86,7 @@ export interface PlayerSnapshot {
    */
   outfit?: number
   /** 功德（0..MERIT_MAX）。省略（舊伺服器）視為 0；decode 後已夾到上限。 */
+  title?: Title
   merit?: number
   /** 演武場的隊伍：0 觀戰、1 龍隊、2 虎隊。省略視為 0；下行 0～255 的整數都收，不認得的當觀戰。 */
   team?: number
@@ -163,6 +167,7 @@ export type ClientMessage =
   /** 更換衣裝（不需 reqId／ack）：伺服器驗證、限速（同聊天）、與目前相同不廣播，否則廣播 outfit 給同房所有人（含本人）。 */
   | { t: 'outfit'; outfit: number }
   /** 回報自己的功德（0..MERIT_MAX 的整數）：伺服器驗證、限速（同聊天）、與目前相同不廣播，否則廣播 merit 給同房所有人（含本人）。 */
+  | { t: 'title'; track: string | null }
   | { t: 'merit'; merit: number }
   /** 領車：需在檔口範圍內；車種由伺服器依 shared/vehicles.json 的 weight 隨機分配（額滿的車種不參與）。 */
   | { t: 'claim' }
@@ -216,6 +221,8 @@ export type ServerMessage =
   /** 某玩家更換衣裝（同房、不分場景、含本人）。 */
   | { t: 'outfit'; id: string; outfit: number }
   /** 某玩家的功德改了（同房、不分場景、含本人）；decode 後已夾到 MERIT_MAX。 */
+  | ({ t: 'title'; id: string } & (Title | { track: null }))
+  | { t: 'titles'; unlocked: Record<string, number> }
   | { t: 'merit'; id: string; merit: number }
   /** 某玩家（含自己）的名字改了；name 是伺服器清理後的結果。送給同房所有人、不分場景。 */
   | { t: 'name'; id: string; name: string }
@@ -318,6 +325,7 @@ export class ChatLimiter {
 }
 
 export function encode(msg: ClientMessage): string {
+  if (msg.t === 'title' && msg.track !== null && !isTitleTrack(msg.track)) throw new Error('Unknown title track')
   return JSON.stringify(msg)
 }
 
@@ -329,12 +337,16 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 const isShortId = (v: unknown): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_SHORT_ID
 
+const isTier = (v: unknown): v is number => v === 1 || v === 2 || v === 3
+const isTitle = (v: unknown): v is Title => isObj(v) && isStr(v.track) && isTier(v.tier)
+
 function isPlayer(v: unknown): v is PlayerSnapshot {
   if (!isObj(v)) return false
   if (!isStr(v.id) || !isShortId(v.n) || !isStr(v.name) || !isNum(v.x) || !isNum(v.z) || !isNum(v.heading)) return false
   if (v.zone !== undefined && !isStr(v.zone)) return false
   if (v.broom !== undefined && typeof v.broom !== 'boolean') return false
   if (v.outfit !== undefined && !isOutfitWire(v.outfit)) return false
+  if (v.title !== undefined && !isTitle(v.title)) return false
   if (v.merit !== undefined && clampMeritWire(v.merit) === null) return false
   if (v.team !== undefined && !isByte(v.team)) return false
   if (v.hold !== undefined && !isByte(v.hold)) return false
@@ -490,6 +502,18 @@ export function decode(raw: unknown, ctx?: DecodeContext): ServerMessage | null 
       return isStr(m.id) && typeof m.held === 'boolean' && (m.to === undefined || isStr(m.to)) ? (m as ServerMessage) : null
     case 'outfit':
       return isStr(m.id) && isOutfitWire(m.outfit) ? (m as ServerMessage) : null
+    case 'title':
+      return isStr(m.id) && (m.track === null ? m.tier === undefined : isTitle(m)) ? m as ServerMessage : null
+    case 'titles': {
+      if (!isObj(m.unlocked)) return null
+      const unlocked: Record<string, number> = {}
+      for (const [track, tier] of Object.entries(m.unlocked)) {
+        if (!isTitleTrack(track)) continue
+        if (!isTier(tier)) return null
+        unlocked[track] = tier
+      }
+      return { t: 'titles', unlocked }
+    }
     case 'merit': {
       const merit = clampMeritWire(m.merit)
       return isStr(m.id) && merit !== null ? ({ ...m, merit } as ServerMessage) : null

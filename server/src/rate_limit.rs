@@ -118,6 +118,7 @@ impl RateLimiter {
             ClientMessage::Merit { .. } => Some(&mut self.merit),
             // fair、arena 與衣裝共用額度（都是低頻的狀態切換）
             ClientMessage::Outfit { .. }
+            | ClientMessage::Title { .. }
             | ClientMessage::Match { .. }
             | ClientMessage::Fair { .. }
             | ClientMessage::Arena { .. } => Some(&mut self.outfit),

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { titleKey } from '../game/world/titles'
 import { PROVIDER_LABELS } from '../game/core/auth'
 import { NAME_MAX_CHARS, randomTempleName } from '../game/core/names'
 import { assetPresetFor, needsReload, saveSettings, type QualityLevel, type QualityPreset, type QualitySetting, type Settings } from '../game/core/settings'
@@ -11,8 +12,15 @@ import OutfitPicker from './OutfitPicker.vue'
 
 // settings 是父層的 reactive 物件，直接修改即可（由父層 watch 儲存並套用）。名字例外：
 // 改名經 GameCore（rename 事件），以伺服器確認的結果寫回 settings.playerName。
-const props = defineProps<{ settings: Settings; activeQuality: QualityLevel; loadedPreset: QualityPreset; auth: AuthKind }>()
-const emit = defineEmits<{ close: []; rename: [name: string]; logout: [] }>()
+const props = defineProps<{ settings: Settings; activeQuality: QualityLevel; loadedPreset: QualityPreset; auth: AuthKind; unlocked: Record<string, number>; selectedTitle: string | null }>()
+const emit = defineEmits<{ close: []; rename: [name: string]; logout: []; title: [track: string | null] }>()
+
+function selectTitle(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const track = select.value || null
+  select.value = 'current'
+  emit('title', track)
+}
 
 const nameDraft = ref(props.settings.playerName)
 // 伺服器確認（或清理）後的名字回來時更新輸入框
@@ -83,7 +91,7 @@ function reloadNow() {
   <div class="backdrop" @click.self="emit('close')">
     <section ref="dialog" class="sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1">
       <header>
-        <h2 id="settings-title">{{ t('settings.title') }}</h2>
+        <h2 id="settings-title">{{ t('settings.heading') }}</h2>
         <button class="icon-btn" type="button" :aria-label="t('settings.close')" @click="emit('close')">✕</button>
       </header>
 
@@ -113,6 +121,16 @@ function reloadNow() {
       <fieldset>
         <legend>{{ t('outfit.label') }}</legend>
         <OutfitPicker v-model="s.outfit" />
+      </fieldset>
+
+      <fieldset v-if="Object.keys(unlocked).length">
+        <legend><label for="player-title">{{ t('settings.title') }}</label></legend>
+        <select id="player-title" value="current" @change="selectTitle">
+          <!-- 獨立的目前值讓玩家也能選回同一條線，固定自動掛上的稱號。 -->
+          <option hidden value="current" selected>{{ selectedTitle && unlocked[selectedTitle] ? t(titleKey(selectedTitle, unlocked[selectedTitle]!)) : t('settings.titleNone') }}</option>
+          <option value="">{{ t('settings.titleNone') }}</option>
+          <option v-for="(tier, track) in unlocked" :key="track" :value="track">{{ t(titleKey(track, tier)) }}</option>
+        </select>
       </fieldset>
 
       <fieldset>

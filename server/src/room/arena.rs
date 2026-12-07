@@ -148,6 +148,7 @@ impl Room {
         let (views, online) = match_players(&self.players, now);
         let (messages, send) = self.game.tick(ms, &views, online);
         for message in messages {
+            self.count_goal(&message, now);
             match message {
                 ServerMessage::Match { .. } => self.announce_match(message, now),
                 ServerMessage::Hold { id, item } => self.set_hold(&id, item, now),

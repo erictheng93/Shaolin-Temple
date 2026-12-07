@@ -349,6 +349,10 @@ export class NetworkClient {
     return seq
   }
 
+  setTitle(track: string | null): void {
+    if (this.status === 'online') this.sendNow({ t: 'title', track })
+  }
+
   /**
    * 更換衣裝。記住目前衣裝（之後每次 hello 都帶，含重連）；已連線時送出 outfit 訊息。
    * 超過限速時只保留最新的選擇、不排隊，額度恢復後補送；斷線時不送（重連的 hello 會帶）。

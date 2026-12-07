@@ -683,6 +683,7 @@ async fn resume_replaces_the_old_connection_and_closes_it() {
         seen.iter().all(|m| m["t"] != "leave" && m["t"] != "join"),
         "{seen:?}"
     );
+    assert_eq!(recv_kind(&mut new, "titles").await["unlocked"], json!({}));
     send(&mut new, json!({ "t": "ping", "ts": 1 })).await;
     assert_eq!(
         recv(&mut new, Duration::from_secs(2)).await.unwrap()["t"],

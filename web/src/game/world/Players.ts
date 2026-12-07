@@ -1,7 +1,8 @@
 import type * as THREE from 'three'
 import { AnimationSystem, createAnimState, type AnimState } from '../anim/AnimationSystem'
 import { AvatarFactory, type Avatar } from '../render/AvatarFactory'
-import type { PlayerSnapshot } from '../net/protocol'
+import { isTitleTrack } from './titles'
+import type { Title, PlayerSnapshot } from '../net/protocol'
 import { canHoldBroom } from '../render/toolShed'
 import { sootLevel } from '../render/Lightning'
 import { SPAWN } from './layout'
@@ -13,6 +14,7 @@ export interface RemotePlayer {
   broom: boolean
   id: string
   name: string
+  title?: Title
   avatar: Avatar
   anim: AnimState
   /** 衣裝編號（world/outfits.ts）。 */
@@ -41,6 +43,7 @@ export interface RemotePlayer {
 }
 
 export interface LocalPlayer {
+  title?: Title
   avatar: Avatar
   /** 衣裝編號（world/outfits.ts）。 */
   outfit: number
@@ -132,6 +135,7 @@ export class Players {
       }
       if (p.team !== undefined) this.setTeam(p.id, p.team)
       if (p.hold !== undefined) this.setHold(p.id, p.hold)
+      this.setTitle(p.id, p.title)
       this.setMerit(p.id, p.merit ?? 0)
       this.rename(p.id, p.name)
       this.snapTo(existing, p.x, p.z, p.heading, now)
@@ -162,6 +166,7 @@ export class Players {
     }
     this.remotes.set(p.id, r)
     this.byN.set(p.n, r)
+    this.setTitle(p.id, p.title)
     this.setMerit(p.id, p.merit ?? 0)
     if (p.team !== undefined) this.setTeam(p.id, p.team)
     if (p.hold !== undefined) this.setHold(p.id, p.hold)
@@ -321,6 +326,15 @@ export class Players {
     if (o === p.outfit) return false
     p.outfit = o
     p.avatar.setOutfit(o)
+    return true
+  }
+
+  setTitle(playerId: string | null, title?: Title): boolean {
+    const p = playerId === null ? this.local : this.remotes.get(playerId)
+    const known = title && isTitleTrack(title.track) ? title : undefined
+    if (!p || (p.title?.track === known?.track && p.title?.tier === known?.tier)) return false
+    p.title = known
+    p.avatar.setTitle(known)
     return true
   }
 

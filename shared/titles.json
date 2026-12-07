@@ -1,0 +1,14 @@
+{
+  "tracks": [
+    { "id": "dodge",      "tiers": [3, 15, 50] },
+    { "id": "bear",       "tiers": [10, 50, 200] },
+    { "id": "goal_left",  "tiers": [1, 5, 20] },
+    { "id": "goal_right", "tiers": [1, 5, 20] },
+    { "id": "bell",       "tiers": [5, 30, 100] },
+    { "id": "chant",      "tiers": [3, 15, 50] },
+    { "id": "driver",     "tiers": [3, 15, 50] },
+    { "id": "pin",        "tiers": [3, 15, 50] },
+    { "id": "struck",     "tiers": [1, 5, 20] },
+    { "id": "kicker",     "tiers": [3, 15, 50] }
+  ]
+}
