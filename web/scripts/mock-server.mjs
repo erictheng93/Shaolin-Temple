@@ -1,7 +1,7 @@
 // 開發用 mock 遊戲伺服器：實作 src/game/net/protocol.ts 的協定草案，供 Rust 後端完成前測試前端。
 // 不是正式伺服器，不做權限、持久化或容量設計。
 // 與正式伺服器相同的行為：房內短編號 n、moves／sync／action 只送同場景（例外：庭院的 bell 送全房）、zone／join／leave 送全房、
-// 功德 merit（hello 可帶、執行中以 merit 訊息回報，限速同 outfit；與目前相同不廣播、恢復時 hello 帶的值為準並補廣播）、
+// 功德 merit（hello 可帶、執行中以 merit 訊息回報，限速同 outfit、獨立計數；與目前相同不廣播、恢復時 hello 帶的值為準並補廣播）、
 // 衣裝 outfit（hello 可帶、執行中以 outfit 訊息更換、斷線保留期內以 resumeToken 恢復並保留）、
 // 切換場景後先廣播 zone 再對切換者送 sync、移動中超過 1 秒沒有位置就視為停止、
 // 協定版本 4：moves／sync／action 以二進位幀送出（與前端共用 src/game/net/binaryFrame.ts 的編碼器），hello.v 不符時回 unsupported_version；
