@@ -856,7 +856,7 @@ CPU 取樣精度為 0.01 秒，動球數字是短時間觀察值。另有一條�
 功德是整數 `0..=MERIT_MAX`（999,999，`protocol::MERIT_MAX`；前端 `world/merit.ts` 同名），**目前是客戶端權威**：值存在玩家本機 localStorage，伺服器只驗證範圍、保存與轉送，可被本機竄改（已知、可接受）。T10 持久化時改為伺服器權威，前端只換資料來源。
 
 - **`hello`** 新增可選欄位 `merit`：缺少或無效一律當 0，不拒絕連線。`PlayerSnapshot.merit` 在 `join` 帶出（0 時省略）；**`welcome` 的快照不帶功德**，因為整房快照要放進單則 16 KB 上限；改由 `welcome` 之後對每位功德 > 0 的玩家（含自己）逐人補送一則 `{ t:'merit', id, merit }`（0 是預設值，不送；mock 同規則）。
-- **上行** `{ t:'merit', merit: n }`（不需 reqId／ack）：無效值丟棄；限速與 `outfit`、`fair`、`arena` 共用額度（`rate_limit.rs`）；與目前相同不廣播，否則廣播 `{ t:'merit', id, merit }` 給同房所有在線玩家（含本人、不分場景）。前端對自己 id 的回音一律忽略。
+- **上行** `{ t:'merit', merit: n }`（不需 reqId／ack）。無效值丟棄。每條連線有獨立的功德額度，可連發 3 則，每 2 秒補 1 則，仍受連線總額度限制（`rate_limit.rs`）。值有變動時，廣播 `{ t:'merit', id, merit }` 給同房所有在線玩家（含本人、不分場景）。前端對自己 id 的回音一律忽略。
 - **恢復連線**：功德留在玩家狀態裡；恢復時 `hello` 帶了有效且不同的值以它為準並補廣播。
 - **動作 `struck`**：加在 `ACTIONS` 尾端（現在共 17 個；前端 `ACTION_CODES` 同步，產生腳本 `protocol-v6-vectors.py` 與 `protocol-v6.json` 的 `binary.action.codes` 一起改）。伺服器不做額外檢查，照一般動作路徑去重、限速、轉送給同場景的人與寫入快照。「功德為 0 且在暴雨中」的判定只在被劈者自己的客戶端。
 - 固定資料 `protocol-v6.json` 加有效與無效的 `merit` 訊息，前後端測試都讀。

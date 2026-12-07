@@ -77,6 +77,7 @@ pub struct RateLimiter {
     action: Bucket,
     chat: Bucket,
     outfit: Bucket,
+    merit: Bucket,
     team: Bucket,
     drive: Bucket,
     close_after: Duration,
@@ -94,6 +95,7 @@ impl RateLimiter {
             chat: Bucket::new(CHAT_BURST, CHAT_PER_SEC, now),
             team: Bucket::new(OUTFIT_BURST, OUTFIT_PER_SEC, now),
             outfit: Bucket::new(OUTFIT_BURST, OUTFIT_PER_SEC, now),
+            merit: Bucket::new(OUTFIT_BURST, OUTFIT_PER_SEC, now),
             drive: Bucket::new(DRIVE_BURST, DRIVE_PER_SEC, now),
             close_after,
             streak: None,
@@ -113,10 +115,10 @@ impl RateLimiter {
             | ClientMessage::Ride { .. } => Some(&mut self.action),
             ClientMessage::Drive { .. } => Some(&mut self.drive),
             ClientMessage::Chat { .. } => Some(&mut self.chat),
+            ClientMessage::Merit { .. } => Some(&mut self.merit),
             // fair、arena 與衣裝共用額度（都是低頻的狀態切換）
             ClientMessage::Outfit { .. }
             | ClientMessage::Title { .. }
-            | ClientMessage::Merit { .. }
             | ClientMessage::Match { .. }
             | ClientMessage::Fair { .. }
             | ClientMessage::Arena { .. } => Some(&mut self.outfit),
@@ -254,6 +256,29 @@ mod tests {
         );
         assert_eq!(
             limiter.admit(&outfit, t0 + Duration::from_secs(2)),
+            Verdict::Pass
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn merit_has_its_own_burst_and_refill_after_outfit_changes() {
+        let t0 = Instant::now();
+        let mut limiter = RateLimiter::new(t0, DEFAULT_CLOSE_AFTER);
+        for id in 1..=3 {
+            let outfit = ClientMessage::Outfit { outfit: id.into() };
+            assert_eq!(limiter.admit(&outfit, t0), Verdict::Pass);
+        }
+        let merit = ClientMessage::Merit { merit: 1.into() };
+        for _ in 0..3 {
+            assert_eq!(limiter.admit(&merit, t0), Verdict::Pass);
+        }
+        assert_eq!(limiter.admit(&merit, t0), Verdict::Drop);
+        assert_eq!(
+            limiter.admit(&merit, t0 + Duration::from_millis(1999)),
+            Verdict::Drop
+        );
+        assert_eq!(
+            limiter.admit(&merit, t0 + Duration::from_secs(2)),
             Verdict::Pass
         );
     }
