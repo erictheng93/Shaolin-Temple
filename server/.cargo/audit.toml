@@ -1,0 +1,14 @@
+[advisories]
+# rapier3d 0.36.0 → parry3d 0.31.1 → rstar 0.13.1 → heapless 0.8.0。
+# 暫時接受以下警告。等 parry3d 換到 rstar 0.14 後，配合前後端 Rapier 一起升級並移除例外。
+ignore = [
+    "RUSTSEC-2026-0574",
+    "RUSTSEC-2026-0575",
+    "RUSTSEC-2026-0576",
+    "RUSTSEC-2026-0577",
+    "RUSTSEC-2026-0578",
+    "RUSTSEC-2026-0579",
+    "RUSTSEC-2026-0580",
+    "RUSTSEC-2026-0581",
+    "RUSTSEC-2026-0582",
+]

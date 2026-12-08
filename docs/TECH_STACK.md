@@ -35,7 +35,7 @@
 | typescript | 5.9.3 | 不採用 7.0：vue-tsc 依賴 TypeScript 的 JS API，7.0 原生版本尚未提供穩定的 JS API |
 | vue-tsc | 3.3.14 | |
 | vitest | 5.1.0 | 純邏輯單元測試 |
-| ws | 8.22.1 | 僅供開發用 mock 伺服器 |
+| ws | 8.23.1 | 僅供開發用 mock 伺服器與延遲代理 |
 
 Rust、PostgreSQL 與 Tauri 的版本於對應實作時選定並記錄。
 
