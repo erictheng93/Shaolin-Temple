@@ -12,8 +12,8 @@
 
 | 層級 | 選擇 | 狀態 |
 | --- | --- | --- |
-| 前端建置 | Vite 8.3.6 | 已固定 |
-| UI | Vue 3.5.44、TypeScript 5.9.3、Composition API | 已固定 |
+| 前端建置 | Vite 8.4.2 | 已固定 |
+| UI | Vue 3.5.47、TypeScript 5.9.3、Composition API | 已固定 |
 | 元件語法 | `<script setup lang="ts">` | 已確認 |
 | 3D | Vanilla Three.js 0.187.0 | 直接操作 Three.js，無 TresJS 或 R3F 整合層 |
 | 後端 | Rust 1.95.0、Axum 0.8 | 已選定，見下方「後端：Axum」 |
@@ -28,25 +28,25 @@
 | 套件 | 版本 | 備註 |
 | --- | --- | --- |
 | Node.js | >=22.18.0 | Vite 8 要求 ^20.19.0 或 >=22.12.0；mock 伺服器直接載入 `net/binaryFrame.ts`，需要 22.18 起內建的型別移除；CI 使用 22，本機驗證使用 22.23.2 |
-| vite | 8.3.6 | |
-| @vitejs/plugin-vue | 6.0.10 | |
-| vue | 3.5.44 | |
+| vite | 8.4.2 | |
+| @vitejs/plugin-vue | 6.1.1 | |
+| vue | 3.5.47 | |
 | three / @types/three | 0.187.0 | |
 | typescript | 5.9.3 | 不採用 7.0：vue-tsc 依賴 TypeScript 的 JS API，7.0 原生版本尚未提供穩定的 JS API |
-| vue-tsc | 3.3.14 | |
-| vitest | 5.1.0 | 純邏輯單元測試 |
+| vue-tsc | 3.4.1 | |
+| vitest | 5.1.2 | 純邏輯單元測試 |
 | ws | 8.23.1 | 僅供開發用 mock 伺服器與延遲代理 |
 
 Rust、PostgreSQL 與 Tauri 的版本於對應實作時選定並記錄。
 
 ## Vue 版本與安裝規範
 
-本專案採用 **Vue 3.5.44**。這是本次確認的穩定版本基準；後續即使上游發布新版本，也不會自動改變本專案的選擇。
+本專案採用 **Vue 3.5.47**。這是本次確認的穩定版本基準；後續即使上游發布新版本，也不會自動改變本專案的選擇。
 
 建立前端 `package.json` 後，在前端套件目錄執行：
 
 ```bash
-npm install --save-exact vue@3.5.44
+npm install --save-exact vue@3.5.47
 ```
 
 預期 `package.json` 的相依套件包含：
@@ -54,7 +54,7 @@ npm install --save-exact vue@3.5.44
 ```json
 {
   "dependencies": {
-    "vue": "3.5.44"
+    "vue": "3.5.47"
   }
 }
 ```
@@ -517,8 +517,8 @@ R2 使用自訂網域與快取提供素材，設定必要的 CORS 與版本化�
 
 ## 參考資料
 
-- [Vue 3.5.44 發布紀錄](https://github.com/vuejs/core/releases/tag/v3.5.44)
-- [Vue 3.5.44 套件資料](https://registry.npmjs.org/vue/3.5.44)
+- [Vue 3.5.47 發布紀錄](https://github.com/vuejs/core/releases/tag/v3.5.47)
+- [Vue 3.5.47 套件資料](https://registry.npmjs.org/vue/3.5.47)
 - [Vue 進階響應式 API](https://vuejs.org/api/reactivity-advanced.html)
 - [Three.js 按需渲染](https://threejs.org/manual/pages/rendering-on-demand.html)
 - [Web Audio 實務](https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API/Best_practices)
