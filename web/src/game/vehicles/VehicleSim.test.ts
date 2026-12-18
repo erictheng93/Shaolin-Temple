@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { DISPLAY_LEAD, VehicleSim, isSeqLe, keepOutside } from './VehicleSim'
 import { createSimWorld, type CarState } from './simCore'
+import { decodeCars, encodeCars } from '../net/binaryFrame'
 import { VEHICLES } from '../world/vehicles'
 import { SOLIDS, WORLD_BOUNDS } from '../world/layout'
 import { Vehicles } from './Vehicles'
@@ -299,7 +300,7 @@ describe('VehicleSim (客戶端車輛預測與重播校正)', () => {
     }).toThrow('SimWorld has been freed')
   })
 
-  it('10. 150ms 延遲下單獨開車 60 秒無碰撞量測：correction p95 < 0.30 公尺上線門檻', () => {
+  it('10. 來回延遲約 167 ms 時，60 秒模擬的校正量 p95 小於 0.30 公尺', () => {
     const serverWorld = createSimWorld(RAPIER, SOLIDS, WORLD_BOUNDS, VEHICLES)
     const clientSim = createTestSim()
 
@@ -318,8 +319,7 @@ describe('VehicleSim (客戶端車輛預測與重播校正)', () => {
       deliverAtStep: number
     }
     interface ServerSnapshot {
-      ack: number
-      car: CarState
+      frame: Uint8Array
       deliverAtStep: number
     }
 
@@ -378,34 +378,18 @@ describe('VehicleSim (客戶端車輛預測與重播校正)', () => {
       serverWorld.step()
 
       // 伺服器以 15 Hz（每 2 個物理步）廣播一次快照，並套用協定量化
-      if (step % 2 === 0) {
-        const raw = serverWorld.state(0)!
-        const quantizedCar: CarState = {
-          c: raw.c,
-          occupied: raw.occupied,
-          bump: raw.bump,
-          x: Math.round(raw.x * 100) / 100, // 公分量化
-          z: Math.round(raw.z * 100) / 100,
-          heading:
-            (Math.round((((raw.heading % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2)) * 65536) /
-              65536) *
-            Math.PI *
-            2, // 16-bit heading
-          vx: Math.round(raw.vx * 100) / 100,
-          vz: Math.round(raw.vz * 100) / 100,
-          w: Math.round(raw.w * 1000) / 1000,
-        }
-        downlinkQueue.push({
-          ack: serverProcessedSeq,
-          car: quantizedCar,
-          deliverAtStep: step + downlinkDelay,
-        })
+      if (step % VEHICLES.physics.broadcastEverySteps === 0) {
+        const frame = encodeCars(serverProcessedSeq, [serverWorld.state(0)!])
+        if (!frame) throw new Error('無法編碼模擬伺服器的 cars 幀')
+        downlinkQueue.push({ frame, deliverAtStep: step + downlinkDelay })
       }
 
       // 客戶端接收伺服器校正
       while (downlinkQueue.length > 0 && downlinkQueue[0]!.deliverAtStep <= step) {
-        const snap = downlinkQueue.shift()!
-        clientSim.reconcile(snap.ack, snap.car, [])
+        const { frame } = downlinkQueue.shift()!
+        const decoded = decodeCars(frame)
+        if (!decoded?.cars[0]) throw new Error('cars 幀缺少模擬中的車輛')
+        clientSim.reconcile(decoded.ack, decoded.cars[0], [])
       }
     }
 
@@ -415,7 +399,6 @@ describe('VehicleSim (客戶端車輛預測與重播校正)', () => {
     const sorted = [...samples].sort((a, b) => a - b)
     const p95 = sorted[Math.floor(sorted.length * 0.95)]!
 
-    // 上線門檻：p95 < 0.30 公尺
     expect(p95).toBeLessThan(0.3)
 
     serverWorld.free()

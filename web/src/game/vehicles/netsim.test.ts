@@ -7,6 +7,7 @@ import { Vehicles } from './Vehicles'
 import { createSimWorld, type CarState, type SimWorld } from './simCore'
 import { dequantizeDrive, quantizeDrive, type DriveInput } from './drive'
 import type { CarFleet, CarInstance } from '../render/CarFleet'
+import { decodeCars, encodeCars } from '../net/binaryFrame'
 import { VEHICLES } from '../world/vehicles'
 import { SOLIDS, TREE_SOLIDS, WORLD_BOUNDS } from '../world/layout'
 
@@ -81,7 +82,7 @@ function run(sc: Scenario): { frames: Frame[]; vehicles: Vehicles; corrections: 
 
   // ---- 網路（依序到達）----
   const up: Array<{ at: number; seq: number; input: DriveInput }> = []
-  const down: Array<{ at: number; ack: number; cars: CarState[] }> = []
+  const down: Array<{ at: number; frame: Uint8Array }> = []
   let lastUpAt = 0
   let lastDownAt = 0
   const delay = () => oneWay + rand() * jitter
@@ -135,10 +136,12 @@ function run(sc: Scenario): { frames: Frame[]; vehicles: Vehicles; corrections: 
       if (st - lastInputAt > VEHICLES.physics.inputTimeoutMs) server.setInput(0, { dir: 0, mag: 0 })
       server.step()
       if (++serverSteps % VEHICLES.physics.broadcastEverySteps === 0) {
+        const frame = encodeCars(lastSeq, server.cars())
+        if (!frame) throw new Error('無法編碼模擬伺服器的 cars 幀')
         let at = st + delay()
         if (sc.stall && at >= sc.stall.at && at < sc.stall.at + sc.stall.ms) at = sc.stall.at + sc.stall.ms
         lastDownAt = Math.max(lastDownAt, at)
-        down.push({ at: lastDownAt, ack: lastSeq, cars: server.cars() })
+        down.push({ at: lastDownAt, frame })
       }
       nextServerStep += STEP_MS
     }
@@ -156,7 +159,9 @@ function run(sc: Scenario): { frames: Frame[]; vehicles: Vehicles; corrections: 
     serverUntil(now)
     while (down.length && down[0]!.at <= now) {
       const m = down.shift()!
-      vehicles.onCars(m.ack, m.cars, m.at)
+      const decoded = decodeCars(m.frame)
+      if (!decoded) throw new Error('無法解碼模擬網路收到的 cars 幀')
+      vehicles.onCars(decoded.ack, decoded.cars, m.at)
     }
     // GameCore 的順序：setStick → advance → riderCar → update
     const s = sc.stick(now)
@@ -207,8 +212,8 @@ const EAST_WALL = WORLD_BOUNDS.maxX - VEHICLES.car.halfLength
 
 const NETS: Array<[string, Partial<Scenario>]> = [
   ['沒有延遲', {}],
-  ['單程 40±15 ms', { oneWayMs: 40, jitterMs: 15, frameJitterMs: 2 }],
-  ['單程 100±40 ms', { oneWayMs: 100, jitterMs: 40, frameJitterMs: 2 }],
+  ['單程 40～55 ms', { oneWayMs: 40, jitterMs: 15, frameJitterMs: 2 }],
+  ['單程 100～140 ms', { oneWayMs: 100, jitterMs: 40, frameJitterMs: 2 }],
 ]
 
 describe('開車手感（模擬網路）', () => {
@@ -257,6 +262,7 @@ describe('開車手感（模擬網路）', () => {
       ]) {
         const r = run({ seconds: 4, stick, start: LANE, ...net })
         const corr = [...r.corrections].sort((a, b) => a - b)
+        expect(corr.length).toBeGreaterThan(0)
         expect(pct(corr, 0.95)).toBeLessThan(0.3)
       }
     })

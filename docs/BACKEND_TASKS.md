@@ -434,9 +434,9 @@ v4 建立在 v3 加上 `chat` 與 `outfit` 兩項增修（見上兩節）之上�
 | 物理耗時指標：`temple_physics_step_seconds` 直方圖與 `temple_physics_step_seconds_max` 測量 | `tests/metrics.rs`、`/metrics` 端點實測 |
 | 負載工具與壓測：`loadtest --drivers <N>` 司機狀態機、10 房 100 車 500 連線 60 秒量測 | `tests/loadtest.rs`、[LOAD_TEST_2026-11-21_VEHICLES.md](LOAD_TEST_2026-11-21_VEHICLES.md)（2026-11-22 重新量測：每步平均 202 µs、最大 2.25 ms；每連線接收 3,025 bytes/s，其中 `cars` 1,845） |
 
-更新（2026-11-21，前端已全部完成）：
-- 前端視覺、駕駛操控、檔口 UI、預測模擬與重播校正（PR #40、PR #41）已全數實作並通過驗證。
-- 負載測試為本機迴路：未經外網公網延遲與丟包抖動實測；前端的校正量以 `netsim.test.ts` 的模擬網路檢查（單程 100±40 ms 以內 p95 < 0.30 m；數字與條件見 TECH_STACK.md），沒有手機在公網上的實測。
+更新（2026-11-21，前端已完成）：
+- 前端視覺、駕駛操控、檔口 UI、預測模擬與重播校正已實作（PR #40、PR #41）。
+- 現行前端回歸測試 `netsim.test.ts` 以與前端相同的 Rapier WASM 模擬伺服器，每 2 個 30 Hz 物理步送出一則 `cars`，通過現行 v6 編解碼與量化。蛇行與走走停停各 4 秒，零延遲、單程 40～55 ms 與 100～140 ms 三種情境的位置校正量 p95 均低於 0.30 m。Rust 的實際 WebSocket 傳輸與手機公網連線的校正分佈待實測。完整條件見 [物理引擎](TECH_STACK.md#物理引擎)。
 - 領車（2026-11-22）：`claim` 不帶車種，房間在還有餘額的車種裡依 `shared/vehicles.json` 的 `weight` 抽一種（`room/vehicles.rs` 的 `pick_kind`、`roll_kind`；測試 `pick_kind_skips_full_kinds_and_follows_weights`、`claim_without_kind_draws_a_car`）。舊客戶端多帶的 `kind` 會被忽略。
 
 未做到／限制：
