@@ -7,8 +7,9 @@ import type { GameplayModule } from '../types'
 
 /** 揮拍：整尊往拿拍那側扭、後仰引拍（前 WIND）→ 往前扭轉、前傾揮出（到 STRIKE）→ 回正。角色沒有骨架，球拍跟著 propAngle 揮。 */
 export const SWING_MS = 400
-const WIND = 0.35
-const STRIKE = 0.6
+// 球在按下後約一個來回延遲就飛出去，所以引拍要短：40 ms 引拍、120 ms 揮到擊球點
+const WIND = 0.1
+const STRIKE = 0.3
 const TWIST_BACK = 0.45
 const TWIST_FORWARD = 0.4
 const LEAN_BACK = 0.12

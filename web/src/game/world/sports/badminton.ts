@@ -43,13 +43,15 @@ export function shotSpeed(kind: ShotKind, d: number, y: number): { h: number; v:
   else if (reach > 0.5) reach = 0.5
   return { h: 18 + 7 * t, v: -7 + 9 * t + reach * 3 }
 }
-/** 瞄準輔助：挑球與平抽的方向往對方半場中心拉這個比例；出手方向與它的夾角在 60° 內（cos ≥ 0.5）才拉，發球一律拉。 */
+/** 瞄準輔助：挑球與平抽的方向往對方半場中心拉這個比例；出手方向與它的夾角在 60° 內（cos ≥ 0.5）才拉。發球不看 dir，直接朝對方半場中心。 */
 export const AIM_PULL = 0.3
 export const AIM_CONE_COS = 0.5
 /** 延遲補償：保留球最近 300 ms（18 步）的位置。 */
 export const TRAIL_STEPS = 18
 /** 發球方 8 秒沒發，而且對方有人拿著球拍：發球權換給對方（球移到對方的發球位）。 */
 export const SERVE_OPEN_STEPS = 480
+/** 發球方有隊員、但還沒有人拿球拍時，最多等 30 秒才開始上面的倒數（開賽時大家正走去拿拍）；有上限，對方才不會被不拿拍的人卡住。 */
+export const SERVE_ARM_STEPS = 1800
 /** 同一隊在上一次擊球後這麼多步（0.5 秒）內再擊，當作沒打到而不是連擊失分（連按兩下、兩個隊友同時按，不該直接送分）。 */
 export const REHIT_GRACE_STEPS = 30
 /** 每一分結束後球停在落點 2 秒。 */
@@ -63,6 +65,7 @@ export class Badminton implements Sport {
   /** 發球方（0 龍、1 虎）。開賽是龍隊。 */
   private server = 0
   private serveLeft = SERVE_OPEN_STEPS
+  private armLeft = SERVE_ARM_STEPS
   private deadLeft = 0
   /** 這一球最後擊球的人。 */
   private last: { id: string; team: number } | null = null
@@ -88,6 +91,7 @@ export class Badminton implements Sport {
     this.phase = 'serve'
     this.server = side
     this.serveLeft = SERVE_OPEN_STEPS
+    this.armLeft = SERVE_ARM_STEPS
     this.last = null
     this.trail = []
   }
@@ -108,6 +112,12 @@ export class Badminton implements Sport {
     this.holders = this.holders.filter((id) => players.some((p) => p.id === id))
     const b = this.ball
     if (this.phase === 'serve') {
+      const mine = players.filter((p) => p.team - 1 === this.server)
+      if (this.armLeft > 0 && mine.length > 0 && !mine.some((p) => this.holders.includes(p.id))) {
+        this.armLeft--
+        this.serveLeft = SERVE_OPEN_STEPS
+        return out
+      }
       // 發球方一直不發：對方有人拿著球拍才換對方發，否則重新倒數（一個人練習時球不會每 8 秒跳到對面）
       if (--this.serveLeft === 0) {
         const other = 1 - this.server
@@ -193,7 +203,11 @@ export class Badminton implements Sport {
         if (td > 1e-9) {
           tx /= td
           tz /= td
-          if (serving || fx * tx + fz * tz >= AIM_CONE_COS) {
+          if (serving) {
+            // 發球不看面向：從球拍架走過來時面向邊線，照 dir 發會直接出界
+            fx = tx
+            fz = tz
+          } else if (fx * tx + fz * tz >= AIM_CONE_COS) {
             fx = fx * (1 - AIM_PULL) + tx * AIM_PULL
             fz = fz * (1 - AIM_PULL) + tz * AIM_PULL
             const fd = Math.sqrt(fx * fx + fz * fz)

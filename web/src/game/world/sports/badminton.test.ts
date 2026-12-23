@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { BADMINTON } from '../courts'
-import { DEAD_STEPS, HIT_MAX_Y, HIT_MAX_Y_JUMP, HIT_MIN_Y, HIT_REACH, ITEM_RACKET, LIFT_Y, RACK_REACH, REHIT_GRACE_STEPS, SERVE_OPEN_STEPS, SHOT_FAR, SMASH_Y, TRAIL_STEPS, Badminton, SHUTTLE, shotSpeed, type ShotKind } from './badminton'
+import { DEAD_STEPS, HIT_MAX_Y, HIT_MAX_Y_JUMP, HIT_MIN_Y, HIT_REACH, ITEM_RACKET, LIFT_Y, RACK_REACH, REHIT_GRACE_STEPS, SERVE_ARM_STEPS, SERVE_OPEN_STEPS, SHOT_FAR, SMASH_Y, TRAIL_STEPS, Badminton, SHUTTLE, shotSpeed, type ShotKind } from './badminton'
 import type { Outcome, PlayerView } from './types'
 
 const PI = Math.PI
@@ -174,6 +174,30 @@ describe('Badminton 發球', () => {
     expect(ball(f).x).toBe(-3.5)
     expect(f.action(b, 'hit', RIGHT)).toBeNull()
   })
+  it('發球方還沒有人拿拍時倒數不開始（對方已持拍）；拿到拍才開始 480 步', () => {
+    const f = new Badminton()
+    const a = A()
+    const b = pv(2, -3.5, 0.4, 'b', 1)
+    f.action({ ...b, x: RACK.x, z: RACK.z }, 'grab', 0)
+    for (let i = 0; i < SERVE_OPEN_STEPS * 2; i++) f.step([a, b])
+    expect(ball(f)).toMatchObject({ x: 3.5, frozen: true })
+    f.action({ ...a, x: RACK.x, z: RACK.z }, 'grab', 0)
+    for (let i = 0; i < SERVE_OPEN_STEPS - 1; i++) f.step([a, b])
+    expect(ball(f).x).toBe(3.5)
+    f.step([a, b])
+    expect(ball(f).x).toBe(-3.5)
+  })
+  it('發球方一直不拿拍：最多等 1800 步再倒數 480 步，就換給有拍的對方；發球方沒有隊員時不等', () => {
+    const b = pv(2, -3.5, 0.4, 'b', 1)
+    for (const [P, steps] of [[[A(), b], SERVE_ARM_STEPS + SERVE_OPEN_STEPS], [[b], SERVE_OPEN_STEPS]] as const) {
+      const f = new Badminton()
+      f.action({ ...b, x: RACK.x, z: RACK.z }, 'grab', 0)
+      for (let i = 0; i < steps - 1; i++) f.step([...P])
+      expect(ball(f).x).toBe(3.5)
+      f.step([...P])
+      expect(ball(f).x).toBe(-3.5)
+    }
+  })
   it('對方持拍者必須在 players 清單中：持拍者離場後倒數結束不換', () => {
     const f = new Badminton()
     const a = A()
@@ -194,7 +218,7 @@ describe('Badminton 發球', () => {
     expect(untilScore(f, [a, b]).out).toEqual({ t: 'score', side: 1, by: 'b', reason: 'rally' })
     expect(ball(f).x).toBeGreaterThan(0)
   })
-  it('發球一律是挑球：初速一律是最大力 h22 v20（d 固定用 SHOT_FAR），即使擊球位置很低或 dir 指向別處也有瞄準輔助（往對方半場拉）', () => {
+  it('發球一律是挑球：初速一律是最大力 h22 v20（d 固定用 SHOT_FAR），不看 dir，直接朝對方半場中心', () => {
     const { f, a } = setup()
     serve(f, a, PI) // dir π：−z 方向
     const v = ball(f)
@@ -202,10 +226,8 @@ describe('Badminton 發球', () => {
     expect(lift).toEqual({ h: 22, v: 20 })
     expect(v.vy).toBe(lift.v)
     expect(Math.hypot(v.vx, v.vz)).toBeCloseTo(lift.h, 9)
-    // 方向 = 0.7 * (0, −1) + 0.3 * (−1, 0)，正規化
-    const n = Math.hypot(0.3, 0.7)
-    expect(v.vx).toBeCloseTo((lift.h * -0.3) / n, 9)
-    expect(v.vz).toBeCloseTo((lift.h * -0.7) / n, 9)
+    expect(v.vx).toBeCloseTo(-lift.h, 9)
+    expect(v.vz).toBeCloseTo(0, 9)
     expect(v).toMatchObject({ x: 3.5, y: 1, z: 0, frozen: false })
   })
   it('龍隊發球的球飛過網、落在虎隊場內（rally，龍隊得分並記 by）；球最高約 4.6 公尺', () => {

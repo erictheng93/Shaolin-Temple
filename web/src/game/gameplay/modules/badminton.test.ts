@@ -78,14 +78,14 @@ describe('badminton 模組', () => {
     sport.current = 'badminton'
     // 片段長 HIT_MS，揮拍只用前 SWING_MS：以揮拍自己的進度換算
     const at = (q: number) => pose(anim, 'hit', HIT_MS, (q * SWING_MS) / HIT_MS)
-    const wind = at(0.35)
+    const wind = at(0.1)
     expect(wind.pivot.rotation.y).toBeGreaterThan(0.4)
     expect(wind.propAngle).toBeLessThan(-0.6)
-    const strike = at(0.6)
+    const strike = at(0.3)
     expect(strike.pivot.rotation.y).toBeLessThan(-0.35)
     expect(strike.pivot.rotation.x).toBeGreaterThan(0.2)
     expect(strike.propAngle).toBeGreaterThan(1)
-    expect(at(0.5).lift).toBeGreaterThan(0)
+    expect(at(0.2).lift).toBeGreaterThan(0)
     const end = at(0.999)
     expect(pose(anim, 'hit', HIT_MS, 0.99).propAngle).toBe(0)
     expect(end.pivot.rotation.y).toBeCloseTo(0, 2)
@@ -127,7 +127,7 @@ describe('hit 由羽球與排球共用', () => {
     expect(pose(anim, 'hit', HIT_MS, 0.999).pivot.rotation.x).toBeCloseTo(0, 2)
     expect(push.propAngle).toBe(0)
     sport.current = 'badminton'
-    expect(pose(anim, 'hit', HIT_MS, 0.3).propAngle).toBeLessThan(-0.5)
+    expect(pose(anim, 'hit', HIT_MS, 0.09).propAngle).toBeLessThan(-0.5)
   })
 
   it('擊球聲依運動：排球 slap、羽球 racket（本機確認與遠端都是）', () => {
