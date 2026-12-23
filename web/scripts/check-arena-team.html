@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- npm run dev 後開啟 /scripts/check-arena-team.html，模擬延遲回覆，檢查收合時機。 -->
+<div id="app"></div>
+<output>檢查中</output>
+<script type="module">
+  import { createApp, h, ref, nextTick } from 'vue'
+  import ArenaPanel from '../src/ui/ArenaPanel.vue'
+  import '../src/style.css'
+
+  const team = ref(0)
+  const inside = ref(true)
+  let requested
+  const app = createApp(() => inside.value && h(ArenaPanel, {
+    arena: { layout: 0, layouts: [{ id: 0, label: '足球' }] },
+    match: { myTeam: team.value, canStart: true, on: false },
+    onTeam: id => { requested = id },
+  }))
+  app.mount('#app')
+  function check(count, expected) {
+    const buttons = document.querySelectorAll('.team-btn:not([inert])')
+    if (buttons.length !== count || requested !== expected) throw Error('選隊狀態錯誤')
+  }
+  async function click(name) {
+    document.querySelector('.team-btn.' + name).click()
+    await nextTick()
+  }
+  check(3, undefined)
+  await click('watch')
+  check(1, undefined)
+  await click('watch')
+  for (const [name, id] of [['dragon', 1], ['tiger', 2], ['watch', 0]]) {
+    await click(name)
+    check(3, id)
+    team.value = id
+    await nextTick()
+    check(1, id)
+    await click(name)
+    check(3, id)
+  }
+  await click('watch')
+  check(1, 0)
+  inside.value = false
+  await nextTick()
+  inside.value = true
+  await nextTick()
+  check(3, 0)
+  document.querySelector('output').textContent = '選隊檢查通過'
+</script>
