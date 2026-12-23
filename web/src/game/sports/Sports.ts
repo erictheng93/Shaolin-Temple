@@ -7,7 +7,7 @@ import { decodeBalls, type BallWireState } from '../net/binaryFrame'
 import { ARENA_LAYOUTS } from '../world/arena'
 import { BALL_DT, type Ball, type Court, type StepEvents } from '../world/ball'
 import { BADMINTON, BADMINTON_COURT, BASKETBALL_COURT, DODGEBALL_COURT, FOOTBALL_COURT, VOLLEYBALL_COURT } from '../world/courts'
-import { ITEM_RACKET, RACK_REACH } from '../world/sports/badminton'
+import { HIT_REACH, ITEM_RACKET, RACK_REACH } from '../world/sports/badminton'
 import { GRAB_MAX_Y, GRAB_REACH, HOLD_MAX_STEPS, ITEM_BASKETBALL, STEAL_REACH } from '../world/sports/basketball'
 import * as dodge from '../world/sports/dodgeball'
 import { dribble, KICKOFF_MS } from '../world/sports/football'
@@ -106,6 +106,8 @@ export class Sports {
   round: RoundMsg | null = null
   /** 已經提示過「你們進攻／防守」的輪次。 */
   private cuedRound = 0
+  /** 已經看過的「自己的隊伍:發球方」（羽球），變了而且輪到自己這隊才提示。 */
+  private cuedServe = ''
   myTeam = 0
   /** 遠端玩家的隊伍（只記 1、2）。 */
   readonly teams = new Map<string, number>()
@@ -192,8 +194,19 @@ export class Sports {
     if (key === 'volleyball') return this.myTeam === 0 ? 'team.none' : null
     if (key === 'dodgeball' && this.myTeam !== 0 && !this.attacking()) return 'dodge.notAttacking'
     const need = key ? NEEDS_ITEM[key] : undefined
-    if (need === undefined || this.myHold === need) return null
+    if (need === undefined) return null
+    if (this.myHold === need) {
+      const b = this.view.balls[0]
+      const far = key === 'badminton' && this.serving() === this.myTeam - 1 && this.local.valid && Math.hypot(b!.sim.x - this.local.x, b!.sim.z - this.local.z) > HIT_REACH
+      return far ? 'serve.walkUp' : null
+    }
     return this.myTeam === 0 ? 'team.none' : key === 'badminton' ? 'hold.noRacket' : 'hold.noBall'
+  }
+
+  /** 羽球等待發球時的發球方（0 龍、1 虎），其他時候為 null。協定不帶：懸著的球在哪一邊就是哪一隊發。 */
+  private serving(): number | null {
+    const b = this.sportKey === 'badminton' ? this.view.balls[0] : undefined
+    return b?.still ? (b.sim.x > 0 ? 0 : 1) : null
   }
 
   /** 按次要動作前的提示（躲避球：觀戰提示選隊、防守方提示不能拿球）；其他運動與可以按時為 null。 */
@@ -341,6 +354,7 @@ export class Sports {
       this.result = null
       this.round = null
       this.cuedRound = 0
+      this.cuedServe = ''
       if (loud) this.h.toast(t('match.started', { name: t(ARENA_LAYOUTS[m.layout]!.label) }))
     } else if (!on) {
       // 分出勝負的結果由 UiState.match.result 顯示橫幅，不另外提示；躲避球的橫幅取最後一則 round 的時間與目標
@@ -462,6 +476,12 @@ export class Sports {
     const key = this.sportKey
     if (!key || this.zone !== 'arena') return
     this.view.onFrame(m.at, m.balls, this.h.now() + this.h.serverOffset(), SPORTS[this.layout]!.params, COURTS[key]!, this.pusher(key))
+    const side = this.serving()
+    if (side === null) return
+    const cue = `${this.myTeam}:${side}`
+    if (cue === this.cuedServe) return
+    this.cuedServe = cue
+    if (side === this.myTeam - 1 && this.h.now() > this.quietUntil) this.h.toast(t('serve.yourTurn', { side: sideName(side)! }))
   }
 
   /** 本機帶球預測：有隊伍、沒在開車、這個運動會帶球時才推。遠端玩家不預測。 */
@@ -623,6 +643,7 @@ export class Sports {
       target: def && def.target ? def.target : null,
       secsLeft: this.on && this.endsAt ? Math.max(0, Math.ceil((this.endsAt - (this.h.now() + this.h.serverOffset())) / 1000)) : null,
       myTeam: this.myTeam,
+      serving: this.serving(),
       result: res ? { winner: res.winner, score: [res.score[0], res.score[1]], round: res.round ? this.roundUi(res.round) : null } : null,
       round: this.on && this.round ? this.roundUi(this.round) : null,
     }

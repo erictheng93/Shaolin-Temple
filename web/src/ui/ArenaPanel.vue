@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { UiState } from '../game/GameCore'
 import { t } from '../i18n'
 
-defineProps<{ arena: NonNullable<UiState['arena']>; match: NonNullable<UiState['match']> }>()
+const props = defineProps<{ arena: NonNullable<UiState['arena']>; match: NonNullable<UiState['match']> }>()
 const emit = defineEmits<{ pick: [id: number]; match: []; team: [team: number] }>()
 
 // 隊伍編號：0 觀戰、1 龍隊、2 虎隊
@@ -15,12 +15,33 @@ const TEAMS = [
 
 const open = ref(false)
 const root = ref<HTMLElement | null>(null)
+const teamRow = ref<HTMLElement | null>(null)
+const teamMode = ref<'initial' | 'expanded' | 'compact'>('initial')
+
+function compactTeam() {
+  if (teamRow.value?.contains(document.activeElement)) {
+    teamRow.value.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()
+  }
+  teamMode.value = 'compact'
+}
+
+// 換隊以實際隊伍更新為準。重選目前隊伍（含初始觀戰）不會收到廣播。
+watch(() => props.match.myTeam, compactTeam, { flush: 'post' })
+function selectTeam(id: number) {
+  open.value = false
+  if (teamMode.value === 'compact') teamMode.value = 'expanded'
+  else if (id === props.match.myTeam) compactTeam()
+  else emit('team', id)
+}
 
 const onKey = (e: KeyboardEvent) => {
-  if (e.key === 'Escape' && open.value) open.value = false
+  if (e.key !== 'Escape') return
+  open.value = false
+  compactTeam()
 }
 const onDown = (e: PointerEvent) => {
   if (open.value && root.value && !root.value.contains(e.target as Node)) open.value = false
+  if (teamMode.value === 'expanded' && !teamRow.value?.contains(e.target as Node)) compactTeam()
 }
 onMounted(() => {
   window.addEventListener('keydown', onKey)
@@ -44,9 +65,17 @@ const pick = (id: number) => {
         <button type="button" class="arena-item" :aria-pressed="l.id === arena.layout" @click="pick(l.id)">{{ l.label }}</button>
       </li>
     </ul>
-    <div class="team" role="group" :aria-label="t('team.pick')">
-      <button v-for="tm in TEAMS" :key="tm.id" type="button" class="team-btn" :class="tm.cls" :aria-pressed="match.myTeam === tm.id" @click="emit('team', tm.id)">
+    <div ref="teamRow" class="team" :class="{ compact: teamMode === 'compact' }" role="group" :aria-label="t('team.pick')">
+      <button
+        v-for="tm in TEAMS" :key="tm.id"
+        :inert="teamMode === 'compact' && match.myTeam !== tm.id"
+        type="button" class="team-btn" :class="tm.cls"
+        :aria-pressed="match.myTeam === tm.id"
+        :aria-expanded="match.myTeam === tm.id ? teamMode !== 'compact' : undefined"
+        @click="selectTeam(tm.id)"
+      >
         <i class="dot" aria-hidden="true"></i>{{ t(tm.label) }}
+        <span v-if="teamMode === 'compact' && match.myTeam === tm.id" aria-hidden="true">▾</span>
       </button>
     </div>
     <div class="btns">
@@ -114,7 +143,6 @@ const pick = (id: number) => {
 .team {
   display: flex;
   padding: 3px;
-  gap: 3px;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--panel);
@@ -123,6 +151,7 @@ const pick = (id: number) => {
 }
 .team-btn {
   display: inline-flex;
+  overflow: hidden;
   align-items: center;
   gap: 5px;
   min-height: 44px;
@@ -143,6 +172,12 @@ const pick = (id: number) => {
 .team-btn.tiger[aria-pressed='true'] { background: #1c1a1a; border-color: rgba(244, 239, 230, 0.7); }
 .team-btn.watch[aria-pressed='true'] { background: rgba(244, 239, 230, 0.2); border-color: var(--ink-soft); }
 .team-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.team:not(.compact) .team-btn + .team-btn { margin-left: 3px; }
+.team-btn[inert] { max-width: 0; padding-inline: 0; border-width: 0; opacity: 0; visibility: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  .team-btn { transition: max-width 180ms ease, padding 180ms ease, opacity 150ms, visibility 180ms; }
+  .team-btn:not([inert]) { max-width: 10em; }
+}
 /* 橫向矮畫面：與上車按鈕同一格（右側欄由下往上：說話 → 場地） */
 @media (orientation: landscape) and (max-height: 500px) {
   .arena-box { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 52px + var(--jump-slot, 0px)); }

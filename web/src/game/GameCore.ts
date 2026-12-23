@@ -136,6 +136,7 @@ export interface UiState {
   /**
    * 演武場的比賽與隊伍；只在演武場時非 null。canStart：目前的佈置有比賽規則（顯示開始／結束按鈕）。
    * sport 是運動名稱（已翻譯）；target 是獲勝分數、secsLeft 是剩下的秒數（沒有就是 null）；myTeam 0 觀戰、1 龍、2 虎；
+   * serving 是羽球等待發球時的發球方（0 龍、1 虎），其他時候為 null；
    * result 是剛分出的結果（winner 0 龍、1 虎、2 平手；躲避球另帶最後一則 round 給橫幅），顯示 8 秒後變回 null；
    * round 是躲避球目前這一輪（sports/roundUi.ts，時間已換成 performance.now 的時基），其他運動為 null。
    */
@@ -147,6 +148,7 @@ export interface UiState {
     target: number | null
     secsLeft: number | null
     myTeam: number
+    serving: number | null
     result: { winner: number; score: [number, number]; round: RoundUi | null } | null
     round: RoundUi | null
   } | null
@@ -889,6 +891,12 @@ export class GameCore {
     const local = this.players.local
     const def = this.actions.get(id)
     if (!def || def.hidden || def.shown?.() === false || this.fading) return
+    // 動作列的按鈕與 F 鍵同一套提示（羽球發球方離球太遠）
+    const hint = id === this.sports.primaryAction() ? this.sports.primaryHint() : null
+    if (hint) {
+      this.toast(hint)
+      return
+    }
     // 按任何動作都取消正在定點上的等候（按的是同一個動作會在下面重新就位）
     this.approach.cancel('action')
     if (now < local.lockedUntil) {

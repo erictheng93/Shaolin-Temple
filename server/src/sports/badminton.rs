@@ -10,6 +10,8 @@ use crate::ball::{BALL_DT, Ball, step_ball};
 use std::collections::VecDeque;
 
 const SERVE_STEPS: u16 = 480;
+/// 發球方有隊員但沒人持拍時，最多等這麼久才開始發球倒數。
+const SERVE_ARM_STEPS: u16 = 1800;
 const DEAD_STEPS: u16 = 120;
 const TRAIL_STEPS: usize = 18;
 
@@ -25,6 +27,7 @@ pub(super) struct Badminton {
     phase: Phase,
     server: u8,
     remaining: u16,
+    arm_left: u16,
     last: Option<(String, u8)>,
     since_hit: u16,
     trail: VecDeque<[f64; 3]>,
@@ -39,6 +42,7 @@ impl Default for Badminton {
             phase: Phase::Serve,
             server: 0,
             remaining: SERVE_STEPS,
+            arm_left: SERVE_ARM_STEPS,
             last: None,
             since_hit: 0,
             trail: VecDeque::with_capacity(TRAIL_STEPS),
@@ -66,6 +70,7 @@ impl Badminton {
         self.phase = Phase::Serve;
         self.server = side;
         self.remaining = SERVE_STEPS;
+        self.arm_left = SERVE_ARM_STEPS;
         self.last = None;
         self.trail.clear();
     }
@@ -95,6 +100,18 @@ impl Badminton {
         let mut out = std::mem::take(&mut self.queued);
         self.holders.retain(|id| players.iter().any(|p| p.id == id));
         if self.frozen() {
+            let mut mine = players
+                .iter()
+                .filter(|p| p.team == self.server + 1)
+                .peekable();
+            if self.arm_left > 0
+                && mine.peek().is_some()
+                && !mine.any(|p| self.holders.iter().any(|id| id == p.id))
+            {
+                self.arm_left -= 1;
+                self.remaining = SERVE_STEPS;
+                return out;
+            }
             self.remaining -= 1;
             if self.remaining == 0 {
                 let other = 1 - self.server;
@@ -194,7 +211,14 @@ impl Badminton {
             let (mut fx, mut fz) = dir.sin_cos();
             if !smash {
                 let target_x = if side == 0 { -HALF_LENGTH } else { HALF_LENGTH } / 2.;
-                (fx, fz) = super::assist_aim(fx, fz, target_x - x, -z, serving);
+                if serving {
+                    // 發球不看面向，直接朝對方半場中心。
+                    let (dx, dz) = (target_x - x, -z);
+                    let distance = (dx * dx + dz * dz).sqrt();
+                    (fx, fz) = (dx / distance, dz / distance);
+                } else {
+                    (fx, fz) = super::assist_aim(fx, fz, target_x - x, -z, false);
+                }
             }
             self.ball = Ball {
                 x,

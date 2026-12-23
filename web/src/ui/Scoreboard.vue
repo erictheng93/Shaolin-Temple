@@ -56,9 +56,9 @@ const banner = computed(() => {
     <p v-else-if="banner" class="banner" :class="banner.cls">{{ banner.text }}</p>
     <template v-else>
       <p class="score">
-        <span class="side" :class="{ mine: match.myTeam === 1 }"><i class="chip dragon" aria-hidden="true"></i>{{ t('team.short.dragon') }}</span>
+        <span class="side" :class="{ mine: match.myTeam === 1 }"><i class="chip dragon" aria-hidden="true"></i>{{ t('team.short.dragon') }}<i v-if="match.serving === 0" class="serve" role="img" :aria-label="t('serve.label')"></i></span>
         <b>{{ match.score[0] }}</b><span class="colon">:</span><b>{{ match.score[1] }}</b>
-        <span class="side" :class="{ mine: match.myTeam === 2 }">{{ t('team.short.tiger') }}<i class="chip tiger" aria-hidden="true"></i></span>
+        <span class="side" :class="{ mine: match.myTeam === 2 }"><i v-if="match.serving === 1" class="serve" role="img" :aria-label="t('serve.label')"></i>{{ t('team.short.tiger') }}<i class="chip tiger" aria-hidden="true"></i></span>
       </p>
       <template v-if="round">
         <p class="sub">
@@ -116,6 +116,8 @@ const banner = computed(() => {
 .chip { width: 12px; height: 12px; border-radius: 3px; }
 .chip.dragon { background: #b3261e; }
 .chip.tiger { background: #1c1a1a; box-shadow: 0 0 0 1px rgba(244, 239, 230, 0.7); }
+/* 發球方：隊名靠比分那一側的小圓點 */
+.serve { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .sub { font-size: 0.78rem; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 .low { color: #ff8a7a; font-weight: 700; }
 .banner { white-space: nowrap; font-size: 1.5rem; font-weight: 700; padding: 4px 10px; font-variant-numeric: tabular-nums; }
