@@ -41,8 +41,9 @@ function makeRenderer(): Rig {
   } as unknown as HTMLCanvasElement
   const preset = { antialias: false, shadowMapSize: 0, maxPixelRatio: 1, maxPixels: 1e7 } as never
   const renderer = new SceneRenderer(canvas, preset, { onContextLost() {}, onContextRestored() {} })
-  const sky = (renderer as unknown as { sky: { material: { uniforms: { rayleigh: { value: number } } } } }).sky
-  return { renderer, restore: () => listeners.get('webglcontextrestored')!(), rayleigh: () => sky.material.uniforms.rayleigh.value }
+  // context 恢復會換新的天空，每次都重新取
+  const sky = () => (renderer as unknown as { sky: { material: { uniforms: { rayleigh: { value: number } } } } }).sky
+  return { renderer, restore: () => listeners.get('webglcontextrestored')!(), rayleigh: () => sky().material.uniforms.rayleigh.value }
 }
 
 describe('SceneRenderer 日夜重設', () => {
@@ -81,6 +82,17 @@ describe('SceneRenderer 日夜重設', () => {
     expect(bakes).toEqual([day])
     renderer.setEnvironment(OUTDOOR_ENV)
     expect(bakes).toEqual([day, day])
+  })
+
+  it('context 恢復：換新的天空並釋放舊的（雲的雜訊貼圖只畫一次，舊的已經是空的）', () => {
+    const { renderer, restore } = makeRenderer()
+    const inScene = () => renderer.scene.children.filter((o) => 'isSky' in o) as (import('three').Object3D & { dispose: () => void })[]
+    const old = inScene()[0]!
+    const dispose = vi.spyOn(old, 'dispose')
+    restore()
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(inScene()).toHaveLength(1)
+    expect(inScene()[0]).not.toBe(old)
   })
 
   it('暴雨乘在日夜上：曝光、天空變暗、霧拉近；閃白提亮；殿內不受影響；換環境後重設', () => {

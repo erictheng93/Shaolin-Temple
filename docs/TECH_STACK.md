@@ -15,7 +15,7 @@
 | 前端建置 | Vite 8.4.5 | 已固定 |
 | UI | Vue 3.5.48、TypeScript 5.9.3、Composition API | 已固定 |
 | 元件語法 | `<script setup lang="ts">` | 已確認 |
-| 3D | Vanilla Three.js 0.187.0 | 直接操作 Three.js，無 TresJS 或 R3F 整合層 |
+| 3D | Vanilla Three.js 0.188.0 | 直接操作 Three.js，無 TresJS 或 R3F 整合層 |
 | 後端 | Rust 1.95.0、Axum 0.8 | 已選定，見下方「後端：Axum」 |
 | 資料庫 | PostgreSQL | 版本於後端實作時選定 |
 | 部署 | Dokploy、Linux VPS | 保留使用者選定方式 |
@@ -31,7 +31,7 @@
 | vite | 8.4.5 | |
 | @vitejs/plugin-vue | 6.1.2 | |
 | vue | 3.5.48 | |
-| three / @types/three | 0.187.0 | |
+| three / @types/three | 0.188.0 | |
 | typescript | 5.9.3 | 不採用 7.0：vue-tsc 依賴 TypeScript 的 JS API，7.0 原生版本尚未提供穩定的 JS API |
 | vue-tsc | 3.4.4 | |
 | vitest | 5.1.2 | 純邏輯單元測試 |
@@ -157,7 +157,7 @@ Vue 管理選單、音量設定、房間資訊、個人計數與連線提示。�
 方向：小範圍場景、寫實材質與光照；幾何仍是程序化產生，寫實模型（樹、建築細部、角色）待 Blender 減面流程建立後替換。
 
 - **材質**：`MeshStandardMaterial`＋ Poly Haven 的 CC0 貼圖（鋪石、石牆、紅灰泥、屋瓦、草地、樹皮），原檔放在 `web/assets/textures/<id>_<diff|nor|rough>_<512|1k>.jpg`，以 `npm run build:textures`（需 Khronos KTX-Software 的 `ktx`，PATH 或環境變數 `KTX`）編碼成 `web/public/textures/` 的同名 `.ktx2`（ETC1S/BasisLZ，含 mipmap）。執行時由 `KTX2Loader` 依裝置轉成 ASTC／ETC2（手機）或 BC（桌面），GPU 記憶體約為未壓縮的 1/4～1/8，也省掉主執行緒解 JPEG 與產生 mipmap；轉碼器是 three 附的 `basis_transcoder`，複製在 `web/public/basis/`，升級 three 時要重新複製（`basis.test.ts` 會檢查）。UV 以公尺為單位（`texBox`、`hipRoof`），紋理密度不隨物件大小改變。貼圖載入前顯示底色，載入後才套用；相同網址只上傳一次。
-- **光照**：程序化天空（three 的 `Sky`，大氣散射）烘成 PMREM 環境貼圖提供環境光與反射，不需要 HDR 檔；低角度暖色主光；ACES 色調映射只用於戶外，殿內維持原本未經色調映射的畫面。WebGL context 恢復時重新烘環境貼圖。
+- **光照**：程序化天空（three 的 `Sky`，大氣散射）烘成 PMREM 環境貼圖提供環境光與反射，不需要 HDR 檔；低角度暖色主光；ACES 色調映射只用於戶外，殿內維持原本未經色調映射的畫面。WebGL context 恢復時換新的 `Sky`（雲的雜訊貼圖只畫一次）並重新烘環境貼圖。three 0.188 起半球光也有鏡面反射、AO 計入多次反彈，戶外會變亮約 8%（夜裡約 15%），`environmentIntensity` 因此由 0.4 降到 0.36；`Sky` 的雲由上游改寫，`cloudCoverage` 由預設 0.4 降到 0.25。四個視角（庭院正午兩個、午夜一個、演武場）的地面與建築和 0.187 平均相差約 1.4／255，雲的造型與之前不同。
 - **陰影**：靜態物件的陰影與環境光遮蔽事先在 Blender 烘焙（見下方「靜態光照烘焙」），執行時靜態物件不進陰影貼圖。即時陰影貼圖只留給角色：標準畫質（手機預設）完全不建陰影貼圖，角色只有腳下的假影子；高畫質保留 2048 的陰影貼圖，只有近處角色投影，地面與靜態物件接收。
 - **屋頂與圍牆**：`hipRoof()` 產生下緩上陡、四角起翹的曲面屋頂（主殿重簷、鐘亭攢尖）；庭院外圍有石基紅牆瓦頂的圍牆與山門缺口，距可走範圍約 3 公尺，不需要碰撞。
 - **未採用後製**：試過 GTAO 環境光遮蔽與泛光，透明的香煙 sprite 在遮蔽 pass 產生黑塊、天空泛光讓畫面發白，已移除。

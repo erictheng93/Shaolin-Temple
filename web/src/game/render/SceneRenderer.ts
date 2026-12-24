@@ -21,7 +21,8 @@ export const OUTDOOR_ENV: Environment = {
   hemi: { sky: '#dfe6f2', ground: '#7a6a4c', intensity: 0.45 },
   // 清晨低角度的暖色主光，從殿前右側斜照；天空的太陽與烘焙的影子也在這個方向
   sun: { color: '#ffd2a0', intensity: 3.4, position: [...OUTDOOR_SUN_POSITION] },
-  outdoor: { exposure: 0.6, environmentIntensity: 0.4 },
+  // three r188 起半球光也有鏡面反射、AO 計入多次反彈，戶外會變亮；環境光由 0.4 降到 0.36 維持原本的明暗
+  outdoor: { exposure: 0.6, environmentIntensity: 0.36 },
 }
 
 /** 殿內：暗而暖，主光從殿門方向斜照神龕，讓神像正面受光。 */
@@ -34,6 +35,19 @@ export const HALL_ENV: Environment = {
 }
 
 const SKY_RAYLEIGH = 2.2
+
+/** 程序化天空（大氣散射）：不需要 HDR 檔。z 由 shader 固定在遠平面，不受鏡頭 far 影響。 */
+function createSky(): Sky {
+  const sky = new Sky()
+  sky.scale.setScalar(10000)
+  sky.material.uniforms.mieCoefficient!.value = 0.015
+  sky.material.uniforms.mieDirectionalG!.value = 0.82
+  // 預設 0.4 在 r188 改寫後的雲會蓋掉大半天空，夜裡成一整片白
+  sky.material.uniforms.cloudCoverage!.value = 0.25
+  sky.material.uniforms.sunPosition!.value.set(...OUTDOOR_ENV.sun.position).normalize()
+  return sky
+}
+
 const NIGHT_FOG = new THREE.Color('#141b30')
 const DUSK_SUN = new THREE.Color('#ff7a3c')
 /** 月光：暖色的主光配冷色的環境光。 */
@@ -101,7 +115,7 @@ export class SceneRenderer {
   private desired = new THREE.Vector3()
   private hemi: THREE.HemisphereLight
   private sun: THREE.DirectionalLight
-  private sky = new Sky()
+  private sky = createSky()
   private skyEnv: THREE.WebGLRenderTarget | null = null
   private env: Environment = OUTDOOR_ENV
   private night = 0
@@ -139,12 +153,6 @@ export class SceneRenderer {
     shadow.bias = -0.0004
     shadow.normalBias = 0.04
 
-    // 程序化天空（大氣散射）：不需要 HDR 檔。z 由 shader 固定在遠平面，不受鏡頭 far 影響。
-    this.sky.scale.setScalar(10000)
-    Object.assign(this.sky.material.uniforms.turbidity!, { value: 5 })
-    Object.assign(this.sky.material.uniforms.mieCoefficient!, { value: 0.006 })
-    Object.assign(this.sky.material.uniforms.mieDirectionalG!, { value: 0.82 })
-    this.sky.material.uniforms.sunPosition!.value.set(...OUTDOOR_ENV.sun.position).normalize()
     this.scene.add(this.sky)
     this.setEnvironment(OUTDOOR_ENV)
 
@@ -341,8 +349,7 @@ export class SceneRenderer {
     this.canvas.removeEventListener('webglcontextrestored', this.onRestored)
     this.resizeObserver.disconnect()
     this.skyEnv?.dispose()
-    this.sky.geometry.dispose()
-    this.sky.material.dispose()
+    this.sky.dispose()
     this.renderer.dispose()
   }
 
@@ -353,12 +360,15 @@ export class SceneRenderer {
   }
 
   private onRestored = (): void => {
-    if (this.skyEnv) {
-      // 交給 setEnvironment 在重設 rayleigh 之後重新烘焙，夜裡恢復也不會烘成暗的天空；在室內時等下次回到戶外才烘
-      this.skyEnv.dispose()
-      this.skyEnv = null
-      this.setEnvironment(this.env)
-    }
+    // Sky 的雲雜訊貼圖只在第一次繪製時產生，context 遺失後不會重畫，所以整個換新
+    this.scene.remove(this.sky)
+    this.sky.dispose()
+    this.sky = createSky()
+    this.scene.add(this.sky)
+    // 交給 setEnvironment 在重設 rayleigh 之後重新烘焙，夜裡恢復也不會烘成暗的天空；在室內時等下次回到戶外才烘
+    this.skyEnv?.dispose()
+    this.skyEnv = null
+    this.setEnvironment(this.env)
     this.callbacks.onContextRestored()
   }
 }
