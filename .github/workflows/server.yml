@@ -1,11 +1,13 @@
+# 只在 PR 執行；推送到 main 時由 images.yml 跑相同的檢查並建置映像。
 name: server
 on:
-  push:
-    paths: ['server/**', 'web/src/game/net/protocol*', 'shared/**', '.github/workflows/server.yml']
   pull_request:
     paths: ['server/**', 'web/src/game/net/protocol*', 'shared/**', '.github/workflows/server.yml']
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -25,6 +27,10 @@ jobs:
         working-directory: web
       - run: npm test -- --run src/game/net/protocol-fixtures.test.ts
         working-directory: web
-      - run: cargo build --locked --release
+
+  # release 建置在 Dockerfile 裡進行；與 check 平行以縮短等待。
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker build -t temple-server:test -f server/Dockerfile .
-        working-directory: .
