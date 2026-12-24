@@ -261,10 +261,10 @@ redirect URI 固定是 `<AUTH_PUBLIC_URL>/auth/<provider>/callback`，必須與�
 
 ## 已知未決事項
 
-- **映像曾在本機實際建置並驗證**（Docker Desktop）：`temple-server`（27.8 MB）與 `temple-web`（70.9 MB）；但**沒有在 Dokploy 與真實主機上部署**，Traefik 路由、Preview Compose 輸出、Let's Encrypt、wss 全部未實測。
+- **映像曾在本機實際建置並驗證**（Docker Desktop）：`temple-server`（27.8 MB）與 `temple-web`（70.9 MB）；但**沒有在 Dokploy 與真實主機上部署**，Dokploy 的 Traefik 路由、Preview Compose 輸出、Let's Encrypt、wss 全部未實測。連線上限與標頭覆寫已用本機的 Traefik v3.6 驗證（[LOAD_TEST_2026-12-24.md](LOAD_TEST_2026-12-24.md)）。
 - Dokploy 的 Domains 分頁對 compose 的 `Path` 欄位實際產生的規則、`IMAGE_TAG` 是否能插值到 compose 的 `image:`，只有官方文件的概述，需在第一次部署時核對 Preview Compose。若環境變數沒插值，退而求其次：在 Dokploy 設定 `.env` 檔。
 - 建置已移到 CI（`images.yml`），主機不再編譯；主機拉取映像**尚未實際跑過**。前端映像只在設定了儲存庫變數 `VITE_WS_URL` 時建置。
 - `loadtest` 不支援 `wss://`，TLS 的 CPU 成本不在壓測內；要量需替工具加 TLS 功能（新增依賴，未做）。
 - Traefik 升級後 WebSocket 閒置逾時的行為未實測；以心跳間隔（20 秒）規避。
 - 沒有監控與告警（Prometheus 抓取、磁碟與記憶體警示），也沒有備份需求（目前無持久化，T10 才有）。
-- 容量：未壓測前不可宣稱 1 vCPU／2 GiB 可承載的人數（見 AGENTS.md 容量聲明規範）。
+- 容量：只在開發機的 1 CPU／256 MB 容器量過（[LOAD_TEST_2026-12-24.md](LOAD_TEST_2026-12-24.md)）；目標主機未壓測前不可宣稱 1 vCPU／2 GiB 可承載的人數（見 AGENTS.md 容量聲明規範）。
