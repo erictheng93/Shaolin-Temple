@@ -98,7 +98,19 @@ impl Badminton {
 
     pub fn step(&mut self, players: &[PlayerView]) -> Vec<Outcome> {
         let mut out = std::mem::take(&mut self.queued);
-        self.holders.retain(|id| players.iter().any(|p| p.id == id));
+        // 離場的人直接移除（hold 由房間清掉）；改成觀戰的人按不了 grab，由規則歸還並回報 hold 0
+        self.holders.retain(|id| {
+            let Some(p) = players.iter().find(|p| p.id == id) else {
+                return false;
+            };
+            if p.team == 0 {
+                out.push(Outcome::Hold {
+                    id: id.clone(),
+                    item: 0,
+                });
+            }
+            p.team != 0
+        });
         if self.frozen() {
             let mut mine = players
                 .iter()

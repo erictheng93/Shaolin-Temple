@@ -7,9 +7,9 @@
 // 協定版本 4：moves／sync／action 以二進位幀送出（與前端共用 src/game/net/binaryFrame.ts 的編碼器），hello.v 不符時回 unsupported_version；
 // hello.session → welcome.auth、rename → 對同房所有人（含本人、不分場景）廣播 name，名字清理規則與正式伺服器相同。
 // 演武場比賽（docs/superpowers/specs/2026-11-29-arena-sports-00／01）：規則直接用 src/game/world/sports/match.ts 的 Match（與離線模式同一份）。
-//   team：每位玩家 0 觀戰、1 龍、2 虎（snapshot 帶上）；上行 {t:'team', team} 只接受人在演武場、0～2 的整數、與目前不同（限速同 outfit、獨立計數），
+//   team：每位玩家 0 觀戰、1 龍、2 虎（snapshot 帶上）；上行 {t:'team', team} 只接受人在演武場、0～2 的整數、與目前不同（限速規則同 outfit、獨立計數），
 //         對全房（含本人）廣播 {t:'team', id, team}；離開演武場或斷線（當下，不等保留期）時 team ≠ 0 就清成 0 並廣播。
-//   match：上行 {t:'match', on} 只接受人在演武場、布林、與目前不同（限速同 fair）；on 以目前佈置開始（沒有規則的佈置丟棄），回傳的 match 全房廣播；
+//   match：上行 {t:'match', on} 只接受人在演武場、布林、與目前不同（與 outfit 共用額度）；on 以目前佈置開始（沒有規則的佈置丟棄），回傳的 match 全房廣播；
 //         切換佈置前先結束比賽並廣播；on 時 welcome（含 resumeToken 恢復）之後緊接 arena 補送一則 match。
 //   60 Hz 推進：tick 回傳的 match／score 全房廣播，球的二進位幀（0x05）只送給人在演武場的在線玩家。
 //         規則看到的玩家＝人在演武場、在線或機器人、沒開車，依 n 排序；速度由最近兩筆位置推得（上限 4 m/s，停下或 300 ms 沒新位置為 0），
@@ -94,7 +94,8 @@ const sanitizeChat = (text) =>
     .slice(0, CHAT_MAX_CHARS)
     .join('')
     .trim()
-// 限速的 token bucket（突發 3 則、每 2 秒補 1 則）；聊天與更換衣裝各自獨立計數。
+// 限速的 token bucket（突發 3 則、每 2 秒補 1 則）。分桶同 server/src/rate_limit.rs：outfit、title、match、fair、arena 共用 'outfit'，
+// chat、team、merit 各自獨立；通過型別檢查的訊息不論有沒有作用都扣額度。
 const takeToken = (p, key, refillMs = 2000) => {
   const t = now()
   const buckets = (p.buckets ??= {})
@@ -1504,15 +1505,15 @@ wss.on('connection', (ws) => {
         break
       case 'fair':
         // 當下就做「開放 → 關閉」偵測：只靠 physicsStep 取樣會漏掉兩步之間的「開 → 領車 → 關」
-        if (typeof m.open !== 'boolean' || !takeToken(me, 'fair')) break
+        if (typeof m.open !== 'boolean' || !takeToken(me, 'outfit')) break
         fairOverride = m.open
         broadcast({ t: 'fair', open: fairOverride })
         if (sessionWasOpen && !fairOverride) closeSession()
         sessionWasOpen = fairOverride
         break
       case 'arena':
-        if (!Number.isInteger(m.layout) || m.layout < 0 || m.layout >= ARENA_LAYOUT_COUNT) break
-        if (me.zone !== 'arena' || m.layout === arenaLayout || !takeToken(me, 'fair')) break
+        if (!Number.isInteger(m.layout) || m.layout < 0 || m.layout > 255 || !takeToken(me, 'outfit')) break
+        if (me.zone !== 'arena' || m.layout >= ARENA_LAYOUT_COUNT || m.layout === arenaLayout) break
         {
           const stopped = match.stop()
           if (stopped) announceMatch(stopped)
@@ -1521,7 +1522,8 @@ wss.on('connection', (ws) => {
         broadcast({ t: 'arena', layout: arenaLayout })
         break
       case 'match': {
-        if (me.zone !== 'arena' || typeof m.on !== 'boolean' || m.on === match.on || !takeToken(me, 'fair')) break
+        if (typeof m.on !== 'boolean' || !takeToken(me, 'outfit')) break
+        if (me.zone !== 'arena' || m.on === match.on) break
         const err = m.on ? match.startError(arenaLayout, matchViews(Date.now())) : null
         if (err) {
           send(ws, { t: 'error', code: err, message: '目前無法開始比賽' })
@@ -1535,8 +1537,8 @@ wss.on('connection', (ws) => {
         break
       }
       case 'team':
-        if (me.zone !== 'arena' || !Number.isInteger(m.team) || m.team < 0 || m.team > 2 || m.team === (me.team ?? 0)) break
-        if (!takeToken(me, 'team')) break
+        if (!Number.isInteger(m.team) || m.team < 0 || m.team > 255 || !takeToken(me, 'team')) break
+        if (me.zone !== 'arena' || m.team > 2 || m.team === (me.team ?? 0)) break
         me.team = m.team
         broadcast({ t: 'team', id: me.id, team: me.team })
         break

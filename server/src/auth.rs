@@ -165,6 +165,31 @@ pub const AUTH_IP_PER_SEC: f64 = 1.0 / 3.0;
 /// 同時追蹤的來源上限。超過時先清掉額度已補滿的；仍然滿就不追蹤新來源（放行）。
 const AUTH_IP_TRACKED: usize = 64 * 1024;
 
+/// 代理寫入的標頭所指的來源（IPv6 以 /64 為單位）；標頭缺少或解析不出位址為 `None`。
+/// `/auth` 限速與 WebSocket 每來源連線上限共用。
+pub(crate) fn source_ip(
+    headers: &HeaderMap,
+    header: &axum::http::HeaderName,
+) -> Option<std::net::IpAddr> {
+    use std::net::{IpAddr, Ipv6Addr};
+    let ip = headers
+        .get(header)?
+        .to_str()
+        .ok()?
+        .split(',')
+        .next()?
+        .trim()
+        .parse::<IpAddr>()
+        .ok()?;
+    Some(match ip {
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            IpAddr::V6(Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+        }
+        v4 => v4,
+    })
+}
+
 /// 每個來源一個權杖桶。來源取自代理寫入的標頭，IPv6 以 /64 為單位（一般使用者一次拿到一整段 /64，
 /// 逐一換位址不能繞過）。標頭缺少或解析不出位址的請求共用一個桶：代理沒照設定寫標頭時，登入會明顯變慢而被發現，
 /// 而不是被繞過。
@@ -183,28 +208,15 @@ impl IpLimiter {
         }
     }
     fn key(&self, headers: &HeaderMap) -> std::net::IpAddr {
-        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-        let ip = headers
-            .get(&self.header)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
-            .and_then(|v| v.trim().parse::<IpAddr>().ok());
-        match ip {
-            Some(IpAddr::V6(v6)) => {
-                let s = v6.segments();
-                IpAddr::V6(Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+        source_ip(headers, &self.header).unwrap_or_else(|| {
+            if !self
+                .warned_missing
+                .swap(true, std::sync::atomic::Ordering::Relaxed)
+            {
+                tracing::warn!(header = %self.header, "CLIENT_IP_HEADER missing or invalid on an /auth request; check the reverse proxy");
             }
-            Some(v4) => v4,
-            None => {
-                if !self
-                    .warned_missing
-                    .swap(true, std::sync::atomic::Ordering::Relaxed)
-                {
-                    tracing::warn!(header = %self.header, "CLIENT_IP_HEADER missing or invalid on an /auth request; check the reverse proxy");
-                }
-                IpAddr::V4(Ipv4Addr::UNSPECIFIED)
-            }
-        }
+            std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)
+        })
     }
     /// 有額度就扣一次並回 true。
     fn allow(&self, headers: &HeaderMap, now: std::time::Instant) -> bool {

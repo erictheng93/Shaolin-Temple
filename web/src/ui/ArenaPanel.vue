@@ -35,7 +35,7 @@ function selectTeam(id: number) {
 }
 
 const onKey = (e: KeyboardEvent) => {
-  if (e.key !== 'Escape') return
+  if (e.key !== 'Escape' || e.isComposing) return
   open.value = false
   compactTeam()
 }

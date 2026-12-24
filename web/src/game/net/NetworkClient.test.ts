@@ -511,6 +511,9 @@ describe('NetworkClient 碰碰車駕駛與上下車', () => {
   })
 
   it('seq 為 16 位元，65535 之後回到 0', () => {
+    // 快轉近兩小時而假伺服器不回 pong：心跳拉長，免得被當成半開連線
+    client.dispose()
+    client = new NetworkClient({ url: 'ws://x', name: 'n', heartbeatMs: 1e9 })
     connectOnline()
     let seq: number | null = null
     for (let i = 0; i <= 0xffff; i++) {
@@ -530,5 +533,63 @@ describe('NetworkClient 碰碰車駕駛與上下車', () => {
     s.drop()
     client.sendRide(1)
     expect(s.sent.filter((m) => m.t === 'ride')).toHaveLength(2)
+  })
+})
+
+describe('NetworkClient 進場前不自動連線', () => {
+  it('還沒呼叫過 connect()：回到前景不連線；呼叫過之後才會', () => {
+    client.setBackground(true)
+    client.setBackground(false)
+    expect(FakeSocket.instances).toHaveLength(0)
+    client.connect()
+    last().drop()
+    client.setBackground(false) // 斷線等退避中：回前景立刻重連
+    expect(FakeSocket.instances).toHaveLength(2)
+  })
+})
+
+describe('NetworkClient 心跳偵測半開連線', () => {
+  const HB = 20_000
+  const pings = (s: FakeSocket) => s.sent.filter((m) => m.t === 'ping').length
+
+  it('兩個心跳 ping 都沒收到任何訊息：不等 onclose 就拆掉舊連線、走一般重連', () => {
+    const statuses: string[] = []
+    client.events.on('status', (s) => statuses.push(s))
+    connectOnline()
+    const old = last()
+    let closed = 0
+    old.close = () => void closed++
+    vi.advanceTimersByTime(HB * 2)
+    expect(pings(old)).toBe(3) // welcome 後的 1 個＋2 個心跳
+    expect(closed).toBe(0)
+    vi.advanceTimersByTime(HB)
+    expect(closed).toBe(1)
+    expect([old.onopen, old.onmessage, old.onclose]).toEqual([null, null, null])
+    expect(client.connectionStatus).toBe('reconnecting')
+    expect(pings(old)).toBe(3)
+    vi.advanceTimersByTime(500)
+    expect(FakeSocket.instances).toHaveLength(2)
+  })
+
+  it('收到任何訊息（含解不開的）就重新計數', () => {
+    connectOnline()
+    for (let i = 0; i < 5; i++) {
+      vi.advanceTimersByTime(HB * 2)
+      last().onmessage?.({ data: 'not json' })
+    }
+    expect(FakeSocket.instances).toHaveLength(1)
+    expect(client.connectionStatus).toBe('online')
+  })
+
+  it('重連後重送尚未逾時的動作', () => {
+    client.dispose()
+    client = new NetworkClient({ url: 'ws://x', name: 'n', ackTimeoutMs: 100_000 })
+    connectOnline()
+    void client.sendAction('bow')
+    const req = last().sent.find((m) => m.t === 'action')!.reqId
+    vi.advanceTimersByTime(HB * 3 + 500)
+    expect(FakeSocket.instances).toHaveLength(2)
+    last().open()
+    expect(last().sent.find((m) => m.t === 'action')!.reqId).toBe(req)
   })
 })

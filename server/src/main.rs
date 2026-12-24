@@ -51,6 +51,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         room,
         metrics_token: config.metrics_token,
         auth,
+        max_connections: config.max_connections,
+        max_connections_per_ip: config.max_connections_per_ip,
+        client_ip_header: config.client_ip_header,
         ..ServerOptions::new(config.allowed_origins)
     };
     let server = axum::serve(listener, app_with_options(options))

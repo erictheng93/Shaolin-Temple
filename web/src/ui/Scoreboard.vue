@@ -44,11 +44,21 @@ const banner = computed(() => {
   if (r.winner === 2) return { cls, text: t('match.draw', { a, b }), lines: null }
   return { cls, text: t('match.won', { side: t(r.winner === 0 ? 'team.dragon' : 'team.tiger'), a, b }), lines: null }
 })
+/** 給螢幕閱讀器的播報：只有比分與結果（時鐘每秒變動，不放進 live 區域）。 */
+const announcement = computed(() => {
+  if (!show.value) return ''
+  const b = banner.value
+  if (b) return b.lines ? b.lines.join(' ') : b.text
+  const [a, c] = props.match.score
+  return `${t('team.short.dragon')} ${a} : ${c} ${t('team.short.tiger')}`
+})
 </script>
 
 <template>
   <!-- 畫面上方中央（頂部列下方）：不擋點擊 -->
-  <div v-if="show" class="board" role="status" aria-live="polite">
+  <!-- live 區域要在文字改變之前就存在，所以放在 v-if 外面 -->
+  <p class="sr-only" role="status" aria-live="polite">{{ announcement }}</p>
+  <div v-if="show" class="board">
     <template v-if="banner && banner.lines">
       <p class="banner" :class="banner.cls">{{ banner.lines[0] }}</p>
       <p v-for="(l, i) in banner.lines.slice(1)" :key="i" class="sub">{{ l }}</p>

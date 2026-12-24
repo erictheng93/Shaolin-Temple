@@ -105,3 +105,28 @@ describe('AdaptiveQuality', () => {
     expect(a.level).toBe(hot - 1)
   })
 })
+
+describe('AdaptiveQuality：幀率上限改變', () => {
+  const idle = [50, 100] // 閒置 20／10 FPS
+
+  it.each(idle)('從 %i ms 的閒置喚醒，不論落在取樣視窗的哪個位置都不降級', (ms) => {
+    for (let phase = 0; phase < 2400; phase += ms) {
+      const a = new AdaptiveQuality()
+      let now = run(a, 0, 6000, 33)
+      now = run(a, now, 3000 + phase, ms, ms)
+      a.sample(now, ms, 1000 / 30) // 喚醒後第一幀仍是舊的長間隔
+      run(a, now + 33, 5000, 33)
+      expect(a.level, `phase ${phase}`).toBe(0)
+    }
+  })
+
+  it('慢的裝置即使在操作與閒置之間來回，操作中仍會降級', () => {
+    const a = new AdaptiveQuality()
+    let now = run(a, 0, 3000, 60)
+    for (let i = 0; i < 3; i++) {
+      now = run(a, now, 8000, 60) // 操作中只跑到約 17 FPS（觸控裝置至少維持 8 秒）
+      now = run(a, now, 4000, 50, 50)
+    }
+    expect(a.level).toBeGreaterThanOrEqual(2)
+  })
+})

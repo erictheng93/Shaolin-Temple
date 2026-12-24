@@ -155,24 +155,34 @@ impl VehicleWorld {
             colliders.insert_with_parent(col, ground_handle, &mut bodies);
         }
 
-        // 2. 檔口實體矩形 booth.rect
+        // 2. 檔口實體矩形 booth.rect（`zone.solids` 已含就不重複加，同前端 simCore.ts）
         let bx0 = p.booth.rect.min_x;
         let bx1 = p.booth.rect.max_x;
         let bz0 = p.booth.rect.min_z;
         let bz1 = p.booth.rect.max_z;
-        let bcx = (bx0 + bx1) * 0.5;
-        let bcz = (bz0 + bz1) * 0.5;
-        let bhx = (bx1 - bx0) * 0.5;
-        let bhz = (bz1 - bz0) * 0.5;
-        let booth_col = ColliderBuilder::cuboid(bhx, 1.0, bhz)
-            .translation(Vector::new(bcx, 0.0, bcz))
-            .user_data(USER_DATA_WALL)
-            .collision_groups(static_groups())
-            .restitution(p.car.restitution)
-            .friction(p.car.friction)
-            .active_events(ActiveEvents::CONTACT_FORCE_EVENTS)
-            .build();
-        colliders.insert_with_parent(booth_col, ground_handle, &mut bodies);
+        let has_booth = zone.solids.iter().any(|r| {
+            (
+                r.min_x as f32,
+                r.max_x as f32,
+                r.min_z as f32,
+                r.max_z as f32,
+            ) == (bx0, bx1, bz0, bz1)
+        });
+        if !has_booth {
+            let bcx = (bx0 + bx1) * 0.5;
+            let bcz = (bz0 + bz1) * 0.5;
+            let bhx = (bx1 - bx0) * 0.5;
+            let bhz = (bz1 - bz0) * 0.5;
+            let booth_col = ColliderBuilder::cuboid(bhx, 1.0, bhz)
+                .translation(Vector::new(bcx, 0.0, bcz))
+                .user_data(USER_DATA_WALL)
+                .collision_groups(static_groups())
+                .restitution(p.car.restitution)
+                .friction(p.car.friction)
+                .active_events(ActiveEvents::CONTACT_FORCE_EVENTS)
+                .build();
+            colliders.insert_with_parent(booth_col, ground_handle, &mut bodies);
+        }
 
         // 3. 四面邊界牆
         let min_x = zone.bounds.min_x as f32;
@@ -603,6 +613,13 @@ mod tests {
     use super::*;
     use crate::world::COURTYARD;
     use std::f32::consts::{FRAC_PI_2, PI};
+
+    #[test]
+    fn booth_collides_once() {
+        // zone.solids 已含檔口：靜態碰撞體只有 solids 加四面牆。
+        let world = VehicleWorld::new(&COURTYARD);
+        assert_eq!(world.colliders.len(), COURTYARD.solids.len() + 4);
+    }
 
     #[test]
     fn car_accelerates_toward_stick_direction() {

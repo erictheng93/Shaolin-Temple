@@ -76,12 +76,19 @@ export function randomTempleName(rng: () => number = Math.random): string {
 export const NAME_MAX_CHARS = 16
 
 /**
+ * 去掉落單的代理字元（伺服器解不開含它的 JSON，整個 hello 會一直被拒）並以字元截到上限，不把 emoji 切半。
+ */
+export function clampName(name: string): string {
+  return [...name.replace(/\p{Cs}/gu, '')].slice(0, NAME_MAX_CHARS).join('')
+}
+
+/**
  * 本機先整理玩家輸入的名字：去控制字元、看不見的格式字元（零寬、雙向覆寫與隔離、BOM；與伺服器 clean_name、
  * net/protocol.ts 的 sanitizeChat 同一組）與頭尾空白、最多 16 個字；空白時用隨機法號（不再顯示成「訪客」）。
  * 伺服器仍會再清理一次，結果以伺服器為準。（不 import protocol.ts：mock 伺服器以 Node 直接載入本檔。）
  */
 export function normalizeName(name: string, rng: () => number = Math.random): string {
   const cleaned = name.replace(/[​-‏‪-‮⁦-⁩﻿]/gu, '').replace(/\p{Cc}/gu, '')
-  const s = [...cleaned.trim()].slice(0, NAME_MAX_CHARS).join('').trim()
+  const s = clampName(cleaned.trim()).trim()
   return s || randomTempleName(rng)
 }

@@ -21,6 +21,7 @@ pub const DEFAULT_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_
 pub struct AppState {
     pub origins: std::sync::Arc<Vec<String>>,
     pub lobby: room::Lobby,
+    pub connections: std::sync::Arc<connection::Limits>,
     pub idle_timeout: std::time::Duration,
     pub rate_close_after: std::time::Duration,
     pub metrics: std::sync::Arc<metrics::Metrics>,
@@ -41,6 +42,12 @@ pub struct ServerOptions {
     pub metrics_token: Option<String>,
     /// 登入元件；`None` 表示不支援登入（純訪客）。
     pub auth: Option<std::sync::Arc<auth::Auth>>,
+    /// `MAX_CONNECTIONS`。
+    pub max_connections: usize,
+    /// `MAX_CONNECTIONS_PER_IP`。
+    pub max_connections_per_ip: usize,
+    /// `CLIENT_IP_HEADER`；`None` 時只有全域上限。
+    pub client_ip_header: Option<axum::http::HeaderName>,
 }
 impl ServerOptions {
     pub fn new(allowed_origins: Vec<String>) -> Self {
@@ -51,6 +58,9 @@ impl ServerOptions {
             rate_close_after: rate_limit::DEFAULT_CLOSE_AFTER,
             metrics_token: None,
             auth: None,
+            max_connections: 600,
+            max_connections_per_ip: 50,
+            client_ip_header: None,
         }
     }
 }
@@ -72,7 +82,17 @@ pub fn app_with_options(options: ServerOptions) -> axum::Router {
         )
         .with_state(AppState {
             origins: std::sync::Arc::new(options.allowed_origins),
-            lobby: room::Lobby::new(options.room, metrics.clone()),
+            // 斷線的玩家還佔名額 30 秒，反覆「連線、hello、關閉」仍會開新房，所以房間數也要有上限。
+            lobby: room::Lobby::new(
+                options.room,
+                2 * options.max_connections.div_ceil(options.room.capacity),
+                metrics.clone(),
+            ),
+            connections: std::sync::Arc::new(connection::Limits::new(
+                options.max_connections,
+                options.max_connections_per_ip,
+                options.client_ip_header,
+            )),
             idle_timeout: options.idle_timeout,
             rate_close_after: options.rate_close_after,
             metrics,

@@ -49,6 +49,7 @@ export class AdaptiveQuality {
   private raisedAt = -Infinity
   /** 目前等級從何時起沒有變過（暫停後重算）。 */
   private stableSince = -1
+  private targetMs = 0
 
   /** startLevel：起始等級。minLevel：最高只升到這一級（觸控裝置自動畫質時兩者都是 1，不升到完整解析度）。 */
   constructor(
@@ -73,6 +74,8 @@ export class AdaptiveQuality {
 
   /** 每畫一幀呼叫一次。now 與 intervalMs（與上一幀的間隔）單位為毫秒；回傳等級是否改變。 */
   sample(now: number, intervalMs: number, targetMs: number): boolean {
+    const capChanged = targetMs !== this.targetMs
+    this.targetMs = targetMs
     if (this.graceUntil < 0 || intervalMs > PAUSE_MS) {
       this.graceUntil = now + GRACE_MS
       this.windowStart = this.goodSince = -1
@@ -80,6 +83,12 @@ export class AdaptiveQuality {
       return false
     }
     if (now < this.graceUntil) return false
+    // 幀率上限改變（閒置降頻、喚醒）：舊上限的幀不可拿新目標來判斷。視窗從下一幀重新起算，
+    // 所以這一幀與下一幀的間隔（喚醒後仍可能是舊的長間隔）都不列入。
+    if (capChanged) {
+      this.windowStart = this.goodSince = -1
+      return false
+    }
     if (this.windowStart < 0) {
       this.windowStart = now
       this.frames = 0

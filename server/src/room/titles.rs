@@ -74,6 +74,24 @@ impl Room {
     pub(super) fn count_title(&mut self, id: &str, track: &str, now: Instant) {
         self.increment_title(id, track_index(track).expect("known title track"), now);
     }
+    /// 同 `count_title`，但距離上次計入不到 `gap` 就不算（動作本身照常接受與廣播）。
+    pub(super) fn count_title_spaced(
+        &mut self,
+        id: &str,
+        track: &str,
+        gap: Duration,
+        now: Instant,
+    ) {
+        let i = track_index(track).expect("known title track");
+        let Some(p) = self.players.get_mut(id) else {
+            return;
+        };
+        if p.counted_at[i].is_some_and(|at| now.saturating_duration_since(at) < gap) {
+            return;
+        }
+        p.counted_at[i] = Some(now);
+        self.increment_title(id, i, now);
+    }
     fn increment_title(&mut self, id: &str, i: usize, now: Instant) {
         let Some(p) = self.players.get_mut(id) else {
             return;

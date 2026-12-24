@@ -165,6 +165,18 @@ npx wrangler pages deploy dist --project-name shaolin-temple --branch main
 
 2026-11-18 已驗證 `/auth/` 的放行：`https://temple-ws.wishly.tw/auth/providers` 回 200 並帶 `access-control-allow-origin`，`/metrics`、`/healthz` 仍為 404，正式網址的 console 沒有錯誤。要在這個 POC 啟用登入（下一節），還要把 `AUTH_PUBLIC_URL` 設為 `https://temple-ws.wishly.tw` 並設定各家的憑證；**這部分未實測**（目前沒有設定任何登入方式，`providers` 是空的）。
 
+## 連線上限
+
+| 變數（server） | 預設 | 內容 |
+| --- | --- | --- |
+| `MAX_CONNECTIONS` | 600 | 同時存在的 WebSocket 連線上限，超過時升級請求回 503。正整數。 |
+| `MAX_CONNECTIONS_PER_IP` | 50 | 每個來源的連線上限，超過回 429。正整數。 |
+| `CLIENT_IP_HEADER` | 空 | 來源取自這個代理寫入的標頭（IPv6 以 /64 計），與登入限速相同，填法與前提見下方「每個來源的頻率限制」；**沒設定登入也有效**。沒設定、或請求沒帶有效值時，只有全域上限。 |
+
+房間數上限由設定推得：`2 × ceil(MAX_CONNECTIONS / ROOM_CAPACITY)`（預設 24），因為斷線的玩家還佔名額 `RESUME_GRACE_SECONDS`。超過時 `hello` 之後以 1013（server busy）關閉。
+
+同一個對外 IP 後面的玩家（學校、公司、電信 NAT）共用每來源上限。**經代理從單一 IP 壓測時，`MAX_CONNECTIONS_PER_IP` 要調到不小於 `--connections`**（500 連線就填 500 以上），測完改回。
+
 ## 登入（Google／LINE）
 
 選填。全部不設定時伺服器只有訪客，`/auth/providers` 回空清單（行為與協定版本 3 相同）。設計與安全細節見 [BACKEND_TASKS.md](BACKEND_TASKS.md)「協定版本 4：登入與改名」。
@@ -177,7 +189,7 @@ npx wrangler pages deploy dist --project-name shaolin-temple --branch main
 | `AUTH_PUBLIC_URL` | 瀏覽器連到 server 的 scheme＋主機，不含路徑，例如 `https://game.example.com`。用來組 redirect URI；https 時流程 cookie 加 `Secure`。 |
 | `GOOGLE_CLIENT_ID`／`GOOGLE_CLIENT_SECRET` | Google OAuth 用戶端，要成對設定。 |
 | `LINE_CHANNEL_ID`／`LINE_CHANNEL_SECRET` | LINE Login channel，要成對設定。 |
-| `CLIENT_IP_HEADER` | 選填。反向代理寫入用戶端位址的標頭名稱，設定後 `/auth/{provider}/start`、`callback` 依它做每個來源的限速（見下方「每個來源的頻率限制」）。**只能填代理一定會覆寫的標頭**，填錯（用戶端能自己帶的標頭）等於可被繞過。不是合法的標頭名稱時啟動失敗。 |
+| `CLIENT_IP_HEADER` | 選填。反向代理寫入用戶端位址的標頭名稱，設定後 `/auth/{provider}/start`、`callback` 依它做每個來源的限速（見下方「每個來源的頻率限制」），WebSocket 也依它限制每個來源的連線數（見上方「連線上限」）。**只能填代理一定會覆寫的標頭**，填錯（用戶端能自己帶的標頭）等於可被繞過。不是合法的標頭名稱時啟動失敗。 |
 
 某個提供者的 id 與 secret 只設一個、或設了提供者卻缺 `SESSION_SECRET`／`AUTH_PUBLIC_URL`，伺服器啟動失敗並印出缺少的變數。
 
@@ -237,7 +249,7 @@ redirect URI 固定是 `<AUTH_PUBLIC_URL>/auth/<provider>/callback`，必須與�
    ```
    loadtest --url ws://loadtest.example.com/ws --origin https://game.example.com --connections 50  --moving-ratio 0.1 --seconds 60 --ramp-ms 5 --settle-ms 2000
    ```
-   依序把 `--connections` 換成 200、500，`--moving-ratio` 換成 0.5，共 6 次。`ROOM_CAPACITY` 預設 50：連線數超過時會分到多個房間，與 T7／T8 相同。
+   先依「連線上限」調高 `MAX_CONNECTIONS_PER_IP`；依序把 `--connections` 換成 200、500，`--moving-ratio` 換成 0.5，共 6 次。`ROOM_CAPACITY` 預設 50：連線數超過時會分到多個房間，與 T7／T8 相同。
 3. 每次同時在主機上量測（SSH）：`docker stats --no-stream`（CPU%、記憶體）、`top`／`vmstat 5`（整機 CPU、steal、swap）；`curl http://<server 容器 IP>:8080/metrics` 於前後各取一次（容器 IP 用 `docker inspect`；或先設 `METRICS_TOKEN`）。
 4. 記錄（寫入新的 `docs/LOAD_TEST_<日期>_T9.md`，附 loadtest 最後一行 JSON 原始輸出）：每連線接收 bytes/s、p50／p99 tick 間隔、`invalid_frames`、丟棄的 `moves` 數、因慢速接收被關閉數、server 的 CPU% 與 RSS、整機 CPU 與可用記憶體、出站頻寬。
 5. **餘裕判斷**：Dokploy、Traefik 與兩個容器同時運作，且壓測期間仍成立：伺服器 CPU 平均 < 60%（1 vCPU = 100%）、p99 tick 間隔 < 150 ms（10 Hz 目標 100 ms）、整機 `MemAvailable` > 500 MiB 且無 swap 活動、無因慢速接收被關閉的連線。任何一項失敗就在報告中以該情境的人數標示為上限。

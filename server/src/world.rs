@@ -1,6 +1,6 @@
 //! 場景與動作的伺服器端定義。
 //!
-//! 數值必須與前端一致：
+//! 數值必須與前端一致（由固定資料 `tests/world-geometry.json` 鎖住）：
 //! - 庭院邊界、出生點：`web/src/game/world/layout.ts`（`WORLD_BOUNDS` 第 13 行、`SPAWN` 第 15 行）
 //! - 殿內邊界、出入口與落點：`web/src/game/world/zones.ts`
 //!   （`COURTYARD_DOOR` 第 77 行、`HALL_DOOR` 第 84 行、`ZONES` 第 86～112 行）
@@ -433,6 +433,8 @@ pub fn normalize_heading(heading: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::collide;
+    use serde_json::{Value, json};
 
     #[test]
     fn bell_ring_start_joins_within_the_window_and_opens_otherwise() {
@@ -537,41 +539,85 @@ mod tests {
         assert!(COURTYARD.solids.contains(&booth));
     }
 
-    /// 樹的數量與位置要和前端 `web/src/game/world/layout.ts` 的 `TREES` 一致（x, z, scale；
-    /// 碰撞矩形是以 (x, z) 為中心、半寬 0.5 × scale 的正方形）。
     #[test]
-    fn courtyard_trees_match_layout() {
-        let expected: [(f64, f64, f64); 9] = [
-            (-16.0, -14.0, 1.3),
-            (-15.0, -4.0, 1.0),
-            (-17.0, 6.0, 1.2),
-            (-14.0, 14.0, 0.9),
-            (16.0, -14.0, 1.2),
-            (17.0, 5.0, 1.1),
-            (14.0, 14.0, 1.0),
-            (-9.0, 16.0, 0.8),
-            (9.0, 16.5, 0.9),
-        ];
-        assert_eq!(COURTYARD.trees.len(), expected.len());
-        for (tree, (x, z, scale)) in COURTYARD.trees.iter().zip(expected) {
-            let half = 0.5 * scale;
-            assert!(
-                (tree.min_x - (x - half)).abs() < 1e-9
-                    && (tree.max_x - (x + half)).abs() < 1e-9
-                    && (tree.min_z - (z - half)).abs() < 1e-9
-                    && (tree.max_z - (z + half)).abs() < 1e-9,
-                "tree at ({x}, {z}) scale {scale}: {tree:?}"
-            );
-            // 每棵樹也是一般的障礙物
-            assert!(COURTYARD.solids.contains(tree), "{tree:?}");
-        }
+    fn courtyard_trees_are_solids_and_structures_are_not_trees() {
+        assert!(COURTYARD.trees.iter().all(|t| COURTYARD.solids.contains(t)));
         // 樹以外的靜態物不被當成樹：主殿、鐘亭、檔口、香爐、4 座石燈籠
-        let others: Vec<_> = COURTYARD
+        let others = COURTYARD
             .solids
             .iter()
-            .filter(|s| !COURTYARD.trees.contains(s))
-            .collect();
-        assert_eq!(others.len(), 8);
+            .filter(|s| !COURTYARD.trees.contains(s));
+        assert_eq!(others.count(), 8);
         assert!(HALL.trees.is_empty());
+    }
+
+    /// 抄自前端的場地與數值要和固定資料一致；固定資料由前端資料產生（更新方式見檔案的 `_comment`）。
+    #[test]
+    fn world_matches_shared_geometry() {
+        let want: Value =
+            serde_json::from_str(include_str!("../tests/world-geometry.json")).unwrap();
+        let rect =
+            |r: &Rect| json!({"minX": r.min_x, "maxX": r.max_x, "minZ": r.min_z, "maxZ": r.max_z});
+        let pose = |p: &Pose| json!({"x": p.x, "z": p.z, "heading": p.heading});
+        let rects = |list: &[Rect]| list.iter().map(rect).collect::<Vec<_>>();
+        let durations: serde_json::Map<_, _> = ACTIONS
+            .iter()
+            .filter_map(|id| Some((id.to_string(), json!(action_duration_ms(id)?))))
+            .collect();
+        let zones: Vec<_> = ZONES
+            .iter()
+            .map(|z| {
+                let portals: Vec<_> = z
+                    .portals
+                    .iter()
+                    .map(|p| json!({"rect": rect(&p.rect), "to": p.to, "spawn": pose(&p.spawn)}))
+                    .collect();
+                json!({"id": z.id, "bounds": rect(&z.bounds), "spawn": pose(&z.spawn),
+                    "portals": portals, "obstacles": rects(z.obstacles)})
+            })
+            .collect();
+        let got = json!({
+            "playerRadius": PLAYER_RADIUS,
+            "moveSpeed": MOVE_SPEED,
+            "bellJoinMs": BELL_JOIN_MS,
+            "collide": {"bodyRadius": collide::BODY_RADIUS, "minDist": collide::MIN_DIST,
+                "tolerance": collide::TOLERANCE, "separatePerTick": collide::SEPARATE_PER_TICK},
+            "actionDurationMs": durations,
+            "toolShedEntrance": {"x": TOOL_SHED_ENTRANCE.0, "z": TOOL_SHED_ENTRANCE.1},
+            "courtyardTrees": rects(COURTYARD.trees),
+            "zones": zones,
+        });
+        let mut want = want.as_object().unwrap().clone();
+        want.remove("_comment");
+        assert_same(&Value::Object(want), &got, "world-geometry.json");
+    }
+
+    /// 結構完全相同、數值相差小於 1e-9；不同時指出路徑。
+    fn assert_same(want: &Value, got: &Value, path: &str) {
+        const HINT: &str = "world.rs 與前端不同，更新方式見 tests/world-geometry.json 的 _comment";
+        match (want, got) {
+            (Value::Object(a), Value::Object(b)) => {
+                assert!(
+                    a.keys().eq(b.keys()),
+                    "{path}: 欄位不同 {:?} != {:?}。{HINT}",
+                    a.keys(),
+                    b.keys()
+                );
+                for (key, value) in a {
+                    assert_same(value, &b[key], &format!("{path}.{key}"));
+                }
+            }
+            (Value::Array(a), Value::Array(b)) => {
+                assert_eq!(a.len(), b.len(), "{path}: 數量不同。{HINT}");
+                for (i, (a, b)) in a.iter().zip(b).enumerate() {
+                    assert_same(a, b, &format!("{path}[{i}]"));
+                }
+            }
+            (Value::Number(a), Value::Number(b)) => assert!(
+                (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 1e-9,
+                "{path}: {a} != {b}。{HINT}"
+            ),
+            _ => assert_eq!(want, got, "{path}。{HINT}"),
+        }
     }
 }

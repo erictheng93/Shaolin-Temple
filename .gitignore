@@ -1,2 +1,6 @@
 .playwright-mcp/
 .playwright-cli/
+# 密鑰只放在部署平台或本機，不進版本庫
+**/.env
+**/.env.*
+!**/.env.example

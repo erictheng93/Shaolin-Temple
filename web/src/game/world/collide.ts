@@ -10,6 +10,8 @@ export const MIN_DIST = BODY_RADIUS * 2
 export const TOLERANCE = 0.15
 /** 每個 tick 的全體分離中，每人最多被移動的距離（約每秒 1 公尺）。 */
 export const SEPARATE_PER_TICK = 0.1
+/** 分離時重疊量不到這個值（1 公釐）不處理：剛好推到相切後的浮點殘差不該每個 tick 再推一次、再廣播一次（同 collide.rs）。 */
+export const SEPARATE_MIN_PEN = 1e-3
 
 export interface Body {
   /** 房內短編號；處理順序依它由小到大，兩邊才會算出同樣的結果。 */
@@ -97,7 +99,7 @@ export function separate(bodies: ReadonlyArray<Body>, valid: Valid): Moved[] {
       const ez = a.z - b.z
       const d = Math.sqrt(ex * ex + ez * ez)
       const pen = MIN_DIST - d
-      if (pen <= 0) continue
+      if (pen <= SEPARATE_MIN_PEN) continue
       // 方向由 b 指向 a；同一點時短編號小的往 −x
       const ux = d < 1e-9 ? -1 : ex / d
       const uz = d < 1e-9 ? 0 : ez / d

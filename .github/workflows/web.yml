@@ -3,9 +3,9 @@ name: web
 on:
   push:
     branches: [main]
-    paths: ['web/**', 'shared/**', '.github/workflows/web.yml']
+    paths: ['web/**', 'shared/**', 'server/tests/*.json', '.github/workflows/web.yml']
   pull_request:
-    paths: ['web/**', 'shared/**', '.github/workflows/web.yml']
+    paths: ['web/**', 'shared/**', 'server/tests/*.json', '.github/workflows/web.yml']
 
 jobs:
   build:

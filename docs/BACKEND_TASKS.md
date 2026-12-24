@@ -472,7 +472,7 @@ v5 的 `cars` 幀每台車只有一個 `bumped` 位元，不說撞到什麼。v6
 - 門檻不變：接觸力（Rapier 的 total force magnitude）≥ 車重 × 3.0 才算撞。
 - 一台車在同一個廣播間隔內（兩次 `cars` 廣播之間的所有物理步）有多個超過門檻的接觸時，取接觸力最大那一個的種類；廣播後清除（`VehicleWorld::clear_bumped`，時機與 v5 相同）。
 - 與步行玩家碰撞體（空車才與步行者碰撞，用來讓人推得動空車）的接觸不設 bump：撞人由既有的 `knock` 訊息表示。
-- 樹的辨識：`world.rs` 另列 `COURTYARD_TREES`（抄自 `layout.ts` 的 `TREES`），`COURTYARD_SOLIDS` 由「樹以外的靜態物」與它串接而成，`Zone::trees` 指向它；車輛物理世界建立靜態碰撞體時依 `zone.trees` 在 collider 的 `user_data` 標上 wall 或 tree（步行者標 0、車以 `collider_to_car` 辨識），不靠清單順序。`world::tests::courtyard_trees_match_layout` 鎖住 9 棵樹的位置與大小。
+- 樹的辨識：`world.rs` 另列 `COURTYARD_TREES`（抄自 `layout.ts` 的 `TREES`），`COURTYARD_SOLIDS` 由「樹以外的靜態物」與它串接而成，`Zone::trees` 指向它；車輛物理世界建立靜態碰撞體時依 `zone.trees` 在 collider 的 `user_data` 標上 wall 或 tree（步行者標 0、車以 `collider_to_car` 辨識），不靠清單順序。9 棵樹的位置與大小由 `world::tests::world_matches_shared_geometry`（固定資料 `tests/world-geometry.json`）鎖住。
 - 固定資料改名為 `server/tests/protocol-v6.json`，產生腳本 `server/tests/protocol-v6-vectors.py`。車輛物件的欄位由 `bumped`（布林）改為 `bump`（整數 0..3）；`binary.cars.valid` 涵蓋 0～3 四個值（7 筆），`invalid` 中原本「保留位元 bit 6 為 1」在 v6 是合法的 bump = 2，改為「bit 7 為 1（旗標 0xff）」，與原本的「bit 7 為 1」共 7 筆。
 
 | 驗收項目 | 測試 |
@@ -885,3 +885,15 @@ Dokploy 上部署伺服器映像與前端靜態檔；前端建置設定 `VITE_WS
 第二期在 PostgreSQL 以登入身分 `provider:sub` 保存各線累計次數、首次進球決定的 `foot`、目前所掛稱號線（可空）及是否已手動選擇。訪客沿用記憶體保留期。同一期將功德裁定移至伺服器。
 
 等玩法定案：決定要保存的資料（例如帳號、累計次數）後再設計資料表、連線池大小與寫入批次策略。**註記（2026-12-04）：功德目前是客戶端權威**（本機 localStorage、可被竄改，見「玩家功德 `merit` 與雷擊動作 `struck`」）；T10 要把功德改為伺服器保存與裁定（`world/merit.ts` 的 `MERIT_RULES` 搬到伺服器，雷擊判定亦可改由伺服器發動），前端只換 `MeritLedger` 的資料來源。在此之前不建立 PostgreSQL 依賴。
+
+## 稽核修正：連線上限與防濫用（2026-12-24）
+
+不改協定。
+
+- **連線上限**：`MAX_CONNECTIONS`（600，超過回 503）、`MAX_CONNECTIONS_PER_IP`（50，超過回 429，來源取自 `CLIENT_IP_HEADER`，沒設定登入也有效）；房間數上限 `2 × ceil(MAX_CONNECTIONS / ROOM_CAPACITY)`，超過以 1013 關閉。見 [DEPLOY.md](DEPLOY.md)「連線上限」。
+- **聊天額度**：除了每條連線的限速（超量丟棄、持續超量斷線），玩家身上另有同規則的額度（突發 3、每 2 秒 1 則），斷線恢復不會重置。
+- **稱號計數**：敲鐘（只限庭院）、熊抖毛、被雷劈距離上次計入不到 5.4／1.8／27 秒（前端冷卻扣一成）就不計；動作照常接受與廣播。
+- **移動**：斷線恢復的額度取「原有值」與起始值的較小者；被節流的拒絕校正由之後的 tick 補送。
+- **車輛物理**：檔口碰撞體只建一次（`zone.solids` 已含）。
+- **羽球拍**：持拍者改成觀戰（`team` 0），下一步從持拍名單移除並回報 `hold` 0；龍虎互換保留球拍。
+- **快照精度**：`welcome`／`join` 的 `heading` 取到 0.01、`action.startedAt` 取整數毫秒；滿房最壞情況的 `welcome` 為 16,058 bytes（上限 16,384）。

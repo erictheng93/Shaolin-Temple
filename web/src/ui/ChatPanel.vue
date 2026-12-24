@@ -67,6 +67,13 @@ function closeInput() {
   input.value?.blur()
 }
 
+// 組字中的 Esc 是取消輸入法候選字，不是關閉聊天
+function onEsc(e: KeyboardEvent) {
+  if (e.isComposing) return
+  e.preventDefault()
+  closeInput()
+}
+
 function submit() {
   const res = props.send(text.value)
   if (res === 'sent') {
@@ -79,11 +86,12 @@ function submit() {
   input.value?.focus()
 }
 
-// 桌機：沒有焦點在輸入元件（含按鈕）時按 Enter 開啟輸入框。
+// 桌機：焦點不在會自己用到 Enter 的元件（連結、按鈕、輸入欄、對話框）時按 Enter 開啟輸入框。
+const OWNS_ENTER = 'a, button, input, textarea, select, summary, dialog, [role="dialog"], [contenteditable]:not([contenteditable="false"])'
 function onWindowKey(e: KeyboardEvent) {
   if (e.key !== 'Enter' || open.value || e.isComposing) return
   const t = e.target as HTMLElement | null
-  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.tagName === 'BUTTON' || t.isContentEditable)) return
+  if (t?.closest?.(OWNS_ENTER)) return
   e.preventDefault()
   void openInput()
 }
@@ -116,7 +124,7 @@ onBeforeUnmount(() => {
       </li>
     </ul>
 
-    <form v-if="open" class="composer panel" @submit.prevent="submit" @keydown.esc.stop.prevent="closeInput">
+    <form v-if="open" class="composer panel" @submit.prevent="submit" @keydown.esc.stop="onEsc">
       <input
         ref="input"
         v-model="text"

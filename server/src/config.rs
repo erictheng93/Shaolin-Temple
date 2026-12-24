@@ -18,6 +18,12 @@ pub struct Config {
     pub metrics_token: Option<String>,
     /// 登入設定；`SESSION_SECRET` 沒設定時為 `None`（純訪客，與協定版本 3 之前相同）。
     pub auth: Option<AuthConfig>,
+    /// `MAX_CONNECTIONS`：同時存在的 WebSocket 連線上限（預設 600）。
+    pub max_connections: usize,
+    /// `MAX_CONNECTIONS_PER_IP`：每個來源的連線上限（預設 50），只在設定了 `CLIENT_IP_HEADER` 時有作用。
+    pub max_connections_per_ip: usize,
+    /// `CLIENT_IP_HEADER`：反向代理寫入用戶端位址的標頭；沒設定登入也有效。
+    pub client_ip_header: Option<axum::http::HeaderName>,
     pub log_filter: EnvFilter,
 }
 
@@ -78,7 +84,24 @@ impl Config {
             .collect::<Result<Vec<_>, _>>()?;
         let log_filter = EnvFilter::try_new(get("RUST_LOG")?.unwrap_or_else(|| "info".into()))
             .map_err(|e| format!("RUST_LOG: {e}"))?;
+        let limit = |key: &str, default: usize| match get(key)? {
+            None => Ok(default),
+            Some(v) => v
+                .parse::<usize>()
+                .ok()
+                .filter(|v| *v > 0)
+                .ok_or_else(|| format!("{key} must be a positive integer")),
+        };
+        let client_ip_header = get("CLIENT_IP_HEADER")?
+            .filter(|v| !v.is_empty())
+            .map(|v| {
+                axum::http::HeaderName::from_bytes(v.trim().as_bytes())
+                    .map_err(|_| format!("CLIENT_IP_HEADER is not a valid header name: {v}"))
+            })
+            .transpose()?;
         Ok(Self {
+            max_connections: limit("MAX_CONNECTIONS", 600)?,
+            max_connections_per_ip: limit("MAX_CONNECTIONS_PER_IP", 50)?,
             port,
             allowed_origins,
             room_capacity,
@@ -86,7 +109,8 @@ impl Config {
             resume_grace_seconds,
             session_clock,
             metrics_token: get("METRICS_TOKEN")?.filter(|v| !v.is_empty()),
-            auth: parse_auth(&get)?,
+            auth: parse_auth(&get, client_ip_header.clone())?,
+            client_ip_header,
             log_filter,
         })
     }
@@ -96,11 +120,12 @@ impl Config {
 /// - `SESSION_SECRET`：簽章 session 權杖與登入流程的金鑰，至少 32 bytes；設了但太短啟動失敗。
 /// - `AUTH_PUBLIC_URL`：伺服器對外的 scheme＋主機，`redirect_uri` = `<AUTH_PUBLIC_URL>/auth/<provider>/callback`。
 /// - `GOOGLE_CLIENT_ID`／`GOOGLE_CLIENT_SECRET`、`LINE_CHANNEL_ID`／`LINE_CHANNEL_SECRET`。
-/// - `CLIENT_IP_HEADER`：反向代理寫入用戶端位址的標頭；設定時 `/auth` 依它做每個來源的限速（不是合法標頭名稱時啟動失敗）。
+/// - `client_ip_header`：`CLIENT_IP_HEADER`（`parse` 已解析）；設定時 `/auth` 依它做每個來源的限速。
 ///
 /// 提供者只設了 id 或 secret 其中一個、或設了提供者卻缺 `SESSION_SECRET`／`AUTH_PUBLIC_URL`，都啟動失敗並說明缺什麼。
 fn parse_auth(
     get: &impl Fn(&str) -> Result<Option<String>, String>,
+    client_ip_header: Option<axum::http::HeaderName>,
 ) -> Result<Option<AuthConfig>, String> {
     let get = |key: &str| get(key).map(|v| v.filter(|v| !v.is_empty()));
     let secret = get("SESSION_SECRET")?;
@@ -160,12 +185,6 @@ fn parse_auth(
             endpoints,
         });
     }
-    let client_ip_header = get("CLIENT_IP_HEADER")?
-        .map(|v| {
-            axum::http::HeaderName::from_bytes(v.trim().as_bytes())
-                .map_err(|_| format!("CLIENT_IP_HEADER is not a valid header name: {v}"))
-        })
-        .transpose()?;
     Ok(secret.map(|secret| AuthConfig {
         session_secret: secret.into_bytes(),
         public_url,
@@ -208,6 +227,12 @@ mod tests {
         assert_eq!(config.tick_hz, 10);
         assert_eq!(config.resume_grace_seconds, 30);
         assert_eq!(config.metrics_token, None);
+        assert_eq!(config.max_connections, 600);
+        assert_eq!(config.max_connections_per_ip, 50);
+        // 沒設定登入時 CLIENT_IP_HEADER 仍有效（每來源連線上限要用）
+        let config_ip =
+            Config::parse(|k| Ok((k == "CLIENT_IP_HEADER").then(|| "X-Real-Ip".into())));
+        assert_eq!(config_ip.unwrap().client_ip_header.unwrap(), "x-real-ip");
         let room = config.room_config();
         assert_eq!(room.tick, Duration::from_millis(100));
         assert_eq!(room.resume_grace, Duration::from_secs(30));
@@ -221,6 +246,9 @@ mod tests {
         for (key, value) in [
             ("PORT", "abc"),
             ("PORT", "0"),
+            ("MAX_CONNECTIONS", "0"),
+            ("MAX_CONNECTIONS", "many"),
+            ("MAX_CONNECTIONS_PER_IP", "0"),
             ("ROOM_CAPACITY", "51"),
             ("ROOM_CAPACITY", "0"),
             ("TICK_HZ", "0"),

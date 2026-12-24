@@ -180,6 +180,7 @@ async fn exact_byte_limit_and_invalid_schema_do_not_break_session() {
 }
 
 #[tokio::test]
+#[allow(clippy::approx_constant)] // 出生面向 PI 取到 0.01
 async fn fifty_one_players_split_and_leave_is_room_local() {
     // T6 之後 leave 要等斷線保留期結束才廣播；這裡縮短保留期以免測試等 30 秒。
     let server = server_with(temple_server::ServerOptions {
@@ -218,7 +219,7 @@ async fn fifty_one_players_split_and_leave_is_room_local() {
             } else {
                 assert!((-19.0..=19.0).contains(&p["x"].as_f64().unwrap()));
             }
-            assert_eq!(p["heading"], std::f64::consts::PI);
+            assert_eq!(p["heading"], 3.14);
         }
         // Drain joins so the test measures room separation rather than receiver backlog.
         if i < 50 {
@@ -376,4 +377,47 @@ async fn rate_limited_claim_gets_an_explicit_error() {
             break;
         }
     }
+}
+
+#[tokio::test]
+async fn connection_caps_per_source_and_global() {
+    let server = server_with(temple_server::ServerOptions {
+        max_connections: 4,
+        max_connections_per_ip: 2,
+        client_ip_header: Some("x-real-ip".parse().unwrap()),
+        ..temple_server::ServerOptions::new(vec!["http://localhost:5173".into()])
+    })
+    .await;
+    let open = async |ip: Option<&str>| {
+        let mut request = server.url.clone().into_client_request().unwrap();
+        let headers = request.headers_mut();
+        headers.insert("origin", "http://localhost:5173".parse().unwrap());
+        if let Some(ip) = ip {
+            headers.insert("x-real-ip", ip.parse().unwrap());
+        }
+        match connect_async(request).await {
+            Ok((ws, _)) => Ok(ws),
+            Err(tokio_tungstenite::tungstenite::Error::Http(r)) => Err(r.status().as_u16()),
+            Err(error) => panic!("{error}"),
+        }
+    };
+    let first = open(Some("2001:db8:1:2::1")).await.unwrap();
+    let _second = open(Some("2001:db8:1:2::2")).await.unwrap();
+    // 同一段 /64 是同一個來源
+    assert_eq!(open(Some("2001:db8:1:2::3")).await.unwrap_err(), 429);
+    // 沒有標頭或值無效：只受全域上限
+    let _third = open(None).await.unwrap();
+    let _fourth = open(Some("garbage")).await.unwrap();
+    assert_eq!(open(Some("203.0.113.9")).await.unwrap_err(), 503);
+    // 連線結束後名額歸還
+    drop(first);
+    let mut again = open(Some("2001:db8:1:2::3")).await;
+    for _ in 0..100 {
+        if again.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        again = open(Some("2001:db8:1:2::3")).await;
+    }
+    assert!(again.is_ok(), "slot was not released");
 }

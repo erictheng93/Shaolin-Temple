@@ -67,7 +67,7 @@ const volumeFields = [
 ] as const
 
 function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') emit('close')
+  if (e.key === 'Escape' && !e.isComposing) emit('close')
 }
 
 onMounted(() => {

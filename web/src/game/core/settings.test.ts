@@ -153,3 +153,25 @@ describe('needsReload', () => {
     }
   })
 })
+
+describe('playerName 以字元（code point）截斷', () => {
+  const load = (playerName: string) => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => JSON.stringify({ playerName, outfit: 0 }),
+      setItem: () => {},
+      removeItem: () => {},
+    })
+    const name = loadSettings().playerName
+    vi.unstubAllGlobals()
+    return name
+  }
+
+  it('不把 emoji 切成半個', () => {
+    expect(load('a'.repeat(15) + '🙏後面')).toBe('a'.repeat(15) + '🙏')
+  })
+
+  it('已經存壞的落單代理字元移除，成對的保留', () => {
+    expect(load('a'.repeat(15) + '\ud83d')).toBe('a'.repeat(15))
+    expect(load('\ude4f悟🙏')).toBe('悟🙏')
+  })
+})

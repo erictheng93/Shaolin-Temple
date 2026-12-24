@@ -1,0 +1,33 @@
+# 套件漏洞檢查。與建置分開：新公告的漏洞不該擋住正在進行的 PR 或部署。
+name: audit
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  push:
+    branches: [main]
+    paths: ['web/package-lock.json', 'server/Cargo.lock', '.github/workflows/audit.yml']
+  pull_request:
+    paths: ['web/package-lock.json', 'server/Cargo.lock', '.github/workflows/audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm audit --package-lock-only
+        working-directory: web
+  cargo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cargo install cargo-audit --locked
+      # 要在 server/ 執行才會讀到 .cargo/audit.toml 的例外；沿用 runner 內建工具鏈，不另外下載
+      - run: cargo audit --deny warnings
+        working-directory: server
+        env:
+          RUSTUP_TOOLCHAIN: stable

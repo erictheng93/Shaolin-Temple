@@ -19,7 +19,7 @@ describe('GameCore 的接線（原始碼檢查）', () => {
   it('approach.cancel 只用清單裡的原因（字串常值）', () => {
     // GameCore 裡所有的 .cancel( 呼叫都要是 this.approach.cancel('<清單裡的原因>')（寫法不同或用變數也算失敗；
     // 之後若有別的物件也有 cancel，再把這條收窄）
-    const allCalls = [...code.matchAll(/\.cancel\(/g)].length
+    const allCalls = [...code.matchAll(/(?<!this\.zoneFade)\.cancel\(/g)].length
     const listed = [...code.matchAll(/this\.approach\.cancel\('(\w+)'\)/g)].map((m) => m[1]!)
     expect(listed.length).toBeGreaterThanOrEqual(APPROACH_CANCELS.length)
     expect(listed.filter((c) => !(APPROACH_CANCELS as readonly string[]).includes(c))).toEqual([])
@@ -76,7 +76,8 @@ describe('GameCore 的接線（原始碼檢查）', () => {
 
   it('轉場開始時的鎖定與取消閃身委派給 core/zoneTransition', () => {
     const begin = code.slice(code.indexOf('private beginZoneTransition('), code.indexOf('private applyZone('))
-    expect(begin).toMatch(/freezeForZoneFade\(local, performance\.now\(\) \+ FADE_MS \* 2 \+ FADE_HOLD_MS\)/)
+    expect(begin).toMatch(/this\.zoneFade\.start\(\s*local,\s*performance\.now\(\),/)
+    expect(code).toContain('new ZoneFade(FADE_MS, FADE_HOLD_MS)')
   })
 })
 
@@ -116,5 +117,17 @@ describe('GameCore 的接線：演武場比賽（原始碼檢查）', () => {
     expect(code).toMatch(/new SportsProps\(this\.renderer\.scene, this\.tracker\)/)
     expect(code).toMatch(/props: this\.sportsProps/)
     expect(code).toMatch(/this\.sportsProps\.dispose\(\)/)
+  })
+
+  it('welcome 一開始就取消進行中的場景轉場，dispose 也清掉它的計時器', () => {
+    const welcome = code.slice(code.indexOf("case 'welcome':"), code.indexOf("case 'join':"))
+    expect(welcome.indexOf('this.zoneFade.cancel(')).toBeGreaterThan(0)
+    expect(welcome.indexOf('this.zoneFade.cancel(')).toBeLessThan(welcome.indexOf('this.applyZone('))
+    const dispose = code.slice(code.indexOf('  dispose(): void {'), code.indexOf('this.tracker.dispose()'))
+    expect(dispose).toContain('this.zoneFade.cancel(')
+  })
+
+  it('本機沒有在移動時清掉被擋住的起算時間', () => {
+    expect(code).toMatch(/if \(moving\) moving = this\.collideLocal\(beforeX, beforeZ, now\)\s*else this\.blockedSince = null/)
   })
 })
