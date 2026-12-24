@@ -1,4 +1,5 @@
 use crate::{
+    auth::source_ip,
     metrics::Metrics,
     protocol::{
         AuthKind, ClientMessage, Frame, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, ServerMessage,
@@ -11,11 +12,76 @@ use axum::{
         State, WebSocketUpgrade,
         ws::{CloseFrame, Message, WebSocket},
     },
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, HeaderName, StatusCode},
     response::Response,
 };
-use std::{collections::VecDeque, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque, hash_map::Entry},
+    net::IpAddr,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 use tokio::time::{Instant, timeout, timeout_at};
+
+/// 同時連線上限：全域，以及（代理有寫來源標頭時）每個來源。
+pub struct Limits {
+    max: usize,
+    max_per_ip: usize,
+    header: Option<HeaderName>,
+    /// (目前連線總數, 各來源的連線數)；歸零的來源立即移除。
+    open: Mutex<(usize, HashMap<IpAddr, usize>)>,
+}
+/// 一條連線佔的名額；丟棄即歸還（含升級失敗與 panic）。
+struct Slot {
+    limits: Arc<Limits>,
+    ip: Option<IpAddr>,
+}
+impl Limits {
+    pub fn new(max: usize, max_per_ip: usize, header: Option<HeaderName>) -> Self {
+        Self {
+            max,
+            max_per_ip,
+            header,
+            open: Default::default(),
+        }
+    }
+    fn acquire(self: &Arc<Self>, headers: &HeaderMap) -> Result<Slot, StatusCode> {
+        let ip = self.header.as_ref().and_then(|h| source_ip(headers, h));
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        if open.0 >= self.max {
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+        if let Some(ip) = ip {
+            if open.1.get(&ip).is_some_and(|n| *n >= self.max_per_ip) {
+                return Err(StatusCode::TOO_MANY_REQUESTS);
+            }
+            *open.1.entry(ip).or_default() += 1;
+        }
+        open.0 += 1;
+        Ok(Slot {
+            limits: self.clone(),
+            ip,
+        })
+    }
+}
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut open = self
+            .limits
+            .open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        open.0 -= 1;
+        if let Some(ip) = self.ip
+            && let Entry::Occupied(mut n) = open.1.entry(ip)
+        {
+            *n.get_mut() -= 1;
+            if *n.get() == 0 {
+                n.remove();
+            }
+        }
+    }
+}
 
 pub async fn upgrade(
     State(state): State<crate::AppState>,
@@ -30,13 +96,17 @@ pub async fn upgrade(
     if values.next().is_some() || !state.origins.iter().any(|v| v == origin) {
         return Err(StatusCode::FORBIDDEN);
     }
+    let slot = state.connections.acquire(&headers)?;
     Ok(ws
         .max_message_size(MAX_MESSAGE_BYTES)
         .max_frame_size(MAX_MESSAGE_BYTES)
         .read_buffer_size(4096)
         .write_buffer_size(0)
         .max_write_buffer_size(MAX_MESSAGE_BYTES * 2)
-        .on_upgrade(move |ws| session(ws, state)))
+        .on_upgrade(move |ws| async move {
+            let _slot = slot;
+            session(ws, state).await
+        }))
 }
 async fn send(ws: &mut WebSocket, msg: Message) -> bool {
     matches!(
@@ -345,6 +415,28 @@ async fn session_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn slots_are_returned_and_leave_no_empty_source() {
+        let limits = Arc::new(Limits::new(
+            2,
+            2,
+            Some(HeaderName::from_static("x-real-ip")),
+        ));
+        let mut headers = HeaderMap::new();
+        headers.insert("x-real-ip", "203.0.113.7".parse().unwrap());
+        let slot = limits.acquire(&headers).unwrap();
+        assert_eq!(limits.open.lock().unwrap().0, 1);
+        // panic 中的展開也會歸還
+        let held = limits.acquire(&headers).unwrap();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _held = held;
+            panic!("session");
+        }));
+        drop(slot);
+        let open = limits.open.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!((open.0, open.1.len()), (0, 0));
+    }
+
     #[test]
     fn invalid_window_expires() {
         let now = Instant::now();

@@ -15,6 +15,9 @@ services:
       # 瀏覽器的 Origin：頁面網址的 scheme + 主機，不含路徑與結尾斜線。多個以逗號分隔。
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?填入前端網址，例如 https://game.example.com}
       ROOM_CAPACITY: ${ROOM_CAPACITY:-50}
+      # 同時連線上限（超過回 503）與每個來源的上限（超過回 429，需 CLIENT_IP_HEADER）。見 docs/DEPLOY.md「連線上限」。
+      MAX_CONNECTIONS: ${MAX_CONNECTIONS:-600}
+      MAX_CONNECTIONS_PER_IP: ${MAX_CONNECTIONS_PER_IP:-50}
       RUST_LOG: ${RUST_LOG:-info}
       # 留空＝/metrics 開放（只在內部網路可達）；要在容器外抓取時設定隨機長字串。
       METRICS_TOKEN: ${METRICS_TOKEN:-}
@@ -26,7 +29,7 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       LINE_CHANNEL_ID: ${LINE_CHANNEL_ID:-}
       LINE_CHANNEL_SECRET: ${LINE_CHANNEL_SECRET:-}
-      # 代理寫入用戶端位址的標頭（灰雲 Traefik 為 X-Real-Ip）；留空＝伺服器不依來源限速 /auth。見 docs/DEPLOY.md。
+      # 代理寫入用戶端位址的標頭（灰雲 Traefik 為 X-Real-Ip）；留空＝伺服器不依來源限速 /auth、也不限每個來源的連線數。見 docs/DEPLOY.md。
       CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-}
     healthcheck:
       test: ["CMD", "/temple-server", "--healthcheck"]

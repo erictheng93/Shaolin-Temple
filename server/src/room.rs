@@ -493,7 +493,7 @@ impl Membership {
     }
 }
 impl Lobby {
-    pub fn new(config: RoomConfig, metrics: Arc<Metrics>) -> Self {
+    pub fn new(config: RoomConfig, max_rooms: usize, metrics: Arc<Metrics>) -> Self {
         assert!((1..=MAX_ROOM_CAPACITY).contains(&config.capacity));
         let (tx, mut rx) = mpsc::channel::<Admission>(128);
         tokio::spawn(async move {
@@ -528,7 +528,8 @@ impl Lobby {
                                 }
                             }
                         }
-                        if assigned.is_none() {
+                        // 房間數到上限就不開新房：回 None，連線以 1013 關閉。
+                        if assigned.is_none() && rooms.len() < max_rooms {
                             next_room += 1;
                             let (tx, rx) = mpsc::channel(128);
                             tokio::spawn(run_room(next_room, config, rx, metrics.clone()));

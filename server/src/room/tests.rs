@@ -3575,3 +3575,15 @@ fn snapshots_use_short_numbers() {
     assert_eq!(snapshot.heading, -3.14);
     assert_eq!(snapshot.action.unwrap().started_at.fract(), 0.0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn lobby_refuses_to_open_more_rooms_than_its_cap() {
+    let lobby = Lobby::new(RoomConfig::new(1), 2, Default::default());
+    let join = || lobby.join("P".into(), AuthKind::Guest, None, None, None);
+    let first = join().await.expect("room 1");
+    let _second = join().await.expect("room 2");
+    assert!(join().await.is_none(), "over the room cap");
+    // 斷線保留中的玩家仍佔名額
+    first.disconnect().await;
+    assert!(join().await.is_none());
+}
