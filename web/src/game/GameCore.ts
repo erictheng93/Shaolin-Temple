@@ -13,7 +13,7 @@ import { ApproachFlow } from './core/approachFlow'
 import { retimePlayerAction } from './core/retime'
 import { MeritLedger, shouldApplyMeritEcho } from './core/merit'
 import { applyBroomMessage, broomInteract, pickBroomRecipient } from './core/broom'
-import { freezeForZoneFade } from './core/zoneTransition'
+import { ZoneFade } from './core/zoneTransition'
 import { effectivePreset, readDeviceInfo, readNetworkInfo, resolveQuality, saveSettings, type QualityLevel, type QualityPreset, type Settings } from './core/settings'
 import { ActionRegistry } from './gameplay/ActionRegistry'
 import { gameplayModules } from './gameplay/modules'
@@ -323,7 +323,10 @@ export class GameCore {
   private claimUi: { open: boolean; pending: boolean; result: number | null; error: string | null } = { open: false, pending: false, result: null, error: null }
   readonly vehicles: Vehicles
   private lastPortalToastAt = -Infinity
-  private fading = false
+  private readonly zoneFade = new ZoneFade(FADE_MS, FADE_HOLD_MS)
+  private get fading(): boolean {
+    return this.zoneFade.active
+  }
   private anim = new AnimationSystem()
   private players: Players
   private input: InputController
@@ -1113,6 +1116,7 @@ export class GameCore {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.zoneFade.cancel(this.players.local)
     document.removeEventListener('visibilitychange', this.onVisibility)
     this.battery?.removeEventListener('levelchange', this.onBattery)
     this.battery?.removeEventListener('chargingchange', this.onBattery)
@@ -1315,6 +1319,7 @@ export class GameCore {
         const beforeZ = local.mover.z
         moving = stepMover(local.mover, { dirX, dirZ }, dt, this.moveCfg)
         if (moving) moving = this.collideLocal(beforeX, beforeZ, now)
+        else this.blockedSince = null
         if (target && !local.mover.target) {
           // 抵達轉折點就接著走下一段；被擋住（離轉折點仍遠）則放棄整條路徑。
           const arrived = Math.hypot(target.x - local.mover.x, target.z - local.mover.z) < 0.2
@@ -1516,27 +1521,26 @@ export class GameCore {
   /** 淡出 → 切換場景 → 淡入。期間鎖住移動。 */
   private beginZoneTransition(portal: Portal): void {
     const local = this.players.local
-    this.fading = true
     local.mover.target = null
     this.path = []
     this.approach.cancel('zone')
     this.lockedAction = null
-    freezeForZoneFade(local, performance.now() + FADE_MS * 2 + FADE_HOLD_MS)
     this.input.clearKeys()
     this.stickX = this.stickY = 0
-    this.pushUi(true)
-    setTimeout(() => {
-      if (this.disposed) return
-      this.applyZone(portal.to, portal.spawn)
-      this.net.sendZone(portal.to, portal.spawn.x, portal.spawn.z, portal.spawn.heading)
-      this.toast(portal.to === 'courtyard' ? 'zone.returned' : 'zone.entered', { zone: t(ZONES[portal.to].name) })
-      setTimeout(() => {
-        if (this.disposed) return
-        this.fading = false
+    this.zoneFade.start(
+      local,
+      performance.now(),
+      () => {
+        this.applyZone(portal.to, portal.spawn)
+        this.net.sendZone(portal.to, portal.spawn.x, portal.spawn.z, portal.spawn.heading)
+        this.toast(portal.to === 'courtyard' ? 'zone.returned' : 'zone.entered', { zone: t(ZONES[portal.to].name) })
+      },
+      () => {
         this.pushUi(true)
         this.wake()
-      }, FADE_HOLD_MS)
-    }, FADE_MS)
+      },
+    )
+    this.pushUi(true)
   }
 
   /** 立即切換到指定場景與位置（無過場）。 */
@@ -1696,6 +1700,8 @@ export class GameCore {
   private onServerMessage(m: ServerMessage): void {
     switch (m.t) {
       case 'welcome': {
+        // 轉場中重連：伺服器的場景與位置為準，放棄還沒套用的切換
+        this.zoneFade.cancel(this.players.local)
         this.unlockedTitles = null
         this.players.setTitle(null)
         this.selfId = m.selfId
