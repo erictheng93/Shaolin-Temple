@@ -4,11 +4,13 @@ use std::f64::consts::PI;
 use tokio::time::sleep;
 
 #[test]
+#[allow(clippy::approx_constant)] // 同上
 fn full_room_welcome_fits_message_limit() {
-    // 最壞情況：16 個 4-byte 字元的名稱、公分精度的 f64、最大的短編號。zone 與動作 id 限於
-    // 已知場景與允許清單（取其中最長者）；加上滿額 10 台車的快照。
+    // 最壞情況：16 個 4-byte 字元的名稱、公分精度的座標與面向、整數毫秒的時間、最大的短編號。
+    // zone 與動作 id 限於已知場景與允許清單（取其中最長者）；加上滿額 10 台車的快照（面向取到千分位）。
+    // welcome 不帶功德與稱號。
     let n = -19.99;
-    let heading = -3.12;
+    let heading = -3.14;
     let ts = 1_700_000_000_000.0;
     let longest = |names: &[&'static str]| {
         names
@@ -36,7 +38,7 @@ fn full_room_welcome_fits_message_limit() {
         title: None,
         broom: true,
         team: 2,
-        hold: 1,
+        hold: 3,
     };
     let car = CarSnapshot {
         c: 15,
@@ -44,7 +46,7 @@ fn full_room_welcome_fits_message_limit() {
         driver: Some(format!("p-{:032x}", u128::MAX)),
         x: n,
         z: n,
-        heading,
+        heading: -3.142,
         fade_at: Some(ts),
     };
     let welcome = ServerMessage::Welcome {
@@ -57,6 +59,7 @@ fn full_room_welcome_fits_message_limit() {
         cars: vec![car; 10],
     };
     let bytes = serde_json::to_string(&welcome).unwrap().len();
+    println!("full room welcome: {bytes} bytes");
     assert!(bytes <= MAX_MESSAGE_BYTES, "{bytes} > {MAX_MESSAGE_BYTES}");
 }
 
@@ -3451,4 +3454,124 @@ fn completed_chant_counts_when_next_action_arrives_before_tick() {
         room.players[&who[0].id].counts[crate::titles::track_index("chant").unwrap()],
         1
     );
+}
+
+#[test]
+fn chat_budget_stays_with_the_player_across_resume() {
+    let now = Instant::now();
+    let (mut room, who, mut rx) = bell_crew(now, 1);
+    let chats = |rx: &mut mpsc::Receiver<ServerMessage>| {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|m| matches!(m, ServerMessage::Chat { .. }))
+            .count()
+    };
+    for _ in 0..4 {
+        room.chat(&who[0], "hi".into(), now);
+    }
+    assert_eq!(chats(&mut rx[0]), 3, "burst");
+    let token = room.players[&who[0].id].token.clone();
+    let (tx, mut rx) = mpsc::channel(64);
+    let back = room
+        .resume(&token, "P0".into(), AuthKind::Guest, None, None, tx, now)
+        .unwrap();
+    room.chat(&back, "hi".into(), now);
+    assert_eq!(chats(&mut rx), 0, "resume must not refill");
+    room.chat(&back, "hi".into(), now + Duration::from_secs(2));
+    assert_eq!(chats(&mut rx), 1, "one per two seconds");
+}
+
+#[test]
+fn repeatable_actions_count_for_titles_only_after_their_cooldown() {
+    let now = Instant::now();
+    let (mut room, mut who, _rx) = bell_crew(now, 1);
+    let at = |ms| now + Duration::from_millis(ms);
+    for (n, (action, track, cooldown)) in [
+        ("bell", "bell", 6_000),
+        ("bear_shake", "bear", 2_000),
+        ("struck", "struck", 30_000),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let i = crate::titles::track_index(track).unwrap();
+        let act = |room: &mut Room, who: &Who, req: &str, t| {
+            room.action(who, format!("{n}{req}"), action.into(), Some(0.), at(t));
+            room.players[&who.id].counts[i]
+        };
+        assert_eq!(act(&mut room, &who[0], "a", 0), 1, "{action}");
+        assert_eq!(act(&mut room, &who[0], "b", cooldown / 2), 1, "{action}");
+        // 斷線恢復不能重置
+        let token = room.players[&who[0].id].token.clone();
+        let (tx, _link) = mpsc::channel(64);
+        who[0] = room
+            .resume(&token, "P0".into(), AuthKind::Guest, None, None, tx, now)
+            .unwrap();
+        assert_eq!(
+            act(&mut room, &who[0], "c", cooldown * 3 / 4),
+            1,
+            "{action}"
+        );
+        // 網路抖動：比冷卻早一成以內仍要算
+        assert_eq!(
+            act(&mut room, &who[0], "d", cooldown * 9 / 10),
+            2,
+            "{action}"
+        );
+    }
+    let i = crate::titles::track_index("bell").unwrap();
+    room.live(&who[0]).unwrap().zone = &world::HALL;
+    room.action(&who[0], "hall".into(), "bell".into(), Some(0.), at(60_000));
+    assert_eq!(room.players[&who[0].id].counts[i], 2, "殿內敲鐘不計");
+}
+
+#[test]
+fn resume_does_not_refill_the_movement_budget() {
+    let now = Instant::now();
+    let (mut room, who, _rx) = bell_crew(now, 1);
+    room.live(&who[0]).unwrap().budget = 0.0;
+    let token = room.players[&who[0].id].token.clone();
+    let (tx, _link) = mpsc::channel(64);
+    let back = room
+        .resume(&token, "P0".into(), AuthKind::Guest, None, None, tx, now)
+        .unwrap();
+    let (x, z) = (room.players[&back.id].x, room.players[&back.id].z);
+    room.position(&back, x + 0.9, z, 0.0, true, now);
+    assert_eq!(room.players[&back.id].x, x);
+    // 正常重連：照走路速度累積後就能走。
+    let later = now + Duration::from_millis(200);
+    room.position(&back, x + 0.9, z, 0.0, true, later);
+    assert_eq!(room.players[&back.id].x, x + 0.9);
+}
+
+#[test]
+fn throttled_rejection_is_sent_by_a_later_tick() {
+    let now = Instant::now();
+    let (mut room, who, mut rx) = bell_crew(now, 1);
+    let syncs = |rx: &mut mpsc::Receiver<ServerMessage>| {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|m| kind(m) == "sync")
+            .count()
+    };
+    let ms = Duration::from_millis;
+    room.position(&who[0], 15.0, 8.0, 0.0, true, now);
+    assert_eq!(syncs(&mut rx[0]), 1);
+    room.position(&who[0], 15.0, 8.0, 0.0, true, now + ms(100));
+    assert_eq!(syncs(&mut rx[0]), 0, "throttled");
+    room.tick(now + CORRECTION_GAP);
+    assert_eq!(syncs(&mut rx[0]), 1);
+}
+
+#[test]
+#[allow(clippy::approx_constant)] // 3.14 是四捨五入後的值，不是 PI
+fn snapshots_use_short_numbers() {
+    let now = Instant::now();
+    let (mut room, w, _rx) = bell_crew(now, 2);
+    room.action(&w[0], "r1".into(), "bell".into(), Some(0.), now);
+    let later = now + Duration::from_micros(500_123);
+    room.action(&w[1], "r1".into(), "bell".into(), Some(0.), later);
+    let p = room.live(&w[1]).unwrap();
+    p.heading = -PI + 0.001234567;
+    let snapshot = Room::snapshot(p);
+    assert_eq!(snapshot.heading, -3.14);
+    assert_eq!(snapshot.action.unwrap().started_at.fract(), 0.0);
 }

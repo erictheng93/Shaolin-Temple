@@ -180,6 +180,7 @@ async fn exact_byte_limit_and_invalid_schema_do_not_break_session() {
 }
 
 #[tokio::test]
+#[allow(clippy::approx_constant)] // 出生面向 PI 取到 0.01
 async fn fifty_one_players_split_and_leave_is_room_local() {
     // T6 之後 leave 要等斷線保留期結束才廣播；這裡縮短保留期以免測試等 30 秒。
     let server = server_with(temple_server::ServerOptions {
@@ -218,7 +219,7 @@ async fn fifty_one_players_split_and_leave_is_room_local() {
             } else {
                 assert!((-19.0..=19.0).contains(&p["x"].as_f64().unwrap()));
             }
-            assert_eq!(p["heading"], std::f64::consts::PI);
+            assert_eq!(p["heading"], 3.14);
         }
         // Drain joins so the test measures room separation rather than receiver backlog.
         if i < 50 {

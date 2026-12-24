@@ -226,6 +226,10 @@ pub(crate) struct Player {
     flash_at: Option<Instant>,
     kick_at: Option<Instant>,
     sport_bucket: crate::rate_limit::Bucket,
+    /// 聊天額度：放在玩家身上，理由同 `rename_tokens`（斷線恢復不能重置）。
+    chat_bucket: crate::rate_limit::Bucket,
+    /// 有冷卻的動作最近一次「計入稱號」的時間，索引同稱號線。
+    counted_at: [Option<Instant>; crate::titles::TRACK_COUNT],
     // 上一筆接受的位置與推得的速度；碰撞修正不覆蓋這筆樣本。
     sport_position: Option<(f64, f64)>,
     velocity: (f64, f64),
@@ -693,9 +697,9 @@ impl Room {
             id: p.id.clone(),
             n: p.n,
             name: p.name.clone(),
-            x: (p.x * 100.0).round() / 100.0,
-            z: (p.z * 100.0).round() / 100.0,
-            heading: p.heading,
+            x: round2(p.x),
+            z: round2(p.z),
+            heading: round2(p.heading),
             action: p.action.clone(),
             outfit: p.outfit,
             merit: p.merit,
@@ -789,6 +793,8 @@ impl Room {
             velocity: (0., 0.),
             sport_position: None,
             sport_bucket: crate::rate_limit::Bucket::sport(now),
+            chat_bucket: crate::rate_limit::Bucket::chat(now),
+            counted_at: Default::default(),
             token: self.new_token(),
             zone: &world::COURTYARD,
             x: sx,
@@ -877,7 +883,8 @@ impl Room {
         p.needs_cars_sync = true;
         p.correction_pending = false;
         p.last_at = now;
-        p.budget = BUDGET_START;
+        // 只能變少：恢復連線不能拿來補滿額度。
+        p.budget = p.budget.min(BUDGET_START);
         p.trail = [(p.x, p.z); 4];
         p.trail_len = 1;
         if p.moving {
@@ -1038,6 +1045,7 @@ impl Room {
             // 拒絕（太遠，或直線穿過障礙物）：維持原位置，下個 tick 重送給其他人，
             // 並以只含本人的 sync 把伺服器上的位置回傳給本人，讓他的畫面回到同一個位置。
             p.dirty = true;
+            p.correction_pending = true;
             if let Some(correction) = p.take_correction(at) {
                 let id = p.id.clone();
                 self.send_correction(&id, correction, at);
@@ -1256,7 +1264,9 @@ impl Room {
             // 進房的人仍能從加入者還原同一個 t0（即時廣播仍帶實際開始時間，前端自己對齊）。
             p.action = (!sport).then(|| PlayerAction {
                 id: id.into(),
-                started_at: started_at - now.saturating_duration_since(base).as_secs_f64() * 1000.0,
+                started_at: (started_at
+                    - now.saturating_duration_since(base).as_secs_f64() * 1000.0)
+                    .round(),
             });
             let everywhere = world::action_heard_everywhere(id, p.zone.id);
             started = Some((p.n, code, started_at, p.zone.id, everywhere));
@@ -1275,10 +1285,15 @@ impl Room {
             self.broadcast(message, now, |q| {
                 (everywhere || q.zone.id == zone) && q.id != who.id
             });
-            match action.as_str() {
-                "bear_shake" => self.count_title(&who.id, "bear", now),
-                "bell" | "struck" => self.count_title(&who.id, &action, now),
-                _ => {}
+            // 間隔是前端冷卻（6、2、30 秒）扣一成，容許網路抖動。
+            let cooled = match action.as_str() {
+                "bear_shake" => Some(("bear", 1_800)),
+                "bell" if zone == world::COURTYARD.id => Some(("bell", 5_400)),
+                "struck" => Some(("struck", 27_000)),
+                _ => None,
+            };
+            if let Some((track, ms)) = cooled {
+                self.count_title_spaced(&who.id, track, Duration::from_millis(ms), now);
             }
             if kick {
                 self.kick_forward(&who.id, now);
@@ -1345,7 +1360,9 @@ impl Room {
     }
 
     fn chat(&mut self, who: &Who, text: String, now: Instant) {
-        if self.live(who).is_none() {
+        let Some(p) = self.live(who) else { return };
+        if !p.chat_bucket.take(now) {
+            self.metrics.rate_limited();
             return;
         }
         let message = ServerMessage::Chat {

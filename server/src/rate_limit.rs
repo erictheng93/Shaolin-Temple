@@ -45,6 +45,9 @@ impl Bucket {
     pub(crate) fn sport(now: Instant) -> Self {
         Self::new(4.0, 4.0, now)
     }
+    pub(crate) fn chat(now: Instant) -> Self {
+        Self::new(CHAT_BURST, CHAT_PER_SEC, now)
+    }
     pub(crate) fn take(&mut self, now: Instant) -> bool {
         if !self.has_token(now) {
             return false;
@@ -92,7 +95,7 @@ impl RateLimiter {
             all: Bucket::new(ALL_PER_SEC, ALL_PER_SEC, now),
             position: Bucket::new(POSITION_BURST, POSITION_PER_SEC, now),
             action: Bucket::new(ACTION_BURST, ACTION_PER_SEC, now),
-            chat: Bucket::new(CHAT_BURST, CHAT_PER_SEC, now),
+            chat: Bucket::chat(now),
             team: Bucket::new(OUTFIT_BURST, OUTFIT_PER_SEC, now),
             outfit: Bucket::new(OUTFIT_BURST, OUTFIT_PER_SEC, now),
             merit: Bucket::new(OUTFIT_BURST, OUTFIT_PER_SEC, now),
