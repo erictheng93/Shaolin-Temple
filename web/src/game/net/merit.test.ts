@@ -60,7 +60,10 @@ class FakeSocket {
     FakeSocket.instances.push(this)
   }
   send(text: string) {
-    this.sent.push(JSON.parse(text))
+    const msg = JSON.parse(text)
+    this.sent.push(msg)
+    // 正常的伺服器會回 pong；長時間快轉的測試才不會被當成半開連線
+    if (msg.t === 'ping') this.receive({ t: 'pong', ts: msg.ts, serverTime: 0 })
   }
   close() {}
   open() {

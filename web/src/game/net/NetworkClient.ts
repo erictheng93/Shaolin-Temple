@@ -22,6 +22,8 @@ import {
 /** 伺服器因過載（1013）或違規（1008）關閉連線後，下一次重連至少等待的毫秒數。 */
 export const PENALTY_RECONNECT_MS = 5000
 const PENALTY_CLOSE_CODES = [1013, 1008]
+/** 這麼多個心跳 ping 之後仍沒收到任何訊息，就當作半開連線。 */
+const MAX_UNANSWERED_PINGS = 2
 /** 位置座標與面向的上行精度（0.01）。 */
 /** 衣裝限速的補充間隔（毫秒）：伺服器是每 2 秒補 1 個額度。 */
 const OUTFIT_REFILL_MS = 2200
@@ -142,6 +144,10 @@ export class NetworkClient {
   /** 最後一次排入佇列的位置，進入背景時據此判斷要不要補送 stop。 */
   private lastPos: { x: number; z: number; heading: number; moving: boolean } | null = null
   private disposed = false
+  /** 呼叫過 connect()（玩家已進場）；之前回前景或 online 事件不可自行連線。 */
+  private started = false
+  /** 上次收到訊息之後送出的心跳 ping 數。用次數而非時間：背景分頁的計時器會被放慢到每分鐘一次。 */
+  private unansweredPings = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private flushTimer: ReturnType<typeof setInterval> | null = null
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
@@ -185,6 +191,7 @@ export class NetworkClient {
   }
 
   connect(): void {
+    this.started = true
     if (!this.opts.url || this.disposed || this.versionRejected || this.ws) return
     this.setStatus(this.attempt === 0 ? 'connecting' : 'reconnecting')
     let ws: WebSocket
@@ -494,13 +501,14 @@ export class NetworkClient {
   }
 
   private onBrowserOnline = (): void => {
-    if (this.enabled && !this.ws && !this.disposed && !this.versionRejected) {
+    if (this.started && this.enabled && !this.ws && !this.disposed && !this.versionRejected) {
       this.clearReconnectTimer()
       this.connect()
     }
   }
 
   private onMessage(data: unknown): void {
+    this.unansweredPings = 0
     const msg = decode(data, this.frames)
     if (!msg) return
     this.frames.observe(msg)
@@ -591,10 +599,20 @@ export class NetworkClient {
   private startTimers(): void {
     this.stopTimers()
     this.flushTimer = setInterval(this.flush, 1000 / this.opts.sendHz)
-    this.heartbeatTimer = setInterval(
-      () => this.sendNow({ t: 'ping', ts: performance.now() }),
-      this.opts.heartbeatMs,
-    )
+    this.unansweredPings = 0
+    this.heartbeatTimer = setInterval(this.heartbeat, this.opts.heartbeatMs)
+  }
+
+  private heartbeat = (): void => {
+    const ws = this.ws
+    if (ws && this.unansweredPings >= MAX_UNANSWERED_PINGS) {
+      // 半開連線的 close 交握可能很久才有 onclose：先解除舊連線的回呼，直接走一般的斷線流程。
+      ws.onopen = ws.onmessage = ws.onclose = null
+      ws.close()
+      this.onSocketClosed(1006)
+      return
+    }
+    if (this.sendNow({ t: 'ping', ts: performance.now() })) this.unansweredPings++
   }
 
   private stopTimers(): void {
