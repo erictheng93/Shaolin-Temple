@@ -106,9 +106,9 @@ fn parse_args() -> Result<Args, String> {
 }
 
 /// 依訊息種類分開統計接收量，順序對應 `kind_of`。
-const KINDS: [&str; 15] = [
+const KINDS: [&str; 17] = [
     "moves", "sync", "action", "ack", "pong", "join", "leave", "zone", "welcome", "error", "cars",
-    "car", "carGone", "knock", "other",
+    "car", "carGone", "knock", "title", "titles", "other",
 ];
 const OTHER: usize = KINDS.len() - 1;
 fn kind_of(message: &Message) -> usize {
@@ -652,4 +652,18 @@ async fn main() {
         stats.closed_by_server.load(Relaxed)
     );
     println!("{result}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 司機撞滿 3 人就升稱號：這兩種訊息在 smoke 測試裡隨機出現，不可歸到 other。
+    #[test]
+    fn title_messages_have_their_own_kind() {
+        for kind in ["title", "titles"] {
+            let message = Message::Text(format!(r#"{{"t":"{kind}"}}"#).into());
+            assert_eq!(KINDS[kind_of(&message)], kind);
+        }
+    }
 }
