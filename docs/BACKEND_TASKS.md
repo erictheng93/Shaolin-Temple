@@ -43,7 +43,7 @@
 - `GET /healthz` 回 200 與純文字 `ok`。
 - 收到 SIGTERM／Ctrl+C 時停止接受新連線，5 秒內結束。
 - `tracing` 結構化日誌。
-- `.github/workflows/server.yml`：路徑過濾 `server/**`，執行 fmt、clippy、test、`cargo build --release`。
+- `.github/workflows/server.yml`：路徑過濾 `server/**`，執行 fmt、clippy、test 與 Docker 建置（內含 `cargo build --release`）。
 - `server/Dockerfile`：多階段建置，執行階段使用精簡映像、非 root 使用者，只包含二進位檔。
 
 驗收標準：

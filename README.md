@@ -121,8 +121,9 @@ VITE_WS_URL=ws://localhost:8080/ws
 ## 分支與 CI
 
 - `main` 是預設分支。工作在功能分支進行，以 PR 合併。
-- 前端 CI（`.github/workflows/web.yml`）在推送到 `main` 與 PR 時執行：`npm ci`、`typecheck`、`test`、`vite build`，Node 22。
-- 後端 CI（`.github/workflows/server.yml`）在 `server/**` 或協定檔（`web/src/game/net/protocol*`）變動時執行：`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、協定測試、release 建置與 Docker 建置。
+- 前端 CI（`.github/workflows/web.yml`）在 PR 時執行：`npm ci`、`typecheck`、`test`、`vite build`，Node 22。
+- 後端 CI（`.github/workflows/server.yml`）在 `server/**`、`shared/**` 或協定檔（`web/src/game/net/protocol*`）變動的 PR 執行：`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、協定測試，並平行執行 Docker 建置（內含 release 建置）。
+- 推送到 `main` 時由 `.github/workflows/images.yml` 重跑前後端檢查，通過才建置並推送映像。還沒開 PR 的分支不會跑前後端 CI，先在本機檢查。
 - PR 合併前，會觸發的 CI 都要通過。
 
 送 PR 前的本機檢查：
