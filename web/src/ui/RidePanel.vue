@@ -25,6 +25,10 @@ const sessionText = computed(() => {
   if (s.manual) return t(s.open ? 'ride.session.manualOpen' : 'ride.session.manualClosed')
   return t(s.open ? 'ride.session.open' : 'ride.session.closed', { time: formatCountdown(s.secs) })
 })
+/** 焦點在領車視窗內時遊戲不收按鍵（InputController），E 關閉視窗由這裡接手。 */
+function onCardKey(e: KeyboardEvent) {
+  if (e.code === 'KeyE' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) emit('close')
+}
 const LABEL = { dismount: 'ride.dismount', mount: 'ride.mount', talk: 'ride.talk' } as const
 const ICON = { dismount: '🚪', mount: '🏎️', talk: '🎟️' } as const
 
@@ -70,7 +74,7 @@ onBeforeUnmount(() => timer && clearTimeout(timer))
 
   <!-- 領車視窗：Q 版的紙卡，小沙彌從卡片上緣探頭 -->
   <div v-if="claim.open" class="claim-veil" @click.self="emit('close')">
-    <section class="claim-card" role="dialog" aria-modal="true" :aria-label="t('ride.boothTitle')">
+    <section class="claim-card" role="dialog" aria-modal="true" :aria-label="t('ride.boothTitle')" @keydown="onCardKey">
       <div class="monk" aria-hidden="true">
         <span class="ear left"></span><span class="ear right"></span>
         <span class="face"><i class="eye l"></i><i class="eye r"></i><i class="blush l"></i><i class="blush r"></i><i class="mouth"></i></span>

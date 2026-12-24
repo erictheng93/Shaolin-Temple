@@ -134,7 +134,7 @@ export class InputController {
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
-    if (this.isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return
+    if (this.isTyping(e) || this.inDialog(e) || e.metaKey || e.ctrlKey || e.altKey) return
     if (!e.repeat) this.cb.onKey?.(e.code)
     // 空白鍵是跳躍：擋掉捲動頁面與「按下焦點所在的按鈕」（按鈕在 keyup 觸發，所以 keyup 也要擋）
     if (e.code === 'Space') e.preventDefault()
@@ -147,13 +147,18 @@ export class InputController {
   }
 
   private onKeyUp = (e: KeyboardEvent): void => {
-    if (e.code === 'Space' && !this.isTyping(e)) e.preventDefault()
+    // 對話框內不擋預設行為（按鈕要能用空白鍵按），但仍放開對話框開啟前按住的鍵
+    if (e.code === 'Space' && !this.isTyping(e) && !this.inDialog(e)) e.preventDefault()
     if (this.keys.delete(e.code)) this.cb.onActivity()
   }
 
   private isTyping(e: KeyboardEvent): boolean {
     const t = e.target as HTMLElement | null
     return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
+  }
+
+  private inDialog(e: KeyboardEvent): boolean {
+    return !!(e.target as HTMLElement | null)?.closest?.('[role="dialog"]')
   }
 
   private currentPinchDistance(): number {
