@@ -80,3 +80,8 @@ describe('normalizeName', () => {
     expect(TEMPLE_NAMES).toContain(normalizeName(''))
   })
 })
+
+it('normalizeName 移除落單的代理字元（伺服器會拒收整個 hello）', () => {
+  expect(normalizeName('悟\ud83d空\ude4f')).toBe('悟空')
+  expect(normalizeName('悟空🙏')).toBe('悟空🙏')
+})

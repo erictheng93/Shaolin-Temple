@@ -1,4 +1,5 @@
 import { detectLocale, isLocale, type Locale } from '../../i18n'
+import { clampName } from './names'
 import { DEFAULT_OUTFIT, normalizeOutfit, randomOutfit } from '../world/outfits'
 
 export type QualityLevel = 'low' | 'medium' | 'high'
@@ -97,7 +98,7 @@ export function loadSettings(random: () => number = Math.random): Settings {
     musicVolume: clamp01(r.musicVolume, d.musicVolume),
     sfxVolume: clamp01(r.sfxVolume, d.sfxVolume),
     muted: typeof r.muted === 'boolean' ? r.muted : d.muted,
-    playerName: typeof r.playerName === 'string' ? r.playerName.slice(0, 16) : d.playerName,
+    playerName: typeof r.playerName === 'string' ? clampName(r.playerName) : d.playerName,
     showStats: typeof r.showStats === 'boolean' ? r.showStats : d.showStats,
     locale: isLocale(r.locale) ? r.locale : detectLocale(),
     outfit: r.outfit === undefined ? randomOutfit(random) : normalizeOutfit(r.outfit),

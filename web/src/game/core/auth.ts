@@ -131,6 +131,8 @@ export function clearAuth(expiredSession?: string): void {
 
 /** 「這個分頁剛發起登入」的旗標（sessionStorage：同分頁整頁導向會保留，別的分頁或別人傳來的連結沒有）。 */
 const PENDING_KEY = 'shaolin-temple:auth-pending:v1'
+/** 旗標的有效期限（含使用者停在 Google／LINE 頁面的時間）。 */
+const PENDING_TTL_MS = 10 * 60_000
 
 /**
  * 導向登入前呼叫：寫入旗標。sessionStorage 不可用時回傳 false，呼叫端不要導向
@@ -138,8 +140,9 @@ const PENDING_KEY = 'shaolin-temple:auth-pending:v1'
  */
 export function markLoginPending(): boolean {
   try {
-    sessionStorage.setItem(PENDING_KEY, '1')
-    return sessionStorage.getItem(PENDING_KEY) === '1'
+    const at = String(Date.now())
+    sessionStorage.setItem(PENDING_KEY, at)
+    return sessionStorage.getItem(PENDING_KEY) === at
   } catch {
     return false
   }
@@ -148,9 +151,9 @@ export function markLoginPending(): boolean {
 /** 取出並刪除旗標（只能用一次）。 */
 function takeLoginPending(): boolean {
   try {
-    const pending = sessionStorage.getItem(PENDING_KEY) === '1'
+    const age = Date.now() - Number(sessionStorage.getItem(PENDING_KEY) || NaN)
     sessionStorage.removeItem(PENDING_KEY)
-    return pending
+    return age >= 0 && age <= PENDING_TTL_MS
   } catch {
     return false
   }

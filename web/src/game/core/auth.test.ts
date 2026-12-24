@@ -202,6 +202,22 @@ describe('本機權杖', () => {
       expect(loadAuth()?.session).toBe('a')
     })
 
+    it('旗標只在 10 分鐘內有效；過期、未來與舊格式的值都不採用', () => {
+      vi.useFakeTimers()
+      const login = () => run('#session=tok&provider=line').result?.kind
+      markLoginPending()
+      vi.advanceTimersByTime(10 * 60_000)
+      expect(login()).toBe('session')
+      markLoginPending()
+      vi.advanceTimersByTime(10 * 60_000 + 1)
+      expect(login()).toBeUndefined()
+      for (const v of ['1', '', 'abc', String(Date.now() + 1000)]) {
+        session.set('shaolin-temple:auth-pending:v1', v)
+        expect(login(), v).toBeUndefined()
+      }
+      vi.useRealTimers()
+    })
+
     it('auth_error：有旗標才回傳（提示），沒有旗標不回傳；兩者都清 fragment、都不保存', () => {
       markLoginPending()
       const withFlag = run('#auth_error=cancelled')
