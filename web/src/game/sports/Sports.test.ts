@@ -450,6 +450,20 @@ describe('Sports：離線模式的羽球', () => {
     return { ...env, run }
   }
 
+  it('拿著球拍改成觀戰：主機自動歸還並提示；龍虎互換保留', () => {
+    const { s, toasts, run } = play()
+    s.offlineAction('grab', 0)
+    run(1, 3.5, 4.0)
+    s.offlineTeam(2)
+    run(1, 3.5, 4.0)
+    expect(s.myHold).toBe(1)
+    s.offlineTeam(0)
+    run(1, 3.5, 4.0)
+    expect(s.myHold).toBe(0)
+    expect(s.racketsLeft).toBe(8)
+    expect(toasts.at(-1)).toBe(t('hold.returned'))
+  })
+
   it('拿／放球拍走主機的 hold（有提示）；沒拿拍擊球回 no_racket；結束比賽清掉', () => {
     const { s, toasts, run, drawn } = play()
     expect(drawn.at(-1)).toEqual({ kind: 'badminton', balls: [{ x: 3.5, y: 1, z: 0 }] })

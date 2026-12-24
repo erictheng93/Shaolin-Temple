@@ -108,8 +108,13 @@ export class Badminton implements Sport {
   step(players: ReadonlyArray<PlayerView>): Outcome[] {
     const out = this.queued
     this.queued = []
-    // 不在場上的人（離開演武場、斷線）手上的球拍回到池子；他們的 hold 由主機（房間）自己清成 0 並廣播，規則不回報
-    this.holders = this.holders.filter((id) => players.some((p) => p.id === id))
+    // 不在場上的人（離開演武場、斷線）手上的球拍回到池子；他們的 hold 由主機（房間）自己清成 0 並廣播，規則不回報。
+    // 改成觀戰的人還在場上但按不了 grab（no_team），由規則歸還並回報 hold 0
+    this.holders = this.holders.filter((id) => {
+      const p = players.find((q) => q.id === id)
+      if (p && p.team === 0) out.push({ t: 'hold', id, item: 0 })
+      return p !== undefined && p.team !== 0
+    })
     const b = this.ball
     if (this.phase === 'serve') {
       const mine = players.filter((p) => p.team - 1 === this.server)
